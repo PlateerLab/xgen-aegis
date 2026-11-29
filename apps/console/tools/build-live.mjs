@@ -1,0 +1,310 @@
+// 증분 반영: 원본(raw.json) → 어댑터(이름 가림) → 앞 판과 비교 → 바뀐 것만 기록.
+// 사용: (앱 폴더에서) node tools/build-live.mjs [<raw.json>]      설치 폴더 = 환경 변수 AEGIS_HOME(없으면 앱 폴더)
+//   읽는 파일: <설치 폴더>/.live-raw/raw.json (기본) 과 그 옆의 infra.json · screens.json · redact.json
+//   쓰는 파일: <설치 폴더>/public/data/live.json (사이트가 1분마다 다시 읽고, 앱을 빌드할 때 첫 판으로 들어간다)
+//   종료 코드: 0 = 바뀜, 3 = 그대로(배포할 필요 없음)
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { createServer } from 'vite';
+
+const HOME = resolve(process.env.AEGIS_HOME ?? '.');
+const rawPath = process.argv[2] ?? resolve(HOME, '.live-raw/raw.json');
+const PUB = resolve(HOME, 'public/data/live.json');
+const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+const A = await server.ssrLoadModule('/src/adapters/xgenAdmin.ts');
+const R = await server.ssrLoadModule('/src/model/rules.ts');
+const W = await server.ssrLoadModule('/src/model/world.ts');
+const C = await server.ssrLoadModule('/src/model/checks.ts');
+const S = await server.ssrLoadModule('/src/model/schema.ts');
+
+const raw = JSON.parse(readFileSync(rawPath, 'utf8'));
+// 읽지 못한 원본(응답 코드)과 일부러 읽지 않은 원본('quiet': 읽기만 해도 제품에 기록이 남는 경로)
+const bad = Object.entries(raw.status).filter(([, s]) => s !== 200 && s !== 'quiet');
+const quiet = Object.entries(raw.status).filter(([, s]) => s === 'quiet').map(([k]) => k);
+// 에이전트 이름은 보이게, 사용자 이름은 가린다. 에이전트 이름 속에 든 사람 이름과 바꾸기 목록(원본 폴더의 redact.json: 고객사 이름 등)은 바꿔서 낸다.
+// 사람 이름은 글자 종류와 상관없이 그 설치의 사용자 목록에서 온다: 전체 이름, 띄어 쓴 이름의 각 낱말, 한글 3~4자 이름의 이름 부분, 아이디 · 메일 앞부분.
+// 계정 표시로 흔한 말(게스트 · 테스트 · admin …)은 사람 이름이 아니다. 시험 · 서비스 계정 이름에 든 제품 낱말(Gateway · security …)도 아니다:
+// 제품 자신의 말(화면 계약 · 스키마 · 인프라 이름 · 설정 키)에 있는 로마자 낱말은 낱말 단위로는 가리지 않는다(전체 이름 · 아이디 · 메일은 그대로 가린다)
+const NOT_A_NAME = new Set(['게스트', '테스트', '관리자', '사용자', '운영자', 'admin', 'administrator', 'guest', 'test', 'tester', 'user', 'demo', 'root', 'system', 'super', 'superuser', 'dev', 'developer', 'manager', 'operator', 'support', 'service', 'bot']);
+const users = raw.data.users?.users ?? [];
+const sidePath = (name) => rawPath.replace(/[^/\\]+$/, name);
+const productText = [
+  existsSync(sidePath('screens.json')) ? readFileSync(sidePath('screens.json'), 'utf8') : '',
+  existsSync(sidePath('infra.json')) ? readFileSync(sidePath('infra.json'), 'utf8') : '',
+  JSON.stringify(S.OT),
+  ((raw.data.config?.persistent_summary?.configs) ?? []).map((x) => x.env_name).join(' '),
+].join(' ');
+const productWords = new Set((productText.match(/[A-Za-z][A-Za-z0-9]{2,}/g) ?? []).map((w) => w.toLowerCase()));
+const okName = (x) => !!x && (/[가-힣]/.test(x) ? x.length >= 2 : x.length >= 3) && !NOT_A_NAME.has(x.toLowerCase());
+// 사람 계정: 표시 이름이 사람 이름 모양(한글 2~4자, 또는 대문자로 시작하는 로마자 두세 낱말)이다. 그 계정만 이름 낱말 · 아이디 · 메일 앞부분까지 가린다.
+// 공용 · 시험 · 서비스 계정(「guide」 「보안 점검」 같은 표시 이름)은 표시 이름 전체만 가린다
+const personLike = (full) => !NOT_A_NAME.has(full.toLowerCase()) && (/^[가-힣]{2,4}$/.test(full) || /^[A-Z][a-z]+( [A-Z][a-z]+){1,2}$/.test(full));
+const nameBits = (u) => {
+  const full = typeof u.full_name === 'string' ? u.full_name.trim() : '';
+  const out = [full];
+  if (personLike(full)) {
+    if (/\s/.test(full)) out.push(...full.split(/\s+/).filter((w) => !productWords.has(w.toLowerCase())));
+    if (/^[가-힣]{3,4}$/.test(full)) out.push(full.slice(1));
+    const acct = [u.username, typeof u.email === 'string' && u.email.includes('@') ? u.email.split('@')[0] : ''].map((x) => String(x ?? '').trim());
+    out.push(...acct.filter((x) => !productWords.has(x.toLowerCase())));
+  }
+  return out.filter(okName);
+};
+const people = [...new Set(users.flatMap(nameBits))].sort((a, b) => b.length - a.length);
+const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// 한글은 붙여 쓰므로 그대로, 로마자 · 숫자는 낱말 경계로(「Liam」 이 「William」 안에서 바뀌지 않게)
+const wordRe = (x) => new RegExp(/^[A-Za-z0-9]/.test(x) ? `(?<![A-Za-z0-9])${esc(x)}(?![A-Za-z0-9])` : esc(x), 'gi');
+const peopleRe = people.map(wordRe);
+const redactPath = rawPath.replace(/[^/\\]+$/, 'redact.json');
+const words = existsSync(redactPath) ? Object.entries(JSON.parse(readFileSync(redactPath, 'utf8')).replace ?? {}).sort((a, b) => b[0].length - a[0].length) : [];
+const agentName = (name) => {
+  let s = name.trim();
+  peopleRe.forEach((re) => { s = s.replace(re, '사용자'); });
+  words.forEach(([from, to]) => { s = s.replace(new RegExp(esc(from), 'gi'), to); });
+  return s;
+};
+// 인프라 원본(tools/sync-infra.py)이 원본 옆에 있으면 함께 옮긴다
+const infraPath = rawPath.replace(/[^/\\]+$/, 'infra.json');
+const infraText = existsSync(infraPath) ? readFileSync(infraPath, 'utf8') : '';
+if (infraText) raw.infra = JSON.parse(infraText);
+let c = A.fromAdminApis(raw, { mask: true, agentName });
+// 화면 목록(screen:*)이 다른 원본과 같은 경로이고 그 원본이 이미 항목을 만들면(그 원본을 빼면 항목이 사라지면) 그 화면 목록은 뺀다(같은 자원을 두 번 올리지 않는다).
+// 경로가 다르면(같은 자원 가족이라도 이력 · 보존 정책처럼 다른 자원) 남긴다. 사용자 글 칸은 동기화가 이미 버린다(sync-xgen trim_screen)
+{
+  const same = (a, b) => String(a).split('?')[0].replace(/\/+$/, '') === String(b).split('?')[0].replace(/\/+$/, '');
+  const own = (objs) => objs.filter((o) => !String(o.type).startsWith('Scr_')).length;
+  const baseN = own(c.objects);
+  const makesItems = new Map();
+  const makes = (k) => {
+    if (!makesItems.has(k)) {
+      let n = baseN;
+      try { n = own(A.fromAdminApis({ ...raw, data: { ...raw.data, [k]: undefined } }, { mask: true, agentName }).objects); } catch { /* 이 원본 없이 못 돌면 만든다고 본다 */ n = -1; }
+      makesItems.set(k, n < baseN);
+    }
+    return makesItems.get(k);
+  };
+  const dup = Object.keys(raw.urls ?? {}).filter((s) => s.startsWith('screen:') && raw.data[s] && Object.keys(raw.urls).some((k) => !k.startsWith('screen:') && same(raw.urls[s], raw.urls[k]) && makes(k)));
+  if (dup.length) {
+    dup.forEach((s) => { raw.data[s] = undefined; delete raw.urls[s]; });
+    c = A.fromAdminApis(raw, { mask: true, agentName });
+  }
+  console.log(`화면 목록 ${Object.keys(raw.urls ?? {}).filter((s) => s.startsWith('screen:')).length}(겹쳐서 뺀 것 ${dup.length})`);
+}
+// 앞 판은 그때의 바꾸기 목록으로 만든 것이라, 목록에 말이 늘어난 경우 지금 목록으로 한 번 더 바꾼다(이력의 이전 값에 바꾼 말이 남지 않게)
+const scrub = (text) => words.reduce((s, [from, to]) => s.replace(new RegExp(esc(from), 'gi'), to), text);
+const prev = existsSync(PUB) ? JSON.parse(scrub(readFileSync(PUB, 'utf8'))) : null;
+// 판정하지 못한 규칙(원본 미연결 항목을 본 규칙)은 열림 · 닫힘을 세지 않는다: 앞 판의 그 규칙 공백은 이번 판에 닫힌 것이 아니다
+const judged = R.judge(new W.World(c.objects, c.links));
+const unjudged = new Set(judged.unjudged.map((u) => u.rule));
+const prevGaps = prev ? R.evaluate(new W.World(prev.objects, prev.links)).filter((f) => !unjudged.has(f.rule)).map((f) => f.title) : [];
+const change = A.diffSnapshots(prev, c, raw.readAt, prevGaps, judged.findings.map((f) => f.title));
+// 화면 목록 항목(scr-)의 이름 · 속성 변경은 이력에 값을 남기지 않는다(화면 목록은 칸 줄이기 방침이 바뀔 수 있고, 지난 값이 공개 이력에 남으면 안 된다)
+change.changed = (change.changed ?? []).filter((x) => !String(x.id).startsWith('scr-'));
+for (const k of ['added', 'removed']) change[k] = (change[k] ?? []).map((x) => (typeof x === 'object' && String(x.id).startsWith('scr-') ? { ...x, title: '화면 목록 항목' } : x));
+const same = prev && A.isEmptyChange(change);
+const changes = same ? prev.changes : [change, ...(prev?.changes ?? [])].slice(0, 60);
+// 관리 화면: 제품 화면 계약(tools/scan-screens.mjs → screens.json)의 API 와 원본 키를 읽은 API(raw.urls)를 이어 종류 → 화면을 찾는다.
+// 원본 키가 어떤 종류를 만드는지는 그 키를 빼고 어댑터를 다시 돌려 줄어드는 종류로 안다(키마다 손으로 적지 않는다)
+function screenMenus(screens) {
+  // 종류별 지문: 그 종류 항목들의 이름 · 속성 전체(키를 빼서 항목이 줄거나 값이 바뀌면 그 키가 그 종류를 만든다)
+  const sig = (objs) => {
+    const ids = {}, all = {}, item = new Map();
+    objs.forEach((o) => {
+      const j = JSON.stringify([o.id, o.title, o.props]);
+      (ids[o.type] ??= new Set()).add(o.id);
+      (all[o.type] ??= []).push(j);
+      item.set(o.id, j);
+    });
+    return { ids, item, all: Object.fromEntries(Object.entries(all).map(([t, xs]) => [t, xs.sort().join('\n')])) };
+  };
+  const base = sig(c.objects);
+  // feeds: 값이 바뀌는 종류, lost: 그 키를 빼면 사라지는 항목 수(종류별)
+  // rows: 그 키를 빼면 사라지거나 값이 바뀌는 항목 수(종류별). 과반이면 그 원본의 줄이 그 종류의 항목이다(건수 요약 같은 종류는 일부만 바뀐다)
+  const feeds = {}, lost = {}, rows = {};
+  for (const k of Object.keys(raw.urls ?? {})) {
+    let n;
+    try {
+      n = sig(A.fromAdminApis({ ...raw, data: { ...raw.data, [k]: undefined } }, { mask: true, agentName }).objects);
+    } catch {
+      continue;
+    }
+    feeds[k] = Object.keys(base.all).filter((t) => n.all[t] !== base.all[t]);
+    lost[k] = Object.fromEntries(Object.entries(base.ids).map(([t, xs]) => [t, [...xs].filter((x) => !n.ids[t]?.has(x)).length]).filter(([, v]) => v > 0));
+    rows[k] = Object.fromEntries(feeds[k].map((t) => [t, [...base.ids[t]].filter((x) => n.item.get(x) !== base.item.get(x)).length / base.ids[t].size]));
+  }
+  // 원본 k 의 줄이 종류 t 의 항목인가: 그 원본이 t 항목을 만들거나, t 항목의 과반을 바꾼다
+  const rowsOf = (k, t) => !!lost[k]?.[t] || (rows[k]?.[t] ?? 0) >= 0.5;
+  // 종류에 가까운 원본: 그 종류 항목을 가장 많이 생기게 하는 원본이 집이고, 값만 바꾸는 원본은 그다음(좁을수록 가깝다).
+  // 에이전트 목록처럼 뿌리 원본은 거의 모든 종류를 바꾸므로 값만 바꾸는 종류에서는 폭으로 밀린다
+  const dist = (k, t) => (!feeds[k]?.includes(t) ? Infinity : lost[k][t] ? (100000 - lost[k][t]) * 100 + feeds[k].length : 1e8 + feeds[k].length);
+  // 경로 맞추기: 화면 계약의 경로 변수({id} · ${id} · :id)는 아무 마디와 맞는다
+  const segs = (p) => p.split('?')[0].replace(/\/+$/, '').split('/');
+  const param = (s) => /^(\{.*\}|\$\{.*\}|:\w+|<.*>|\[.*\])$/.test(s);
+  const hit = (tpl, path) => { const a = segs(tpl), b = segs(path); return a.length === b.length && a.every((s, i) => s === b[i] || param(s)); };
+  // 그 원본 경로 아래(하위 자원)
+  const under = (tpl, path) => { const a = segs(tpl), b = segs(path); return a.length > b.length && b.every((x, i) => x === a[i] || param(a[i])); };
+  // 같은 자원을 다루는 API: 원본 경로와 마지막 마디만 다르거나(목록 · 단건) 그 아래. 「/api/<영역>」 만 같은 것은 빼고 본다
+  const kin = (tpl, path) => {
+    const a = segs(tpl), b = segs(path);
+    let n = 0;
+    while (n < Math.min(a.length, b.length) && (a[n] === b[n] || param(a[n]))) n++;
+    return n >= Math.max(b.length - 1, 4);
+  };
+  // 고르는 칸(선택 · 필터 · 검색)이 부르는 GET: 그 화면에 표 · 영역 같은 목록이 따로 있으면 고를 거리를 읽는 것이다(목록이 그것뿐이면 그 화면의 목록이다.
+  // 제품 계약은 목록 GET 에 검색 칸 · 선택 칸 역할을 붙이기도 한다)
+  const PICK = new Set(['switch', 'checkbox', 'combobox', 'listbox', 'radio', 'radiogroup', 'textbox', 'spinbutton', 'searchbox']);
+  const pickGet = (a) => a.method === 'GET' && PICK.has(String(a.role ?? ''));
+  const listed = new Set(screens.filter((x) => x.apis.some((a) => a.method === 'GET' && !pickGet(a))).map((x) => x.id));
+  const picks = (a, sid) => pickGet(a) && listed.has(sid);
+  const byMenu = new Map();
+  for (const s of screens) {
+    // 화면과 원본을 잇는다: 그 경로를 읽거나(GET) 그 경로 아래 하위 자원을 다루는 화면. 고르는 칸의 GET 은 그 화면 자기 목록(screen:<화면>)일 때만
+    const keys = Object.keys(feeds).filter((k) => s.apis.some((a) => (!picks(a, s.id) || k === `screen:${s.id}`) && ((a.method === 'GET' && hit(a.path, raw.urls[k])) || under(a.path, raw.urls[k]))));
+    if (!keys.some((k) => feeds[k].length)) continue;
+    const menu = s.menu ? s.menu.join(' > ') : s.title;
+    const m = byMenu.get(menu) ?? { menu, route: s.route, order: s.order ?? 9999, sources: [], apis: [], ids: [] };
+    m.sources = [...new Set([...m.sources, ...keys])];
+    m.apis.push(...s.apis.map((a) => ({ ...a, sid: s.id })));
+    m.ids.push(s.id);
+    byMenu.set(menu, m);
+  }
+  // 그 원본 자원을 바꾸는 API(POST · PUT · PATCH · DELETE)가 있는가, 그 자원 API 를 몇 개 다루는가
+  const writes = (m, k) => m.apis.some((a) => a.method !== 'GET' && kin(a.path, raw.urls[k]));
+  const handles = (m, k) => m.apis.filter((a) => kin(a.path, raw.urls[k])).length;
+  const menus = [...byMenu.values()];
+  // 화면이 종류에 얼마나 가까운가: 그 화면이 읽는 원본 중 그 종류에 가장 가까운 원본의 거리
+  const near = (m, t) => Math.min(...m.sources.map((k) => dist(k, t)));
+  for (const t of Object.keys(base.all)) {
+    const ranked = menus.map((m) => ({ m, d: near(m, t) })).filter((x) => x.d < Infinity);
+    if (!ranked.length) continue;
+    const best = Math.min(...ranked.map((x) => x.d));
+    // 가장 가까운 화면들이 그 종류를 다루고, 그중 그 원본 자원을 바꾸는 화면 → 그 자원 API 를 가장 많이 다루는 화면 → 원본이 적은(그 종류에 집중한) 화면 → API 가 많은(그 자원 전체를 다루는) 화면이 대표다
+    const home = (m) => m.sources.filter((k) => dist(k, t) === best);
+    const w = (m) => Number(home(m).some((k) => writes(m, k)));
+    const h = (m) => home(m).reduce((n, k) => n + handles(m, k), 0);
+    // 화면 목록(screen:<화면>)이 만든 종류는 그 화면이 대표다(같은 경로를 다른 화면도 읽더라도)
+    const mine = (m) => Number(home(m).some((k) => k.startsWith('screen:') && (m.ids ?? []).includes(k.slice(7))));
+    const top = ranked.filter((x) => x.d === best).sort((a, b) => mine(b.m) - mine(a.m) || w(b.m) - w(a.m) || h(b.m) - h(a.m) || a.m.sources.length - b.m.sources.length || b.m.apis.length - a.m.apis.length);
+    // DEBUG_SCREENS=종류,종류 로 그 종류의 원본 거리와 후보 화면을 찍는다
+    if (process.env.DEBUG_SCREENS?.split(",").includes(t)) console.log("[화면]", t, "원본", Object.keys(feeds).filter((k) => dist(k, t) < Infinity).sort((a, b) => dist(a, t) - dist(b, t)).map((k) => `${k}:${dist(k, t)}`).join(" "), "| 후보", top.map((x) => `${x.m.menu} w${w(x.m)} h${h(x.m)} s${x.m.sources.length}`).join(" / "));
+    top.forEach((x) => { x.m.types = [...(x.m.types ?? []), t]; });
+    top[0].m.primary = [...(top[0].m.primary ?? []), t];
+    // 그 종류를 가장 좁게 다루는 원본(바꾸는 종류가 가장 적은 원본)을 그대로 읽는 화면도 그 종류를 보인다(대표는 그대로).
+    // 예: DB 연결 항목은 에이전트 정의가 만들지만, DB 연결 목록을 읽는 화면도 그 항목을 다룬다
+    const own = Object.keys(feeds).filter((k) => feeds[k].includes(t) && rowsOf(k, t));
+    const width = Math.min(...own.map((k) => feeds[k].length));
+    const narrow = own.filter((k) => feeds[k].length === width);
+    menus.filter((m) => !(m.types ?? []).includes(t) && m.apis.some((a) => a.method === 'GET' && !picks(a, a.sid) && narrow.some((k) => hit(a.path, raw.urls[k])))).forEach((m) => { m.types = [...(m.types ?? []), t]; });
+  }
+  // 제품 메뉴 순서(권한 분류표 차례)로 둔다
+  // 왼쪽 관리 탭의 화면은 데이터가 없어도 싣는다(그 화면의 조작을 쓸 수 있게)
+  for (const sc of screens.filter((x) => x.scope === 'admin' && x.menu)) {
+    const name = sc.menu.join(' > ');
+    if (!byMenu.has(name)) {
+      const m = { menu: name, route: sc.route, order: sc.order ?? 9999, sources: [], apis: [...sc.apis], screens: [sc.id], types: [] };
+      byMenu.set(name, m);
+      menus.push(m);
+    }
+  }
+  // 조작: 화면 계약의 쓰기 API. 경로 변수가 있고 그 경로가 이 화면 종류를 만드는 원본과 같은 자원이면 그 종류의 줄 조작, 아니면 화면 조작
+  const INPUT = { switch: 'toggle', checkbox: 'toggle', combobox: 'choice', listbox: 'choice', radio: 'choice', radiogroup: 'choice', textbox: 'text' };
+  // 그 종류의 원본: 항목을 만드는 원본과, 그 종류를 가장 좁게 다루는 원본(값만 보태는 원본도)
+  const makes = (t) => Object.keys(feeds).filter((k) => raw.urls[k] && feeds[k].includes(t) && rowsOf(k, t));
+  // 조작 이름: 계약 요소 이름이 입력칸 이름이면(「새 카테고리 이름」) 하는 일을 붙이고, 자리표시 · 끝 괄호는 걷어 낸다
+  const TYPED = new Set(['textbox', 'combobox', 'listbox', 'radio', 'radiogroup', 'spinbutton', 'searchbox']);
+  const DOES = /(시작|저장|삭제|추가|변경|등록|실행|열람|재시작|해제|설정|만들기|복제|게시|확인|적용|중지|취소|초기화|검사|시험|발급|교체|로그아웃|로그인|생성|수정)$/;
+  const VERB = [[/simulat|dry.?run/i, '시험'], [/validat|check/i, '검사'], [/restart/i, '재시작'], [/build|bundle/i, '만들기'], [/test/i, '시험'], [/sync/i, '동기화'], [/reset/i, '초기화']];
+  const tidyLabel = (a) => {
+    let n = String(a.name ?? '').replace(/\{[^}]*\}\s*(·\s*)?/g, '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+    if (n && TYPED.has(String(a.role ?? '')) && !DOES.test(n)) {
+      const v = VERB.find(([re]) => re.test(String(a.operation ?? '')))?.[1] ?? ({ POST: '추가', PUT: '변경', PATCH: '변경', DELETE: '삭제' })[a.method] ?? '실행';
+      n = `${n} · ${v}`;
+    }
+    return n;
+  };
+  let nActions = 0;
+  // 여러 화면이 같이 쓰는 쓰기 API(설정 저장처럼 경로 변수로 대상을 고르는 것): 각 화면의 단추는 그 화면이 다루는 몇 줄만 바꾼다.
+  // 어느 줄인지 계약이 말하지 않으므로, 그 종류의 대표 화면에서만 줄 조작으로 묶고 다른 화면에서는 화면 조작으로 둔다
+  const norm = (p) => `${p}`.replace(/\$?\{[^}]*\}|:\w+/g, '{}').replace(/\/+$/, '');
+  const sharedBy = new Map();
+  screens.filter((x) => x.scope === 'admin' && x.menu).forEach((x) => new Set(x.apis.filter((a) => a.method !== 'GET').map((a) => `${a.method} ${norm(a.path)}`)).forEach((k) => sharedBy.set(k, (sharedBy.get(k) ?? 0) + 1)));
+  for (const sc of screens.filter((x) => x.scope === 'admin' && x.menu)) {
+    const m = byMenu.get(sc.menu.join(' > '));
+    const seenKey = new Set((m.actions ?? []).map((a) => `${a.method} ${a.path}`));
+    const labels = new Set((m.actions ?? []).map((a) => a.label));
+    for (const a of sc.apis.filter((x) => x.method !== 'GET')) {
+      const key = `${a.method} ${a.path}`;
+      if (seenKey.has(key)) continue;
+      seenKey.add(key);
+      const hasParam = segs(a.path).some(param);
+      let types = hasParam ? (m.types ?? []).filter((t) => makes(t).some((k) => kin(a.path, raw.urls[k]))) : [];
+      if (types.length && (sharedBy.get(`${a.method} ${norm(a.path)}`) ?? 0) > 1) types = types.filter((t) => (m.primary ?? []).includes(t));
+      // 뿌리 원본(에이전트 목록처럼 여러 종류를 함께 생기게 하는 원본) 때문에 여러 종류에 걸리면: 종류의 API 이름이 조작 이름 · 경로에 든 종류로 좁히고,
+      // 없으면 그 경로의 원본이 가장 많이 만드는 종류 하나
+      if (types.length > 1) {
+        const text = `${a.operation ?? ''} ${a.path}`.toLowerCase();
+        const named = types.filter((t) => { const api = String(S.OT[t]?.apiName ?? '').toLowerCase(); return api.length >= 3 && text.includes(api); });
+        if (named.length) types = named;
+        else {
+          const srcs = Object.keys(raw.urls).filter((k) => kin(a.path, raw.urls[k]));
+          const score = (t) => Math.max(0, ...srcs.map((k) => lost[k]?.[t] ?? 0));
+          types = [types.reduce((x, y) => (score(y) > score(x) ? y : x))];
+        }
+      }
+      let label = tidyLabel(a) || String(a.operation || key);
+      if (labels.has(label)) label = `${label} (${a.operation || a.method})`;
+      labels.add(label);
+      (m.actions ??= []).push({ id: `ca:${sc.id}:${key}`, label, method: a.method, path: a.path, input: INPUT[a.role] ?? 'none', risky: a.method === 'DELETE', types });
+      nActions++;
+    }
+  }
+  const out = menus.filter((m) => m.types?.length || m.actions?.length).sort((a, b) => a.order - b.order).map(({ sources, apis, order, screens: _s, ids: _i, ...m }) => ({ ...m, types: m.types ?? [] }));
+  console.log(`관리 화면 ${out.length}(제품 화면 계약 ${screens.length}) · 원본 키 ${Object.keys(feeds).length} · 화면 있는 종류 ${out.reduce((a, m) => a + (m.primary?.length ?? 0), 0)}/${Object.keys(base.all).length} · 조작 ${nActions}(줄 ${out.reduce((n, m) => n + (m.actions ?? []).filter((a) => a.types.length).length, 0)})`);
+  return out;
+}
+const screensPath = rawPath.replace(/[^/\\]+$/, 'screens.json');
+const menus = existsSync(screensPath) && raw.urls ? screenMenus(JSON.parse(readFileSync(screensPath, 'utf8')).screens) : prev?.menus ?? [];
+// 미연결: 이번 판에 읽지 못한 원본 · 일부러 읽지 않은 원본과, 그래서 판정하지 못한 규칙
+const unread = { failed: Object.fromEntries(bad), quiet, rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread })) };
+const snap = { readAt: raw.readAt, checkedAt: raw.readAt, source: c.source, basis: c.basis, desc: c.desc, objects: c.objects, links: c.links, menus, types: c.types ?? [], unread, changes };
+if (same) snap.readAt = prev.readAt; // 데이터가 같으면 「바뀐 시각」은 그대로, 「확인한 시각」만 새로
+// 정합성 검사: 오류가 있으면 올리지 않는다
+const checked = C.runChecks(new W.World(c.objects, c.links));
+checked.filter((r) => r.level === 'warn' && r.id === 'enum' && r.violations.length).forEach((r) => console.log(`[warn] ${r.label}: ${r.violations.slice(0, 5).map((v) => `${v.obj} ${v.msg}`).join(' | ')}`));
+const errs = checked.filter((r) => r.level === 'error' && r.violations.length);
+if (errs.length) {
+  errs.forEach((r) => console.log(`[error] ${r.label}: ${r.violations.slice(0, 5).map((v) => (v.obj ?? `${v.link.type}:${v.link.from}->${v.link.to}`) + ' ' + v.msg).join(' | ')}`));
+  await server.close();
+  process.exit(2);
+}
+// 공개 파일에 사람 이름 · 메일과 바꾸기로 한 말이 남지 않았는지: 하나라도 있으면 멈춘다(에이전트 이름은 일부러 보인다)
+const pub = JSON.stringify(snap);
+// 계정 표시 이름 · 아이디가 값 전체로 남았는지도 본다. 에이전트 이름과 글자가 같은 것(test 같은 흔한 이름)은 에이전트 이름으로 보인 것이라 뺀다
+const agentNames = new Set((raw.data.agents?.workflows ?? []).map((a) => agentName(String(a.workflow_name ?? ''))));
+const leaks = [
+  ...users.flatMap((u) => [u.full_name, u.username, u.email]),
+].filter((x) => typeof x === 'string' && x.length >= 3 && !agentNames.has(x) && pub.includes(`"${x}"`))
+  .concat(users.map((u) => u.email).filter((x) => typeof x === 'string' && x.includes('@') && pub.includes(x)))
+  // 사람 이름: 전체 이름(글자 종류 상관없이)과 로마자 이름 낱말이 공개 파일 어디에든 낱말로 남으면 멈춘다.
+  // 한글 이름 부분(성 뺀 두 글자)은 흔한 낱말과 겹쳐(「지원」 등) 에이전트 이름에서 바꾸기만 하고 여기서는 보지 않는다
+  .concat(people.filter((x) => (/^[A-Za-z0-9]/.test(x) || users.some((u) => String(u.full_name ?? '').trim() === x)) && wordRe(x).test(pub)))
+  .concat(words.map(([from]) => from).filter((x) => pub.toLowerCase().includes(x.toLowerCase())));
+// 인프라 원본의 서버 주소 · 호스트 이름 · 도메인 · 파드 이름이 공개 파일에 남지 않았는지
+const infraNames = !raw.infra ? [] : [...new Set([
+  ...(infraText.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) ?? []),
+  ...(infraText.match(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|io|kr|ai|team|local)\b/g) ?? []).filter((x) => !/^(docker|nvcr|registry|ghcr|quay|gcr)\b|\.svc\.cluster\.local$|^api\.|\.k8s\.io$/.test(x)),
+  ...(raw.infra.cluster?.nodes ?? []).map((n) => n.name),
+  ...(raw.infra.workloads ?? []).flatMap((w) => (w.pods ?? []).map((p) => p.name)),
+  ...((raw.infra.sandbox?.workers?.pods ?? []).map((p) => p.pod)),
+])].filter((x) => typeof x === 'string' && x.length >= 6);
+leaks.push(...infraNames.filter((x) => pub.includes(x)));
+if (leaks.length) { console.log('[error] 공개 파일에 원본 이름이 남음', leaks.length, '건', process.env.LEAK_DEBUG ? leaks.map((x) => [x.length, snap.objects.filter((o) => JSON.stringify(o).includes(`"${x}"`)).map((o) => o.type + '.' + Object.entries({ title: o.title, ...o.props }).find(([, v]) => JSON.stringify(v).includes(x))?.[0])]) : ''); await server.close(); process.exit(2); }
+
+mkdirSync(dirname(PUB), { recursive: true });
+writeFileSync(PUB, pub, 'utf8');
+const k = { setting: 0, product: 0, ops: 0 };
+judged.findings.forEach((f) => { k[f.kind] += 1; });
+console.log(`live 오브젝트 ${c.objects.length} 링크 ${c.links.length} | 공백 설정 ${k.setting} · 보강 ${k.product} · 운영 ${k.ops} | 판정 못 한 규칙 ${unjudged.size} | 원본 실패 ${bad.map(([n, s]) => `${n}:${s}`).join(',') || '없음'} | 읽지 않음 ${quiet.length}`);
+console.log(same ? 'SAME' : `CHANGED +${change.added.length} -${change.removed.length} ~${change.changed.length} 링크 +${change.links.added} -${change.links.removed} 공백 열림 ${change.opened.length} 닫힘 ${change.closed.length}`);
+await server.close();
+process.exit(same ? 3 : 0);

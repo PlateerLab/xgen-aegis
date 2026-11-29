@@ -1,0 +1,5 @@
+# 설치마다 다른 것(설치 파일 · 원본 · 공개 데이터 · 세션)은 레포에 두지 않는다
+install.json
+.live-raw/
+public/data/
+dist/

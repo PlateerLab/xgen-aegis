@@ -9,12 +9,15 @@
     "packages/core",
     "packages/scan",
     "packages/react",
-    "examples/demo"
+    "examples/demo",
+    "apps/console"
   ],
   "scripts": {
     "test": "node --test \"packages/*/test/*.test.ts\"",
-    "typecheck": "tsc -p tsconfig.json",
-    "demo": "npm run dev -w xgen-aegis-demo"
+    "typecheck": "tsc -p tsconfig.json && npm run typecheck -w apps/console",
+    "demo": "npm run dev -w xgen-aegis-demo",
+    "test:console": "npm run check -w apps/console",
+    "console": "npm run dev -w apps/console"
   },
   "engines": {
     "node": ">=22.18"

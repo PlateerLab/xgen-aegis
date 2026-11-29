@@ -1,0 +1,58 @@
+# XGEN Aegis console
+
+The console for one XGEN installation: everything its admin screens govern, in one ontology, with the gaps the rules find,
+one chat box, and the installation's own screens and actions (simulated, never sent).
+
+- **Adapter** (`src/adapters`): XGEN admin APIs, infrastructure (cluster, nodes, GPUs, model serving, network, storage,
+  delivery apps) and logs and alerts become items and links.
+- **Rules** (`src/model/rules*.ts`, `tokenJudge.ts`, `toolJudge.ts`): about a hundred governance rules over the graph.
+  A rule that would read an item whose source could not be read this time (*unread*) is not judged: it neither opens nor
+  closes a gap, and the console lists it as not judged.
+- **Question engine** (`src/model/search.ts`): Korean questions over the graph, without a server.
+- **Management** (`src/model/manage.ts`): every write action in the screen contracts, applied to a local copy only.
+- **Collectors** (`tools/`): read an installation with GET only and keep what they read in the install folder.
+
+## One install file
+
+Everything that differs between installations is in one file: product address, where the credentials are, jump host and
+node for the infrastructure route, ArgoCD, namespaces, company domains, paths never to read, and the alert rules the
+collector account's own login sets off. Start from [`install.example.json`](install.example.json).
+
+Credentials come from the environment first (`AEGIS_USER` / `AEGIS_PASSWORD`, `AEGIS_ARGOCD_USER` / `AEGIS_ARGOCD_PASSWORD`),
+else from the file the install file points at. They are never printed or stored.
+
+## Reading leaves no trace
+
+- The collector logs in only when its saved session has ended (`<install folder>/.live-raw/session.json`), and reads with
+  the same cookies without opening any page. ArgoCD tokens are reused the same way.
+- GETs that write an audit row in XGEN on every read (DB management audit, batch and schedule lists) are never read.
+- Alerts that the collector account's own login sets off are left out of the graph.
+
+## Install folder
+
+`AEGIS_HOME` is the installation folder (default: this folder). It holds `install.json` (or set `AEGIS_INSTALL`),
+`.live-raw/` (what was read; private) and `public/data/live.json` (the published graph, names masked). None of it belongs
+in this repository.
+
+```bash
+export AEGIS_HOME=/srv/aegis/my-install
+python tools/sync-xgen.py   $AEGIS_HOME/.live-raw            # admin APIs (GET only)
+python tools/sync-infra.py  $AEGIS_HOME/.live-raw --no-ssh   # infrastructure through ArgoCD and the product
+node   tools/scan-screens.mjs <xgen-frontend repo> origin/develop   # screens and actions from the screen contracts
+node   tools/build-live.mjs                                  # normalize, mask names, check, diff → public/data/live.json
+npm run build                                                # the console with that data (AEGIS_OUT for the output folder)
+```
+
+Masking: people's names come from the installation's own user list (full names in any script, and for person accounts also
+their name words, account ids and mail names); words of the product's own vocabulary are not names. Customer names cannot
+be known from the data: put them in `<install folder>/.live-raw/redact.json` (`{"replace": {"Name": "Customer"}}`).
+The build stops if a user's name, mail or a listed word is left in the published file.
+
+`VITE_AEGIS_SEARCH` points the chat at a search server; without it the console answers from the graph alone.
+
+## Checks
+
+```bash
+npm run typecheck
+npm run check     # schema checks and rule results on the installation data, the product example and a bank case
+```

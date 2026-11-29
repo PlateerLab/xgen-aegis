@@ -1,0 +1,93 @@
+/* 사용자별 관리 화면의 사용자 목록과 보드. 클래스 접두는 desk-
+   뼈대(.mg-desk …)는 manage.css, 공용 클래스(.seg .search .ex-item .crumb-btn .table .mg-inbox .chip)는 styles.css · manage.css 것을 그대로 쓴다.
+   공용 규칙을 바꾸는 줄은 공용 클래스와 함께 적는다. 색은 손볼 문제(높은 심각도 · 위반 통과 · 한도 초과 · 반려)에만 둔다 */
+
+.desk-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-n { margin-left: 2px; color: var(--gray-500); font-weight: 500; font-variant-numeric: tabular-nums; }
+.desk-empty { padding: 6px 2px; }
+.desk-more { display: block; margin-top: 8px; font-size: 12.5px; }
+.desk-tag { flex: none; border: 1px solid var(--gray-200); border-radius: 4px; padding: 0 5px; font-size: 10.5px; font-weight: 500; line-height: 16px; color: var(--gray-500); }
+
+/* 사용자 목록: 검색 · 정렬은 제자리에 두고 줄만 세로로 넘긴다 */
+.mg-desk-list.desk-list { overflow: hidden; gap: 8px; padding: 10px 8px 8px; }
+.desk-list-tools { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.desk-sort { width: 100%; font: inherit; font-size: 12.5px; border: 1px solid var(--gray-200); border-radius: 8px; padding: 5px 8px; background: #fff; color: var(--gray-600); }
+.desk-list-items { flex: 1; min-height: 0; overflow-y: auto; }
+.desk-list .ex-item { border-radius: 8px; }
+.desk-list .ex-item-title { min-width: 0; gap: 6px; font-weight: 600; }
+.desk-list .ex-item-meta { font-variant-numeric: tabular-nums; }
+
+/* 보드: 경로 줄은 제자리에 두고 카드만 세로로 넘긴다 */
+.desk-board { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.desk-trail { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; background: #fff; border: 1px solid var(--gray-200); border-radius: var(--radius); padding: 6px 8px 6px 10px; }
+.desk-trail .ex-crumbs { flex: 1; flex-wrap: nowrap; overflow: hidden; }
+.desk-trail .ex-crumbs > * { flex: none; white-space: nowrap; }
+.desk-trail .crumb-btn { background: none; padding: 3px 4px; font-weight: 500; color: var(--gray-500); }
+.desk-trail .crumb-btn.root { background: none; color: var(--gray-800); font-weight: 600; }
+.desk-trail .crumb-btn:hover { color: var(--primary); }
+/* 긴 이름은 한 줄 안에서 줄인다(지금 항목을 덜 줄인다) */
+.desk-trail .crumb-btn.desk-crumb { flex: 0 2 auto; min-width: 48px; display: inline-flex; align-items: center; }
+.desk-trail .crumb-btn.desk-crumb.on { flex-shrink: 1; color: var(--gray-800); font-weight: 600; }
+.desk-trail .btn { flex: none; padding: 4px 10px; }
+.desk-trail .btn:disabled { opacity: 0.45; cursor: default; }
+.desk-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.desk-scroll > * { flex: none; }
+
+.desk-card { min-width: 0; background: #fff; border: 1px solid var(--gray-200); border-radius: var(--radius); padding: 16px 18px; }
+.desk-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; min-height: 26px; margin-bottom: 8px; }
+.desk-card-head h3 { margin: 0; font-size: 14px; font-weight: 700; }
+
+/* 보드 머리: 이름과 요약, 오른쪽에 첫 조작과 더 보기 */
+.desk-card.desk-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.desk-head-id { min-width: 0; }
+.link-btn.desk-head-name { font-size: 16px; font-weight: 700; }
+.desk-head-sum { margin-top: 4px; font-size: 12.5px; color: var(--gray-500); }
+.desk-head-ops { flex: none; }
+
+/* 자산: 종류 탭(글자와 밑줄)과 표 */
+.desk-kinds { display: flex; flex-wrap: wrap; gap: 0 16px; border-bottom: 1px solid var(--gray-200); margin-bottom: 4px; }
+.desk-kind { border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; padding: 6px 0; font-size: 12.5px; font-weight: 500; color: var(--gray-500); white-space: nowrap; }
+.desk-kind b { margin-left: 4px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.desk-kind:hover { color: var(--gray-800); }
+.desk-kind.zero { color: var(--gray-400); }
+.desk-kind.on { border-bottom-color: var(--gray-800); color: var(--gray-800); font-weight: 700; }
+.desk-bar-act { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+/* 표: 공용 .table 을 좁은 보드에 맞춰 줄인다 */
+.table.desk-table { table-layout: fixed; font-size: 12.5px; }
+.table.desk-table th { padding: 7px 8px; font-size: 11.5px; }
+.table.desk-table td { padding: 8px; vertical-align: middle; color: var(--gray-600); }
+.table.desk-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.table.desk-table td.num { color: var(--gray-800); }
+.table.desk-table td.num.zero { color: var(--gray-400); }
+.desk-table .link-btn { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-cell-sub { margin-top: 2px; font-size: 11.5px; color: var(--gray-500); }
+.desk-col-state { width: 118px; }
+.desk-col-gap { width: 64px; }
+.desk-col-act { width: 132px; }
+.table.desk-table th.desk-col-act, .table.desk-table td.desk-act { text-align: right; }
+.desk-col-sev { width: 60px; }
+.desk-col-kind { width: 84px; }
+.table.desk-table td.desk-state { font-size: 12px; }
+.desk-state > span { white-space: nowrap; }
+.table.desk-table td.desk-reason { font-size: 12px; }
+.table.desk-table tr.desk-group td { background: var(--gray-50); font-size: 12px; color: var(--gray-800); }
+.desk-gap-title { font-weight: 600; color: var(--gray-800); }
+.desk-gap-title .link-btn { white-space: normal; }
+.table.desk-table td.desk-sev-high { color: var(--bad); font-weight: 600; }
+.table.desk-table td.tone-warn { color: #b45309; font-weight: 600; }
+.table.desk-table td.tone-bad { color: #c0262d; font-weight: 600; }
+.table.desk-table td.muted { color: var(--gray-400); }
+
+/* 권한: 작은 머리 */
+.desk-sub { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 26px; margin: 18px 0 6px; font-size: 13px; font-weight: 700; }
+.desk-card-head + .desk-sub { margin-top: 0; }
+.desk-sub .muted { font-weight: 500; }
+.desk-sub.minor { margin-top: 10px; font-size: 12.5px; color: var(--gray-600); }
+.desk-sub-act { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.desk-sub-act .btn.small { padding: 3px 10px; font-size: 12px; }
+
+/* 결재함 표(ManageKit Inbox)는 이 화면에서 상태를 글자로 보인다. 반려만 색을 둔다 */
+.mg-desk .mg-inbox .chip { background: none; padding: 0; border-radius: 0; font-size: 12.5px; font-weight: 500; color: var(--gray-600); }
+.mg-desk .mg-inbox .chip.chip-bad { color: var(--bad); }
+.mg-desk .mg-inbox .chip.chip-info { border: 1px solid var(--gray-200); border-radius: 4px; padding: 0 5px; font-size: 10.5px; color: var(--gray-500); }

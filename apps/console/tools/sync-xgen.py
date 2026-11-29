@@ -1,0 +1,651 @@
+# -*- coding: utf-8 -*-
+"""Collect 단계: XGEN 설치의 관리 API 를 읽기만 해서(GET 만, 쓰기 0회) 원본 응답을 한 파일로 저장한다.
+
+    python tools/sync-xgen.py <원본 폴더> [--install <설치 파일>]      →  <원본 폴더>/raw.json
+
+어느 설치를 읽는지(주소 · 자격을 찾는 곳 · 읽지 않을 경로 · 수집 계정 로그인이 울리는 알림)는 설치 파일 하나에 있다(기본 install/dev.json).
+자격은 환경 변수 AEGIS_USER · AEGIS_PASSWORD, 없으면 설치 파일이 가리키는 자격 파일 줄에서 읽고 출력하지 않는다(tools/install.py).
+로그인은 세션이 끝났을 때만 한다: 로그인 쿠키를 <원본 폴더>/session.json 에 두고 다음 판에 다시 쓴다(로그인마다 제품에 접속 기록 · 알림이 남는다).
+읽기는 브라우저 화면을 띄우지 않고 같은 쿠키로 GET 만 보낸다. 읽기만 해도 제품 감사 기록이 남는 경로(PRODUCT_QUIET, 설치 파일 quietPaths)는 읽지 않는다.
+원본에는 실제 사람 이름 · 메일 · 에이전트 이름이 들어 있으므로 공개 폴더에 두지 않는다.
+공개 사이트용 데이터는 tools/build-live.mjs 가 어댑터(src/adapters/xgenAdmin.ts)로 옮기면서 이름을 가린다.
+
+비밀값은 원본에도 남기지 않는다: 설정 중 이름이 키 · 토큰 · 비밀번호인 줄, 배포 키, 모델 카탈로그의 접속 키는 값을 버리고 「있는가」만 남긴다.
+자원 · 토큰 · 모델 응답은 어댑터가 쓰는 칸만 남긴다(사람 이름 · 사유 · 메모는 버린다).
+로그인 뒤 첫 호출이 401 · 403 이면 다시 시도하지 않고 끝낸다(raw.json 을 쓰지 않는다).
+"""
+import json
+import os
+import re
+import sys
+import time
+from datetime import date, timedelta
+from pathlib import Path
+from urllib.parse import urlparse
+from playwright.sync_api import sync_playwright
+
+sys.stdout.reconfigure(encoding="utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import install  # noqa: E402  설치 파일(tools/install.py)
+OUT = Path(install.args()[0])
+OUT.mkdir(parents=True, exist_ok=True)
+INSTALL = install.load()
+BASE = INSTALL["product"].rstrip("/")
+LOGIN = INSTALL.get("login") or {}
+# 읽기만 해도 제품에 기록이 남는 GET(제품 사실, 설치마다 같다): xgen-core 의 DB 관리 감사 · 배치 · 예약 조회는 부를 때마다
+# db_admin_audit_logs 에 조회 기록을 남긴다(service/admin_db_jobs/audit_log_helper.py write_admin_db_audit). 설치 파일 quietPaths 로 더 뺄 수 있다
+PRODUCT_QUIET = ["/api/admin/database-audit/*", "/api/admin/database-batch/*", "/api/admin/database-schedule/*"]
+QUIET = PRODUCT_QUIET + (INSTALL.get("quietPaths") or [])
+
+
+def quiet(path):
+    """읽지 않을 경로: 그대로 같거나, 「…/*」 로 적은 묶음 아래."""
+    path = path.split("?")[0]
+    return any(path == q or (q.endswith("/*") and path.startswith(q[:-1])) for q in QUIET)
+SESSION = OUT / "session.json"
+
+
+_acct = install.product_account(INSTALL)
+if not _acct:
+    sys.exit("제품 계정을 찾지 못했습니다(AEGIS_USER · AEGIS_PASSWORD 또는 설치 파일 credentials.product).")
+EMAIL, PW = _acct
+
+TODAY = date.today()
+# 이름 → 관리 화면이 부르는 API(xgen-frontend packages/api-client 와 같은 주소)
+FIXED = {
+    "approvalPolicies": "/api/admin/approval/policies",
+    "approvalLines": "/api/admin/approval/lines",
+    "approvalForms": "/api/admin/approval/forms?include_inactive=true",
+    "evaluationActive": "/api/admin/approval/evaluation-forms/active",
+    "toolPermOverview": "/api/node/tool-permission/overview",
+    "toolPermExceptions": "/api/node/tool-permission/exceptions",
+    "toolPermLogs": "/api/node/tool-permission/logs?limit=200",
+    "agents": "/api/admin/agentflow/all-list?page_size=500&node_type=geny",
+    "config": "/api/config/persistent",
+    "users": "/api/admin/user/all-users?page_size=500",
+    "roles": "/api/admin/roles",
+    "piis": "/api/config/piis/list",
+    "forbiddenWords": "/api/config/forbidden-words/list",
+    "riskAgents": "/api/admin/governance/monitoring/agentflows",
+    "inspections": "/api/admin/governance/monitoring/inspections",
+    "genySummary": "/api/agentflow/geny-resources/summary",
+    # Geny 자원: 에이전트별 작업 공간 · 샌드박스 · 보관본 사용량과 한도, 파드 재고, 보관본 목록, 활성 세션
+    "genyLimits": "/api/agentflow/geny-resources/limits?limit=2000",
+    "genySandboxes": "/api/agentflow/geny-resources/sandboxes",
+    "genySnapshots": "/api/agentflow/geny-resources/sandboxes/snapshots",
+    "genyWorkspaces": "/api/agentflow/geny-resources/workspaces?limit=1000",
+    "genyAgents": "/api/agentflow/geny-resources/agents",
+    # 토큰 사용량(한도 정책과 구성원 사용량은 아래에서 쪽 · 정책 단위로 읽는다)
+    "tokenSummary": "/api/admin/user-token/summary",
+    "adminOverview": f"/api/dashboard/admin-overview?date_from={TODAY - timedelta(days=30)}&date_to={TODAY}",
+    # 모델: 카탈로그 · 카탈로그 밖 모델 · 역할별 모델 · 이름 붙인 LLM 키
+    "llmCatalog": "/api/admin/llm-catalog",
+    "llmOrphaned": "/api/admin/llm-catalog/orphaned-workflows",
+    "llmOverridesMatrix": "/api/admin/llm-model-overrides/matrix",
+    "llmCredentials": "/api/agentflow/llm-credentials",
+    # 다른 자원의 주인 · 공유 · 건수
+    "mcpSessions": "/api/mcp/sessions",
+    "dbConnections": "/api/admin/database-connection/list?limit=500",
+    "knowledgeCollections": "/api/retrieval/admin/knowledge/collections?status=all",
+    "filestoreStorages": "/api/filestore/admin/storages?limit=500",
+    "devstudioApps": "/api/agentflow/devstudio/admin/apps",
+    # 장애 · 로그(제품 「시스템 상태」 화면들이 부르는 API): 백엔드 로그 오류 · 경고 최근분, 시스템 알람 규칙, 서비스 응답
+    "errorLogs": "/api/admin/base/backend/logs?page=1&page_size=500&level=error&sort_field=created_at&sort_order=desc",
+    "warnLogs": "/api/admin/base/backend/logs?page=1&page_size=300&level=warning&sort_field=created_at&sort_order=desc",
+    "alertSettings": "/api/admin/anomaly-alerts/settings",
+    "serverStatus": "/api/server-status",
+}
+# 쪽 단위로 끝까지 읽는 목록: 원본 키 → 줄이 든 칸
+PAGED = {"agents": "workflows", "users": "users"}
+data, status, urls = {}, {}, {}
+
+
+def only(d, *names):
+    """dict 에서 그 칸만 남긴다."""
+    return {k: d.get(k) for k in names if k in d} if isinstance(d, dict) else {}
+
+
+def rows_of(body, *names):
+    """목록 응답의 줄: 그대로 목록이거나, 이름 붙은 칸 아래 목록."""
+    if isinstance(body, list):
+        return body
+    if isinstance(body, dict):
+        for n in names:
+            if isinstance(body.get(n), list):
+                return body[n]
+    return []
+
+
+def trim_limits(b):
+    return {
+        "items": [only(x, "workflow_id", "user_id", "files", "workspace_bytes", "sandbox_bytes", "sandbox_largest_bytes", "snapshot_bytes", "pods", "apps",
+                       "workspace_quota_bytes", "workspace_custom", "sandbox_quota_bytes", "sandbox_custom", "held_files", "status", "orphan") for x in b.get("items") or []],
+        "total_agents": b.get("total_agents"),
+        "totals": b.get("totals"),
+        "policy": b.get("policy"),
+        # 행위자 · 사유는 버린다
+        "changes": [only(x, "workflow_id", "kind", "from_bytes", "to_bytes", "source", "created_at") for x in b.get("changes") or []],
+        # 읽지 못한 축의 이름만(사용량이 0 인 것과 구분)
+        "errors": sorted((b.get("errors") or {}).keys()),
+    }
+
+
+def trim_sandboxes(b):
+    return {
+        **only(b, "enabled", "role", "worker_idle_ttl_s", "pod_count", "workspace_count"),
+        "over_cap_pods": len(b.get("over_cap_pods") or []),
+        "pods": [{"owner": p.get("owner"), "envs_cached": p.get("envs_cached"),
+                  "workspaces": [only(w, "owner", "scope") for w in p.get("workspaces") or []]} for p in b.get("pods") or []],
+        "error": bool(b.get("error")),
+    }
+
+
+def trim_snapshots(b):
+    return {"entries": [only(x, "scope", "owner", "bytes", "partitions", "orphan") for x in b.get("entries") or []],
+            **only(b, "count", "store", "orphan_count"), "error": bool(b.get("error"))}
+
+
+def trim_overview(b):
+    tokens = (((b.get("sections") or {}).get("tokens") or {}).get("data")) or {}
+    # 사용자별 상위 목록(top_users)은 버린다
+    return {"sections": {"tokens": {"data": only(tokens, "total", "input", "output", "users", "by_model")}}}
+
+
+def trim_caps(c):
+    """모델 카탈로그의 capabilities 는 가려지지 않고 온다(직접 등록한 모델의 접속 키 · 주소). 허용한 칸만 남긴다."""
+    if not isinstance(c, dict):
+        return {}
+    out = only(c, "kind", "cli_backend", "supports_vision", "max_context")
+    host = urlparse(str(c.get("base_url") or "")).hostname
+    if host:
+        out["base_url_host"] = host
+    out["has_api_key"] = bool(str(c.get("api_key") or "").strip())
+    return out
+
+
+def trim_catalog(b):
+    return {"items": [{**only(x, "id", "provider", "model_id", "display_name", "enabled", "deprecated", "role_allowlist", "workflow_count"),
+                       "provider_info": only(x.get("provider_info"), "kind") if x.get("provider_info") else None,
+                       "capabilities": trim_caps(x.get("capabilities"))} for x in rows_of(b, "items")]}
+
+
+def trim_devstudio(b):
+    rows = rows_of(b, "items")
+    by = {}
+    for x in rows:
+        by[str(x.get("status"))] = by.get(str(x.get("status")), 0) + 1
+    return {"count": len(rows), "by_status": by}
+
+
+# 로그 문구 가리기: 주소의 호스트 · IP · 메일 · 긴 토큰 · 사용자 경로. 첫 줄만, 200자까지
+_MASKS = [
+    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "<메일>"),
+    (re.compile(r"(https?|postgres(?:ql)?|redis|mongodb|amqp)://[^\s/'\"]+"), r"\1://<호스트>"),
+    (re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b"), "<IP>"),
+    (re.compile(r"(?i)(bearer|token|key|secret|password|passwd)([=: ]+)[^\s,;]+"), r"\1\2<가림>"),
+    (re.compile(r"[A-Za-z0-9_\-]{32,}"), "<긴 값>"),
+    (re.compile(r"(?i)(/home/|/Users/|C:\\Users\\)[^/\\\s]+"), r"\1<사용자>"),
+]
+
+
+def mask(text):
+    t = str(text or "").strip().splitlines()[0] if str(text or "").strip() else ""
+    for rx, to in _MASKS:
+        t = rx.sub(to, t)
+    return t[:200]
+
+
+def trim_logs(b):
+    """백엔드 로그: 시각 · 함수 · 엔드포인트(쿼리 뺌) · 예외 종류 · 에이전트 id · 가린 첫 줄. 사용자 id · 워크플로 이름 · 상호작용 id 는 버린다."""
+    out = []
+    for x in b.get("logs") or []:
+        m = x.get("metadata")
+        if isinstance(m, str):
+            try:
+                m = json.loads(m)
+            except ValueError:
+                m = {}
+        m = m if isinstance(m, dict) else {}
+        out.append({"at": x.get("created_at"), "fn": x.get("function_name"), "endpoint": str(x.get("api_endpoint") or "").split("?")[0][:80] or None,
+                    "exc": m.get("exception_type"), "wid": m.get("workflow_id"), "msg": mask(m.get("exception_details") or x.get("message"))})
+    return {"total": (b.get("pagination") or {}).get("total"), "logs": out}
+
+
+TRIM = {
+    "genyLimits": trim_limits,
+    "genySandboxes": trim_sandboxes,
+    "genySnapshots": trim_snapshots,
+    "genyWorkspaces": lambda b: only(b, "total_agents", "total_files", "total_bytes", "retention_days"),
+    "genyAgents": lambda b: only(b, "total", "running", "orphan_count"),
+    "tokenSummary": lambda b: only(b, "summary"),
+    "adminOverview": trim_overview,
+    "llmCatalog": trim_catalog,
+    "llmOrphaned": lambda b: {"orphaned": [only(x, "model_id", "workflow_count") for x in b.get("orphaned") or []], "total_models": b.get("total_models")},
+    "llmOverridesMatrix": lambda b: {"overrides": b.get("overrides") or [], "models": [only(x, "id", "provider", "model_id") for x in b.get("models") or []]},
+    # 키 힌트 · 지문 · 이름은 버린다
+    "llmCredentials": lambda b: {"enabled": b.get("enabled"), "credentials": [only(x, "id", "provider", "enabled", "workflow_count", "rotated_at") for x in b.get("credentials") or []]},
+    # 공용 변수는 이름만 온다(값 없음)
+    "mcpSessions": lambda b: [only(x, "session_id", "user_id", "is_shared", "share_roles", "sandbox_enabled", "env_keys") for x in rows_of(b, "sessions")],
+    "dbConnections": lambda b: [only(x, "id", "user_id", "db_type", "read_only", "max_rows_limit", "is_shared", "share_roles", "is_active") for x in rows_of(b, "data", "connections")],
+    "knowledgeCollections": lambda b: [only(x, "id", "collection_name", "user_id", "is_shared", "is_permanent") for x in rows_of(b, "collections", "items", "data")],
+    "filestoreStorages": lambda b: {"count": len(rows_of(b, "storages", "items", "data", "users"))},
+    "devstudioApps": trim_devstudio,
+    "errorLogs": trim_logs,
+    "warnLogs": trim_logs,
+    # 알람 규칙: 이름 · 분류 · 심각도만(수신자 · 일정은 버린다)
+    "alertSettings": lambda b: {"rules": [only(r, "id", "name", "category", "severity", "notification_enabled") for r in b.get("rules") or []]},
+    # 서비스 응답: 이름 → 응답 · 버전
+    "serverStatus": lambda b: {k: only(v, "health", "version") for k, v in b.items() if isinstance(v, dict)},
+}
+
+# ── 제품 관리 화면 목록(화면 계약의 표 · 목록 요소가 부르는 GET) ──
+# 따로 옮기는 어댑터가 없는 화면도 그 화면 목록을 그대로 온톨로지에 올린다. 공개 사이트로 가므로 칸을 보수적으로 남긴다:
+# id 류 칸, 숫자 · 참거짓, 한 줄 40자 이하 값만. 이름 · 메일 · 내용 · 주소 · 경로 · 사유 류 칸은 버린다.
+SCREEN_ROWS = 30
+_DROP = re.compile(r"(?i)pass|secret|token|credential|api_?key|private|e-?mail|mail|phone|tel|(^|_)ip($|_)|addr|content|message|body|question|answer|"
+                   r"text|prompt|memo|note|comment|reason|desc|detail|url|uri|host|path|file|name|nick|display|author|creator|_by$|owner|evidence|"
+                   r"payload|query|sql|header|cookie|session|subject|title|label|value|config|env|log|error|trace|pod|node|worker|instance|container|cluster|namespace|"
+                   r"input|output|summary|preview|sample|snippet|response|request|result_text|keyword|meta|publisher")
+_TITLE = ("name", "title", "label", "collection_name", "server_name", "model_name", "display_name")
+_PERSON = re.compile(r"(?i)user_?name|full_?name|display_name|owner_name|nickname|author|creator")
+_AUTHORED = re.compile(r"(?i)question|answer|content|message|inquiry|feedback|comment|body")
+_SKIP_PATH = re.compile(r"export|excel|download|stream|/count$")
+_ROLE_ORDER = {"table": 0, "row": 1, "heading": 2, "region": 3, "tab": 4}
+
+
+def _segs(p):
+    return [x for x in p.split("?")[0].rstrip("/").split("/")]
+
+
+def kin_path(a, b):
+    """같은 자원 가족: 마지막 마디만 다르거나 그 아래(「/api/<영역>」 만 같은 것은 아니다)."""
+    x, y = _segs(a), _segs(b)
+    n = 0
+    while n < min(len(x), len(y)) and x[n] == y[n]:
+        n += 1
+    return n >= max(min(len(x), len(y)) - 1, 4)
+
+
+def screen_lists(have):
+    """화면마다 목록 GET 하나: 경로 변수 없음, 내보내기 · 내려받기 · 스트림 아님, 이미 읽는 경로가 아님. 표 · 행 · 제목 · 영역 순으로 고른다."""
+    try:
+        screens = json.loads((OUT / "screens.json").read_text(encoding="utf-8"))["screens"]
+    except (OSError, ValueError, KeyError):
+        return []
+    out = []
+    for sc in screens:
+        if sc.get("scope") != "admin" or not sc.get("menu"):
+            continue
+        cands = [a for a in sc["apis"] if a["method"] == "GET" and "{" not in a["path"] and "$" not in a["path"] and ":" not in a["path"] and not _SKIP_PATH.search(a["path"])]
+        cands.sort(key=lambda a: _ROLE_ORDER.get(a.get("role"), 9))
+        # 겹침(다른 원본이 같은 자원 가족에서 이미 항목을 만듦)은 원본 추적이 있는 build-live 가 가린다
+        # 그 화면의 목록이 읽기만 해도 기록이 남는 경로면 화면째 읽지 않는다(남은 후보는 고르는 칸의 GET 이라 그 화면 목록이 아니다)
+        if any(quiet(a["path"]) for a in cands):
+            out.append({"id": sc["id"], "quiet": True})
+            continue
+        paths = [a["path"] for a in cands][:3]
+        if not paths:
+            continue
+        out.append({"id": sc["id"], "title": sc["title"], "menu": sc["menu"], "paths": paths, "writes": any(a["method"] != "GET" for a in sc["apis"])})
+    return out
+
+
+# 하위 dict 의 키가 값(역할 · 사용자 · 그룹 이름 등)인 칸은 펼치지 않는다(키 이름 자체가 이름이다)
+_KEYED = re.compile(r"(?i)perm|share|role|user|member|acl|group|owner|grant|allow|deny")
+
+
+def flat_row(x, prefix=""):
+    """한 줄의 값: 한 단계 아래 dict 까지 펼친다(cpu.usage_percent)."""
+    out = {}
+    for k, v in (x or {}).items():
+        if isinstance(v, dict) and not prefix:
+            if not _KEYED.search(str(k)):
+                out.update(flat_row(v, f"{k}."))
+        elif not isinstance(v, (dict, list)):
+            out[prefix + str(k)] = v
+    return out
+
+
+def trim_screen(body):
+    """목록 응답 → 줄 SCREEN_ROWS 개와 전체 수. 목록이 아니면 맨 위 값들을 한 줄로."""
+    rows, total = None, None
+    if isinstance(body, list):
+        rows = body
+    elif isinstance(body, dict):
+        lists = [v for v in body.values() if isinstance(v, list) and v and isinstance(v[0], dict)]
+        rows = lists[0] if lists else None
+        pg = body.get("pagination") if isinstance(body.get("pagination"), dict) else {}
+        total = body.get("total") if isinstance(body.get("total"), int) else pg.get("total")
+        if rows is None:
+            rows = [body]
+    rows = [r for r in rows or [] if isinstance(r, dict)]
+    authored = any(_AUTHORED.search(k) for r in rows[:20] for k in r.keys())
+    out = []
+    for r in rows[:SCREEN_ROWS]:
+        f = flat_row(r)
+        # 행 키는 그 줄 자신의 id 만(다른 _id 칸은 파드 · 사용자 같은 남의 이름일 수 있다)
+        key = next((mask(str(f[k])) for k in ("id", "uuid") if f.get(k) not in (None, "")), None)
+        title = None
+        if not authored:
+            title = next((mask(f[k]) for k in _TITLE if isinstance(f.get(k), str) and 0 < len(f[k]) <= 50 and "\n" not in f[k] and not _PERSON.search(k)), None)
+        keep = {}
+        for k, v in f.items():
+            if (k == "id" or k.endswith("_id") or k.endswith(".id")) and v not in (None, ""):
+                keep[k] = v if isinstance(v, (int, bool)) else mask(str(v))[:64]
+            elif _DROP.search(k):
+                continue
+            elif isinstance(v, bool) or (isinstance(v, (int, float)) and not isinstance(v, bool)):
+                keep[k] = v
+            elif isinstance(v, str) and 0 < len(v) <= 40 and "\n" not in v:
+                keep[k] = mask(v)
+        out.append({"key": key, "title": title, "fields": dict(list(keep.items())[:14])})
+    return {"rows": out, "total": total if isinstance(total, int) else len(rows)}
+
+
+def trimmed(k, body):
+    try:
+        return TRIM[k](body)
+    except Exception as exc:  # 응답 모양이 예상과 다르면 그 경로만 버리고 계속 간다
+        status[k] = f"shape:{type(exc).__name__}"
+        return None
+
+
+# 설정 이름이 이 낱말을 포함하면 값을 남기지 않는다(저장소 암호화 키는 설정 API 에 가려지지 않고 온다)
+SECRET_NAME = re.compile(r"API_KEY|SECRET|PASSWORD|TOKEN|ACCESS_KEY|CREDENTIALS|WEBHOOK_URL|ENCRYPTION_KEY")
+
+
+def scrub_config(cfg):
+    def strip(name, row):
+        if isinstance(row, dict) and SECRET_NAME.search(str(name or "")):
+            row["has_value"] = bool(str(row.get("current_value") or "").strip())
+            row.pop("current_value", None)
+            row.pop("default_value", None)
+
+    for row in ((cfg.get("persistent_summary") or {}).get("configs") or []):
+        strip(row.get("env_name"), row)
+    for cat in (cfg.get("categories") or {}).values():
+        for name, row in (((cat or {}).get("configs")) or {}).items():
+            strip(name, row)
+    return cfg
+
+
+with sync_playwright() as p:
+    b = p.chromium.launch(headless=True)
+    ctx = b.new_context(locale="ko-KR", storage_state=str(SESSION) if SESSION.exists() else None)
+    logged_in_at = None
+
+    def login():
+        """화면으로 한 번 로그인하고 쿠키를 저장한다(다음 판은 이 쿠키로 읽는다)."""
+        global logged_in_at
+        pg = ctx.new_page()
+        pg.set_default_timeout(30000)
+        pg.goto(BASE + LOGIN.get("path", "/login"), wait_until="domcontentloaded")
+        pg.wait_for_timeout(2500)
+        pg.fill("input[type=email], input[name=email], input[type=text]", EMAIL)
+        pg.fill("input[type=password]", PW)
+        pg.keyboard.press("Enter")
+        pg.wait_for_timeout(4500)
+        pg.close()
+        ctx.storage_state(path=str(SESSION))
+        logged_in_at = time.strftime("%Y-%m-%dT%H:%M:%S+09:00")
+
+    def fetch(url, key=None):
+        # 어느 원본 키를 어느 API 경로에서 읽었는지 남긴다(제품 화면 계약의 API 와 이어 종류 → 관리 화면을 찾는다)
+        if key:
+            urls.setdefault(key, urlparse(url).path)
+        if quiet(urlparse(url).path):
+            return "quiet", None
+        try:
+            r = ctx.request.get(BASE + url, headers={"Accept": "application/json"}, timeout=30000, fail_on_status_code=False)
+            st, text = r.status, r.text()
+        except Exception:  # noqa: BLE001  연결 실패 · 시간 초과는 0
+            return 0, None
+        try:
+            return st, (json.loads(text) if st == 200 else None)
+        except json.JSONDecodeError:
+            return st, None
+
+    def paged(url, rows_key):
+        """쪽 단위로 끝까지(서버가 주는 전체 수까지). 첫 쪽의 나머지 칸(건수 등)은 그대로 둔다."""
+        st, body, page, got = None, None, 1, []
+        while page <= 200:
+            st, one = fetch(f"{url}&page={page}")
+            if not isinstance(one, dict):
+                break
+            body = body or one
+            rows = one.get(rows_key) or []
+            got += rows
+            total = (one.get("pagination") or {}).get("total_count")
+            if not rows or (isinstance(total, int) and len(got) >= total):
+                break
+            page += 1
+        if isinstance(body, dict):
+            body = {**body, rows_key: got}
+        return st, body
+
+    def first_read():
+        k, u = next(iter(FIXED.items()))
+        return fetch(u, k)
+
+    # 저장한 쿠키가 살아 있으면 로그인하지 않는다. 거부되면 한 번만 로그인하고, 그래도 거부되면 멈춘다(다시 시도하면 계정이 잠길 수 있다)
+    st0, body0 = first_read() if SESSION.exists() else (401, None)
+    if st0 in (401, 403):
+        login()
+        st0, body0 = first_read()
+    if st0 in (401, 403):
+        print(f"{next(iter(FIXED)):20s} {st0}")
+        print("로그인 뒤 첫 호출이 거부되어 멈춥니다. 다시 시도하지 않았고 raw.json 은 그대로입니다.")
+        b.close()
+        sys.exit(1)
+
+    for i, (k, u) in enumerate(FIXED.items()):
+        if i == 0:
+            status[k], body = st0, body0
+        elif k in PAGED:
+            urls.setdefault(k, urlparse(u).path)
+            status[k], body = paged(u, PAGED[k])
+        else:
+            status[k], body = fetch(u, k)
+        data[k] = trimmed(k, body) if body is not None and k in TRIM else body
+    # 비밀값은 값을 버리고 있는지만 남긴다: 설정, 배포 키
+    if data.get("config"):
+        scrub_config(data["config"])
+    for a in (data.get("agents") or {}).get("workflows", []):
+        a["has_deploy_key"] = bool(a.pop("deploy_key", None))
+    for a in (data.get("riskAgents") or {}).get("workflows", []):
+        a["has_deploy_key"] = bool(a.pop("deployKey", None))
+    # 결재 로그는 쪽 단위로 끝까지 읽는다(200건씩)
+    rows, off, total, st = [], 0, None, None
+    while True:
+        st, body = fetch(f"/api/admin/approval/log?limit=200&offset={off}", "approvalLog")
+        if not body:
+            break
+        rows += body.get("rows", [])
+        total = body.get("total", len(rows))
+        if not body.get("rows") or len(rows) >= total:
+            break
+        off += 200
+    status["approvalLog"], data["approvalLog"] = st, {"rows": rows, "total": total if total is not None else len(rows)}
+    # 제품 관리 화면 목록(따로 옮기는 어댑터가 없는 화면). 이미 읽는 경로는 건너뛴다
+    for sc in screen_lists(set(urls.values())):
+        k = f"screen:{sc['id']}"
+        if sc.get("quiet"):
+            status[k] = "quiet"
+            continue
+        # 목록 후보를 차례로(필수 인자가 있어 422 · 없어진 경로 404 면 다음 후보)
+        for path in sc["paths"]:
+            urls.pop(k, None)
+            status[k], body = fetch(path + ("&" if "?" in path else "?") + f"page=1&page_size={SCREEN_ROWS}&limit={SCREEN_ROWS}", k)
+            if body is not None:
+                break
+        if body is not None:
+            try:
+                data[k] = {"title": sc["title"], "menu": sc["menu"], "writes": sc["writes"], **trim_screen(body)}
+            except Exception as exc:  # 모양이 예상과 다르면 그 화면만 버린다
+                status[k] = f"shape:{type(exc).__name__}"
+    # 시스템 알람 이력(14일, 20건씩 5쪽까지): 규칙 · 심각도 · 발생 · 확인 여부 · 대상 종류와 id 만(제목 · 이름 · 증거는 버린다)
+    alerts, st = [], None
+    for page in range(1, 6):
+        st, body = fetch(f"/api/admin/anomaly-alerts/history?status=all&days=14&page={page}", "alertHistory")
+        got = (body or {}).get("items") or []
+        alerts += [{"id": x.get("id"), "rule_id": x.get("rule_id"), "severity": x.get("severity"), "occurred_at": x.get("occurred_at"),
+                    "ack": bool(x.get("acknowledged_at")),
+                    "target": {"kind": (x.get("target_display") or {}).get("kind"), "ref": (x.get("target_display") or {}).get("reference")},
+                    "workflow": (x.get("workflow_display") or {}).get("reference")} for x in got]
+        if not got or len(alerts) >= int((body or {}).get("total") or 0):
+            break
+    status["alertHistory"], data["alertHistory"] = st, {"items": alerts}
+    # 양식 상세(단계 · 블록: 평가지가 들어 있는지)
+    data["formDetails"] = {}
+    for f in [x for x in (data.get("approvalForms") or {}).get("forms", []) if x.get("id") is not None]:
+        s, body = fetch(f"/api/admin/approval/forms/{f['id']}", "formDetails")
+        if body:
+            data["formDetails"][str(f["id"])] = body
+    # 토큰 한도 정책(꺼진 정책 포함, 200건씩 끝까지). 대상 이름 · 메모 · 만든 사람은 버린다
+    policies, page, st = [], 1, None
+    while page <= 20:
+        st, body = fetch(f"/api/admin/user-token/policy?page={page}&page_size=200", "tokenPolicies")
+        if not isinstance(body, dict):
+            break
+        got = body.get("policies") or []
+        policies += [only(x, "id", "name", "target_type", "target_id", "period_type", "scope", "agent_deploy_scope", "model_provider", "model_id",
+                          "token_limit", "action_on_exceed", "is_active") for x in got]
+        if not got or page >= int((body.get("pagination") or {}).get("total_pages") or 1):
+            break
+        page += 1
+    status["tokenPolicies"], data["tokenPolicies"] = st, {"policies": policies}
+    # 활성 정책의 구성원 사용량(정책당 한 번, 50개까지). 사람 이름은 버린다
+    data["tokenPolicyMembers"], codes = {}, []
+    for pol in [x for x in policies if x.get("is_active") and x.get("id") is not None][:50]:
+        s, body = fetch(f"/api/admin/user-token/policy/{pol['id']}/members", "tokenPolicyMembers")
+        codes.append(s)
+        if isinstance(body, dict):
+            data["tokenPolicyMembers"][str(pol["id"])] = {
+                "members": [only(m, "user_id", "used_tokens", "included", "governing") for m in body.get("members") or []],
+                "member_count": body.get("member_count"), "pool_used_tokens": body.get("pool_used_tokens")}
+    status["tokenPolicyMembers"] = next((c for c in codes if c != 200), 200)
+    # 사용량 통계(90일 집계)는 1시간에 한 번만 다시 읽는다. 그 사이에는 앞 판의 값을 그대로 옮긴다(10분 주기마다 집계 조회를 반복하지 않는다)
+    USAGE_KEYS = ("executionStats", "failureStats", "tokenUsage")
+    try:
+        prev = json.loads((OUT / "raw.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        prev = {}
+    usage_at = prev.get("usageReadAt") or 0
+    reuse = time.time() - usage_at < 3600 and all(k in (prev.get("data") or {}) for k in USAGE_KEYS)
+    # 실행 통계(90일): 요약 · 일별 · 실행 상위(서버 상한 50개) · 상태 · 실행 방식. 워크플로 이름은 버리고 식별자만 남긴다
+    top = lambda rows: [only(x, "workflow_id", "user_id", "executions", "avg_time_ms", "max_peak_ram") for x in rows or []]
+    status["executionStats"], body = (200, None) if reuse else fetch("/api/admin/agentflow/execution-stats/overview?days=90&top_n=50", "executionStats")
+    if isinstance(body, dict):
+        tw = body.get("top_workflows") or {}
+        data["executionStats"] = {**only(body, "summary", "status_distribution", "execution_type_distribution"),
+                                  "daily": [only(x, "date", "executions") for x in (body.get("time_series") or {}).get("daily") or []],
+                                  "by_executions": top(tw.get("by_executions")), "by_avg_time": top(tw.get("by_avg_time"))}
+    # 실패 통계(90일): 요약 · 상태 · 실패 상위(서버 상한 50개)
+    status["failureStats"], body = (200, None) if reuse else fetch("/api/admin/agentflow/failure-logs/overview?days=90&top_n=50", "failureStats")
+    if isinstance(body, dict):
+        data["failureStats"] = {**only(body, "summary", "status_distribution"),
+                                "top": [only(x, "workflow_id", "failures", "error_count", "partial_count") for x in body.get("top_failing_workflows") or []]}
+    # 토큰 사용량(90일): 사용자별 합계와 그 사용자가 실행한 Geny 별 횟수 · 토큰(200명씩 끝까지). 사람 이름은 버린다
+    usage, page, st = [], 1, 200 if reuse else None
+    while page <= 20 and not reuse:
+        st, body = fetch(f"/api/admin/user-token/usage?page={page}&page_size=200&start_date={TODAY - timedelta(days=90)}&end_date={TODAY}", "tokenUsage")
+        if not isinstance(body, dict):
+            break
+        got = body.get("users") or []
+        usage += [{**only(x, "user_id", "total_interactions", "total_input_tokens", "total_output_tokens", "total_tokens", "last_interaction"),
+                   "workflow_usage": {n: only(v, "usage_count", "input_tokens", "output_tokens", "total_tokens") for n, v in (x.get("workflow_usage") or {}).items()}}
+                  for x in got]
+        if not got or page >= int((body.get("pagination") or {}).get("total_pages") or 1):
+            break
+        page += 1
+    status["tokenUsage"], data["tokenUsage"] = st, {"users": usage, "days": 90}
+    if reuse:
+        for k in USAGE_KEYS:
+            data[k] = prev["data"][k]
+    else:
+        usage_at = time.time()
+    wf = (data.get("agents") or {}).get("workflows", [])
+    # 모델 → 그 모델을 쓰는 Geny(사용 수 큰 순 60개까지). 색인에는 모든 워크플로가 있어 Geny 목록에 있는 것만 남긴다
+    geny_ids = {a.get("workflow_id") for a in wf}
+    data["llmCatalogWorkflows"], codes = {}, []
+    used = [x for x in (data.get("llmCatalog") or {}).get("items", []) if int(x.get("workflow_count") or 0) > 0 and x.get("id") is not None]
+    for it in sorted(used, key=lambda x: -int(x.get("workflow_count") or 0))[:60]:
+        s, body = fetch(f"/api/admin/llm-catalog/{it['id']}/workflows", "llmCatalogWorkflows")
+        codes.append(s)
+        if isinstance(body, dict):
+            data["llmCatalogWorkflows"][str(it["id"])] = sorted({w.get("workflow_id") for w in body.get("workflows") or [] if w.get("workflow_id") in geny_ids})
+    status["llmCatalogWorkflows"] = next((c for c in codes if c != 200), 200)
+    # 결재 · 공유 · 도구 판정에 걸리는 Geny 만 정의를 읽는다(쓰는 모델 · 연결된 도구 노드 · 기억 사용)
+    seen = {x.get("workflow_id") for x in (data.get("toolPermLogs") or {}).get("logs", [])}
+    seen |= {x.get("workflow_id") for x in (data.get("toolPermExceptions") or {}).get("exceptions", [])}
+    seen |= {x.get("workflowId") for x in (data.get("inspections") or {}).get("inspections", [])}
+    seen |= {x.get("workflowId") for x in (data.get("riskAgents") or {}).get("workflows", []) if x.get("riskLevel")}
+    # 결재 문서의 대상 워크플로: app.* 는 workflow_id=<id>, agent.deploy 는 workflow:<id>
+    seen |= {m.group(1) or m.group(2) for r in (data.get("approvalLog") or {}).get("rows", []) for m in [re.search(r"workflow_id=([^,|]+)|workflow:([^,|]+)", str(r.get("target_ref") or ""))] if m}
+    # 한도 초과 · 임박 · 개별 한도 · 보류 파일이 있는 Geny(40개까지): 화면의 자원 숫자가 설치 전체와 맞도록 그래프에 올린다
+    hot = [x.get("workflow_id") for x in (data.get("genyLimits") or {}).get("items", [])
+           if x.get("workflow_id") in geny_ids and (x.get("status") in ("over", "near") or x.get("workspace_custom") or x.get("sandbox_custom") or int(x.get("held_files") or 0) > 0)]
+    seen |= set(hot[:40])
+    pick = [a for a in wf if a.get("workflow_id") and (a.get("deployment_stage") != "idle" or a.get("is_shared") or a.get("is_frozen") or a.get("workflow_id") in seen)]
+    data["definitions"] = {}
+    for a in pick:
+        s, body = fetch(f"/api/admin/agentflow/load/{a['workflow_id']}?user_id={a.get('user_id') or ''}", "definitions")
+        if body:
+            content = body.get("content") or {}
+            # 정의 전체는 크고 프롬프트 · 비밀값이 들어 있어 노드 이름 · 자원 식별자 · 연결만 남긴다.
+            # 비밀값(password · api_key 등)은 값을 버리고 「평문으로 채워져 있는 칸 이름」만 남긴다.
+            keep = ("provider", "openai_model", "anthropic_model", "vllm_model", "openrouter_model", "azure_deployment", "claude_code_model",
+                    "google_model", "vertex_model", "bedrock_model", "xgen_router_model", "codex_model",
+                    "enable_memory", "enable_self_evolution", "tool_exposure", "max_iterations", "cli_max_budget_usd",
+                    "context_window", "enable_compaction", "max_tokens", "output_length_mode",
+                    "collection_name", "tool_id", "connection_id", "session_id", "host", "database", "smtp_host", "preset", "search_method")
+            secret = re.compile(r"(password|passwd|api_key|apikey|secret|token)$", re.I)
+
+            def pick_params(ps):
+                out = {pp.get("id"): pp.get("value") for pp in ps if pp.get("id") in keep}
+                if any(pp.get("id") == "recipient" for pp in ps):
+                    rcpt = next(str(pp.get("value") or "") for pp in ps if pp.get("id") == "recipient")
+                    out["recipient_domains"] = sorted({x.split("@")[-1].strip() for x in re.split(r"[,; ]+", rcpt) if "@" in x})
+                out["plain_secrets"] = [pp.get("id") for pp in ps if secret.search(str(pp.get("id") or "")) and str(pp.get("value") or "").strip()]
+                # 모델 주소는 값 대신 채워졌는지만
+                if any(pp.get("id") == "base_url" for pp in ps):
+                    out["base_url_set"] = any(pp.get("id") == "base_url" and str(pp.get("value") or "").strip() for pp in ps)
+                return out
+
+            nodes = [{"id": n.get("id"), "fn": (n.get("data") or {}).get("id"), "name": (n.get("data") or {}).get("nodeName"),
+                      "params": pick_params((n.get("data") or {}).get("parameters") or [])}
+                     for n in content.get("nodes", [])]
+            edges = [{"from": (e.get("source") or {}).get("nodeId"), "to": (e.get("target") or {}).get("nodeId"), "port": (e.get("target") or {}).get("portId")}
+                     for e in content.get("edges", [])]
+            data["definitions"][a["workflow_id"]] = {"nodes": nodes, "edges": edges}
+    # 인프라 동기화가 쓸 제품 GET(호스트 · GPU · 모델 서빙 · 샌드박스 워커). 그 스크립트는 직접 로그인하지 못해(브라우저 세션 전용) 이 세션으로 1시간에 한 번 읽어 둔다.
+    # 목록은 sync-infra 의 PRODUCT_GETS 하나뿐이다(여기서 다시 적지 않는다). 설정 응답은 같은 비밀값 지우기를 거친다
+    pinfra = OUT / "product-infra.json"
+    if not pinfra.exists() or time.time() - pinfra.stat().st_mtime > 3600:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sync_infra", Path(__file__).resolve().parent / "sync-infra.py")
+        si = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(si)
+        got, miss = {}, {}
+        for k, path in si.PRODUCT_GETS.items():
+            st, body = fetch(path)
+            if st == 200 and body is not None:
+                got[k] = scrub_config(body) if k == "config" and isinstance(body, dict) else body
+            else:
+                miss[k] = st
+        pinfra.write_text(json.dumps({"readAt": time.strftime("%Y-%m-%dT%H:%M:%S+09:00"), "data": got, "missing": miss}, ensure_ascii=False), encoding="utf-8")
+    ctx.storage_state(path=str(SESSION))
+    b.close()
+
+# 수집 계정: 그 계정의 로그인이 울리는 알림(설치 파일 loginAlertRules)은 어댑터가 장애 알림에서 뺀다. 메일은 남기지 않고 id 만
+me = next((u.get("id") for u in (data.get("users") or {}).get("users", []) if str(u.get("email") or "").lower() == EMAIL.lower()), None)
+collector = {"user_id": me, "loginAlertRules": INSTALL.get("loginAlertRules") or [], "loggedInAt": logged_in_at}
+raw = {"readAt": time.strftime("%Y-%m-%dT%H:%M:%S+09:00"), "usageReadAt": usage_at, "base": BASE, "install": INSTALL.get("name"), "collector": collector,
+       "status": status, "urls": urls, "data": data}
+(OUT / "raw.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+for k, s in status.items():
+    print(f"{k:20s} {s}")
+print("forms", len(data["formDetails"]), "| geny", len(wf), "| definitions", len(data["definitions"]), "| saved", OUT / "raw.json")
+print("login", "this run" if logged_in_at else "reused session", "| collector id", "found" if me is not None else "not found")
+print("policies", len(policies), "| members", len(data["tokenPolicyMembers"]), "| catalog", len((data.get("llmCatalog") or {}).get("items", [])),
+      "| limits", len((data.get("genyLimits") or {}).get("items", [])))

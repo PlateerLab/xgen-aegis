@@ -1,0 +1,78 @@
+// 옴니퓨즈 검색 서버가 읽는 Aegis 그래프: 항목(이름 · 종류 · 요약 속성) · 연결(관계 이름) · 통제 공백(대상 · 기준 연결).
+// 화면과 같은 스키마 · 규칙 모듈로 만든다(종류 이름 · 값 표기 · 통제 공백 판정이 화면과 같다).
+// 사용: (사이트 루트에서) node tools/export-search.mjs [출력 경로]   기본 .live-raw/search-graph.json
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createServer } from 'vite';
+
+const HOME = resolve(process.env.AEGIS_HOME ?? '.');
+const OUT = process.argv[2] ?? resolve(HOME, '.live-raw/search-graph.json');
+const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+try {
+  const S = await server.ssrLoadModule('/src/model/schema.ts');
+  const R = await server.ssrLoadModule('/src/model/rules.ts');
+  const W = await server.ssrLoadModule('/src/model/world.ts');
+  const D = await server.ssrLoadModule('/src/model/describe.ts');
+  const M = await server.ssrLoadModule('/src/model/manage.ts');
+  const L = await server.ssrLoadModule('/src/model/lineage.ts');
+  const snap = JSON.parse(readFileSync(resolve(HOME, 'public/data/live.json'), 'utf8'));
+  // 데이터와 함께 온 종류(제품 화면 목록 줄)와 화면 계약의 조작을 등록한다(화면과 같은 정의)
+  S.registerTypes(snap.types ?? []);
+  M.registerContractOps(snap.menus ?? []);
+  const w = new W.World(snap.objects, snap.links);
+  const findings = R.evaluate(w);
+  const empty = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+  // 속성: 값이 있는 것 전부(앞 몇 개로 자르면 뒤 속성을 「없다」고 답한다), 화면 표기 그대로, 긴 값은 자른다
+  const VALUE_MAX = 160;
+  const nodes = w.objects.map((o) => {
+    const t = S.OT[o.type];
+    const attrs = [];
+    for (const p of t?.props ?? []) {
+      const v = o.props[p.key];
+      if (empty(v)) continue;
+      let s = String(S.fmtValue(o.type, p.key, v, o) ?? '').replace(/\s+/g, ' ').trim();
+      if (!s || s === '-') continue;
+      if (s.length > VALUE_MAX) s = s.slice(0, VALUE_MAX - 1) + '…';
+      attrs.push([p.label, s]);
+    }
+    const sum = D.summarize(o, w, findings);
+    // 이 항목에 할 수 있는 조작(관제 대화창의 GPT 가 조치를 제안할 때 고르는 목록). 이름은 대상 상태에 따라 바뀐다
+    const ctx = { w, target: o, actor: M.ownerOf(w, o.id) };
+    // 입력 칸(키 · 이름 · 종류 · 고를 수 있는 값 · 지금 값): GPT 가 말에 나온 값을 채워 제안하면 대화에서 바로 적용한다.
+    // 항목 고르기 칸(pick)은 넘기지 않는다(그런 조작은 관리 화면 입력 창에서)
+    const fieldsFor = (d, c) => {
+      try {
+        const init = M.initialValues(d, c);
+        return M.fieldsOf(d, c).filter((f) => f.kind !== 'pick' && f.kind !== 'picks').slice(0, 6).map((f) => ({
+          key: f.key, label: f.label, kind: f.kind, ...(f.required ? { required: true } : {}),
+          ...(f.kind === 'select' || f.kind === 'multi' ? { options: Object.entries(M.optionsFor(f, c)).slice(0, 12).map(([k, v]) => `${k}=${v}`) } : {}),
+          ...(init[f.key] !== null && init[f.key] !== undefined && init[f.key] !== '' ? { now: init[f.key] } : {}),
+        }));
+      } catch { return []; }
+    };
+    const ops = M.opsFor(w, o.id).map((d) => ({ op: d.id, label: typeof d.label === 'function' ? d.label(ctx) : d.label, fields: fieldsFor(d, ctx) }));
+    // 바로 가기 조작(대상 없이 여는 「새 정책」 등. 화면은 이 항목으로 채워 연다)
+    for (const d of (M.SHORTCUTS[o.type] ?? []).map(M.opById).filter(Boolean)) {
+      if (ops.some((x) => x.op === d.id)) continue;
+      const c = { w, target: null, actor: ctx.actor };
+      ops.push({ op: d.id, label: typeof d.label === 'function' ? d.label(c) : d.label, shortcut: true, fields: fieldsFor(d, c) });
+    }
+    // 통제 공백 수: 화면과 같은 기준(에이전트는 구성 포함)
+    const gaps = o.type === 'Agent' ? L.agentGaps(w, findings, o.id).length : findings.filter((f) => f.affected.includes(o.id) || f.anchor === o.id).length;
+    return { id: o.id, type: o.type, typeLabel: t?.label ?? o.type, group: t?.group ?? '', title: o.title, attrs, sub: sum.sub ?? '', ops, gaps };
+  });
+  const edges = w.links.map((l) => ({ s: l.from, p: S.LT[l.type]?.label ?? l.type, o: l.to }));
+  const gaps = findings.map((f) => ({
+    id: `gap:${f.id}`, rule: f.rule, title: f.title, severity: R.SEVERITY_LABEL[f.severity] ?? f.severity, category: R.CATEGORY_LABEL[f.category] ?? f.category,
+    kind: R.KIND_LABEL[f.kind] ?? f.kind, fix: f.fix ?? '', where: f.where ?? '', anchor: f.anchor ?? null, affected: f.affected ?? [],
+  }));
+  const types = Object.fromEntries(S.OBJECT_TYPES.map((t) => [t.id, { label: t.label, group: t.group, ...(S.TYPE_ALIASES[t.id]?.length ? { aliases: S.TYPE_ALIASES[t.id] } : {}), ...(S.BASE_TYPE_IDS.has(t.id) ? {} : { screenList: true }) }]));
+  // 심각도(높은 것부터) · 조치 구분 표기: 검색 서버가 정렬 · 말에 같은 표기를 쓴다
+  const labels = { severity: Object.values(R.SEVERITY_LABEL), kind: R.KIND_LABEL };
+  const out = { readAt: snap.readAt, types, groups: Object.fromEntries(S.GROUPS.map((g) => [g.id, g.label])), labels, nodes, edges, gaps };
+  writeFileSync(OUT + '.tmp', JSON.stringify(out));
+  renameSync(OUT + '.tmp', OUT);
+  console.log(`search-graph ${nodes.length} 항목 · ${edges.length} 연결 · ${gaps.length} 통제 공백 → ${OUT}`);
+} finally {
+  await server.close();
+}

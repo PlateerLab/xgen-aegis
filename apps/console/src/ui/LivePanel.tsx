@@ -1,0 +1,80 @@
+// 실데이터 「바뀐 것」: 읽을 때마다 앞 판과 비교한 차이(증분)를 시간 순으로 보여 준다.
+import { useEffect, useRef } from 'react';
+import type { LiveSnapshot } from '../adapters/xgenAdmin';
+import { OBJECT_TYPES, OT, fmtSetting, fmtValue, propLabel } from '../model/schema';
+
+const TYPE = Object.fromEntries(OBJECT_TYPES.map((t) => [t.id, t.label]));
+const t = (iso: string) => iso.slice(5, 16).replace('T', ' ');
+const LIST_LIMIT = { changed: 8, added: 6, removed: 6, gaps: 4 };
+type Item = { type: string; props: Record<string, unknown> };
+/** 이름(title)이거나 지금 스키마에 있는 속성인가. 스키마에서 빠진 옛 속성의 변경은 보이지 않는다. */
+const known = (o: Item | undefined, prop: string) => prop === 'title' || !!OT[o?.type ?? '']?.props.some((p) => p.key === prop);
+/** 바뀐 값: 예 / 아니요, 값 목록 · 운영 설정 값의 이름, 숫자는 단위와 천 단위 구분으로 적는다. */
+const val = (o: Item | undefined, prop: string, v: string) => {
+  if (v === '') return '(빈 값)';
+  if (v === 'true') return '예';
+  if (v === 'false') return '아니요';
+  const type = o?.type ?? '';
+  if (type === 'Setting' && prop === 'value') return fmtSetting(v, typeof o?.props.key === 'string' ? o.props.key : undefined);
+  const def = OT[type]?.props.find((p) => p.key === prop);
+  // 목록 값은 비교할 때 「, 」로 이어 적혀 있다
+  if (def?.options) return def.type === 'list' ? v.split(', ').map((x) => def.options![x] ?? x).join(' · ') : def.options[v] ?? v;
+  return /^-?\d+(\.\d+)?$/.test(v) ? fmtValue(type, prop, Number(v)) : v;
+};
+
+export function LivePanel({ snap, onClose, onSelect }: { snap: LiveSnapshot & { checkedAt?: string }; onClose: () => void; onSelect: (id: string) => void }) {
+  const objOf = new Map<string, Item>(snap.objects.map((o) => [o.id, o]));
+  const close = useRef(onClose);
+  close.current = onClose;
+  // Esc 로 닫는다(관리 창이 떠 있으면 그 창이 먼저 받는다)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  return (
+    <div className="live-panel" role="dialog" aria-label="실데이터 바뀐 것">
+      <div className="live-head">
+        <div>
+          <b>변경 이력</b>
+          <div className="muted sm">최근 변경 {t(snap.readAt)} · 최근 동기화 {t(snap.checkedAt ?? snap.readAt)}</div>
+        </div>
+        <button className="btn-text" onClick={onClose}>닫기</button>
+      </div>
+      <div className="live-body">
+        {snap.changes.map((c, i) => {
+          const changed = c.changed.filter((x) => known(objOf.get(x.id), x.prop));
+          const first = i === snap.changes.length - 1 && !c.removed.length && !c.changed.length;
+          const hidden = Math.max(0, changed.length - LIST_LIMIT.changed) + Math.max(0, c.added.length - LIST_LIMIT.added) + Math.max(0, c.removed.length - LIST_LIMIT.removed);
+          return (
+            <div key={c.at + i} className="live-item">
+              <div className="live-at">{t(c.at)}{first ? ' · 최초 동기화' : ''}</div>
+              <div className="live-sum">
+                <span>추가 {c.added.length.toLocaleString('ko-KR')}</span><span>삭제 {c.removed.length.toLocaleString('ko-KR')}</span><span>변경 {changed.length.toLocaleString('ko-KR')}</span>
+                <span>Link +{c.links.added.toLocaleString('ko-KR')} −{c.links.removed.toLocaleString('ko-KR')}</span>
+                {c.opened.length ? <span className="bad-text">통제 공백 발생 {c.opened.length.toLocaleString('ko-KR')}</span> : null}
+                {c.closed.length ? <span>통제 공백 해소 {c.closed.length.toLocaleString('ko-KR')}</span> : null}
+              </div>
+              {!first ? (
+                <ul className="live-list">
+                  {changed.slice(0, LIST_LIMIT.changed).map((x, j) => {
+                    const o = objOf.get(x.id);
+                    return <li key={'c' + j}><button className="link" onClick={() => onSelect(x.id)}>{x.title}</button> · {x.prop === 'title' ? '이름' : propLabel(o?.type ?? '', x.prop)}: <s>{val(o, x.prop, x.from)}</s> → <b>{val(o, x.prop, x.to)}</b></li>;
+                  })}
+                  {c.added.slice(0, LIST_LIMIT.added).map((x) => <li key={'a' + x.id}>+ {TYPE[x.type] ?? x.type} <button className="link" onClick={() => onSelect(x.id)}>{x.title}</button></li>)}
+                  {c.removed.slice(0, LIST_LIMIT.removed).map((x) => <li key={'r' + x.id}>− {TYPE[x.type] ?? x.type} {x.title}</li>)}
+                  {c.opened.slice(0, LIST_LIMIT.gaps).map((x) => <li key={'o' + x} className="bad-text">통제 공백 발생 · {x}</li>)}
+                  {c.closed.slice(0, LIST_LIMIT.gaps).map((x) => <li key={'d' + x}>통제 공백 해소 · {x}</li>)}
+                  {hidden ? <li className="muted">외 {hidden.toLocaleString('ko-KR')}건</li> : null}
+                  {!changed.length && !c.added.length && !c.removed.length && !c.opened.length && !c.closed.length ? <li className="muted">표시할 변경이 없습니다.</li> : null}
+                </ul>
+              ) : (
+                <div className="muted sm">최초 동기화로 변경 이력이 없습니다.</div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

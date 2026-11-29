@@ -1,0 +1,494 @@
+// 배포 전 검사: 화면 데이터(XGEN 실데이터)와 엔진 회귀 시험 데이터 둘(Geny 시험 데이터 · 캔버스 시험 데이터, 화면에는 안 나옴)의
+// 모든 상태(현행 · 기준안 · 전체 강화, 각각 제품 보강 포함 여부)에서 스키마 정합성 검사와 규칙 판정을 돌린다.
+// 오류 등급 위반, 수준 단조(강화할수록 공백이 늘지 않음) 위반, 판정 사례 실패, 관리 엔진 시험 실패가 하나라도 있으면 실패로 끝난다. 사용: pnpm run check
+import { createServer } from 'vite';
+
+const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+const m = await server.ssrLoadModule('/src/useOntology.ts');
+const SETS = {
+  live: m.MODEL.data,
+  geny: (await server.ssrLoadModule('/src/cases/geny.ts')).GENY,
+  bank: (await server.ssrLoadModule('/src/cases/bank.ts')).BANK,
+};
+const c = await server.ssrLoadModule('/src/model/checks.ts');
+const t = await server.ssrLoadModule('/src/model/trees.ts');
+let fail = 0;
+for (const id of Object.keys(SETS)) {
+  const all = SETS[id].baseline.options.map((o) => o.id);
+  const states = [['현행', null], ['기준안', { withProduct: false, strict: [] }], ['기준안+보강', { withProduct: true, strict: [] }], ['전체 강화', { withProduct: false, strict: all }], ['전체 강화+보강', { withProduct: true, strict: all }]];
+  const n = {};
+  for (const [name, s] of states) {
+    const o = m.buildOntology(SETS[id], s);
+    const rs = c.runChecks(o.world);
+    const errs = rs.filter((r) => r.level === 'error' && r.violations.length);
+    const warns = rs.filter((r) => r.level === 'warn' && r.violations.length);
+    const k = { setting: 0, product: 0, ops: 0 };
+    o.findings.forEach((f) => k[f.kind]++);
+    n[name] = { all: o.findings.length, setting: k.setting };
+    const trees = t.TREES.map((d) => `${d.id}:${t.countNodes(t.buildTree(d, o.world))}`).join(' ');
+    console.log(`${id.padEnd(5)} ${name.padEnd(14)} 오브젝트 ${o.world.objects.length} 링크 ${o.world.links.length} | 검사 ${rs.length - errs.length - warns.length}/${rs.length} | 공백 ${o.findings.length} (설정 ${k.setting} · 보강 ${k.product} · 운영 ${k.ops}) | 계층 ${trees}`);
+    [...errs, ...warns].forEach((r) => console.log(`   [${r.level}] ${r.label}: ${r.violations.slice(0, 5).map((v) => (v.obj ?? `${v.link.type}:${v.link.from}->${v.link.to}`) + ' ' + v.msg).join(' | ')}`));
+    fail += errs.length;
+  }
+  // 수준 단조: 기준안은 현행 설정 공백을 줄이고, 전체 강화는 설정 공백을 남기지 않으며, 강화와 제품 보강은 공백을 늘리지 않는다
+  const mono = [
+    [n['현행'].setting === 0 || n['기준안'].setting < n['현행'].setting, `설정(기준안) ${n['기준안'].setting} < 설정(현행) ${n['현행'].setting}`],
+    [n['전체 강화'].setting === 0, `설정(전체 강화) ${n['전체 강화'].setting} === 0`],
+    [n['전체 강화+보강'].all <= n['기준안+보강'].all, `전체(전체 강화+보강) ${n['전체 강화+보강'].all} <= 전체(기준안+보강) ${n['기준안+보강'].all}`],
+    [n['기준안+보강'].all < n['현행'].all, `전체(기준안+보강) ${n['기준안+보강'].all} < 전체(현행) ${n['현행'].all}`],
+  ];
+  for (const [ok, why] of mono) {
+    if (!ok) fail++;
+    console.log(`${id.padEnd(5)} 수준 단조 ${ok ? '통과' : '실패'} · ${why}`);
+  }
+}
+// 판정 사례: 도구 권한 판정 순서(공지 · 컨플루언스 「25. dev」 4절), DB 연결 열기, 배포 실행의 허용 범위,
+// 토큰 한도 판정 순서(지배 군 · 배포 상태 범위 · 할당량 주체 · 모델 층 · 판정 불가 · 경로별 면제)와 한도 밖 사용자
+const MODS = {
+  toolJudge: await server.ssrLoadModule('/src/model/toolJudge.ts'),
+  tokenJudge: await server.ssrLoadModule('/src/model/tokenJudge.ts'),
+};
+const G = SETS.geny;
+const ALL = G.baseline.options.map((o) => o.id);
+// edits: 직접 수정 배열({ obj, prop, value }). 수준 패치 뒤에 적용된다
+const W = (strict, withProduct = false, edits = []) => m.buildOntology(G, strict === null ? null : { withProduct, strict }, edits).world;
+const ZERO_LIMIT = W(null, false, [{ obj: 'tq-user-han', prop: 'tokenLimit', value: 0 }]);
+// mod 는 판정 모듈(기본 toolJudge). want · step 이 있으면 결과와 끝난 단계를 비교하고, check 가 있으면 그 조건도 함께 본다
+const cases = [
+  { name: '스위치 꺼짐이면 판정하지 않음', fn: 'judge', w: W(null), args: ['p-han', 'ag-mkt', 'tb-web'], want: 'off', step: 0 },
+  { name: '역할 허용이면 통과(역할 합침)', fn: 'judge', w: W([]), args: ['p-lee', 'ag-loan', 'tb-db'], want: 'pass', step: 4 },
+  { name: '설정한 역할이 없으면 기본 적용 방식(기록만)', fn: 'judge', w: W([]), args: ['p-moon', 'ag-loan', 'tb-db'], want: 'violation', step: 5 },
+  { name: '설정한 역할이 없으면 기본 적용 방식(막기)', fn: 'judge', w: W(ALL), args: ['p-moon', 'ag-loan', 'tb-db'], want: 'blocked', step: 5 },
+  { name: '설정한 역할이 모두 기록만이면 위반(통과)', fn: 'judge', w: W([]), args: ['p-kang', 'ag-mkt', 'tb-git'], want: 'violation', step: 5 },
+  { name: '지금 버전의 워크플로 예외는 막기보다 먼저 통과', fn: 'judge', w: W(ALL), args: ['p-han', 'ag-mkt', 'tb-web'], want: 'pass', step: 3 },
+  { name: '버전이 바뀐 예외는 쓰지 않고 막기', fn: 'judge', w: W(ALL), args: ['p-han', 'ag-personal', 'tb-ssh'], want: 'blocked', step: 5 },
+  { name: '신원 없는 호출은 막힘', fn: 'judge', w: W([]), args: [null, 'ag-month', 'tb-pgmcp'], want: 'blocked', step: 1 },
+  { name: '잠긴 묶음은 슈퍼유저도 막힘', fn: 'judge', w: W([]), args: ['p-choi', 'ag-month', 'tb-pgmcp'], want: 'blocked', step: 2 },
+  { name: '같은 대상 예외가 여럿이면 사용 중인 예외로 통과', fn: 'judge', w: W(ALL), args: ['p-jung', 'ag-audit', 'tb-ssh'], want: 'pass', step: 3 },
+  { name: '회사 상한 밖 묶음은 역할 · 예외로 열 수 없음', fn: 'judge', w: W(ALL, true), args: ['p-han', 'ag-personal', 'tb-ssh'], want: 'blocked', step: 2 },
+  { name: 'DB 연결의 주인도 공유 대상도 아니면 막힘', fn: 'dbAccess', w: W(null), args: ['p-moon', 'db-loan'], want: 'blocked', step: 2 },
+  { name: '공유 대상 역할이면 읽기 전용 연결을 엶', fn: 'dbAccess', w: W(null), args: ['p-lee', 'db-loan'], want: 'pass', step: 4 },
+  { name: '배포 실행은 배포 단위 허용 범위 밖이면 막힘', fn: 'judgeDeploy', w: W([], true), args: ['ag-report', 'tb-web'], want: 'blocked', step: 6 },
+  { name: '사용자 정책이 역할 정책보다 먼저 적용', mod: 'tokenJudge', fn: 'judgeToken', w: W(null), args: ['p-han', 'ag-personal', 'llm-main'], want: 'pass', step: 8, check: (r) => r.layers[0].group === 'user' },
+  { name: '경고만 정책은 초과해도 통과', mod: 'tokenJudge', fn: 'judgeToken', w: W(null), args: ['p-lee', 'ag-loan', 'llm-main'], want: 'warn', step: 8 },
+  { name: '역할(전체) 풀은 합산 사용량으로 차단', mod: 'tokenJudge', fn: 'judgeToken', w: W(null), args: ['p-kang', 'ag-mkt', null], want: 'blocked', step: 8, check: (r) => r.layers[0].group === 'role_total' },
+  { name: '슈퍼유저도 실행 경로에서는 판정 대상', mod: 'tokenJudge', fn: 'judgeToken', w: W(null), args: ['p-choi', 'ag-month', 'llm-main'], want: 'blocked', step: 8 },
+  { name: '배포 범위 정책은 미배포 실행에서 빠짐', mod: 'tokenJudge', fn: 'judgeToken', w: W(null), args: ['p-moon', 'ag-loan', 'llm-main'], want: 'nolimit', step: 5 },
+  { name: '배포 실행에는 배포 범위 정책이 적용', mod: 'tokenJudge', fn: 'judgeToken', w: W(null), args: ['p-moon', 'ag-report', 'llm-main'], want: 'pass', step: 8, check: (r) => r.layers[0].group === 'non_superusers' },
+  { name: '배포 호출은 주인 할당량으로 판정', mod: 'tokenJudge', fn: 'judgeToken', w: W(null), args: [null, 'ag-rule', 'llm-main', 'deploy'], want: 'blocked', step: 8, check: (r) => r.payer === 'p-park' },
+  { name: '모델 층은 모든 모델 층과 따로 판정', mod: 'tokenJudge', fn: 'judgeToken', w: W(null), args: ['p-jung', 'ag-audit', 'llm-ext'], want: 'blocked', step: 8, check: (r) => r.layers[0].result === 'pass' && r.layers[1].result === 'blocked' },
+  { name: '한도 0 인 활성 정책이 있으면 판정 불가', mod: 'tokenJudge', fn: 'judgeToken', w: ZERO_LIMIT, args: ['p-lee', 'ag-loan', 'llm-main'], want: 'unavailable', step: 2 },
+  { name: '앱 LLM 은 판정에 실패한 경우 통과', mod: 'tokenJudge', fn: 'judgeToken', w: ZERO_LIMIT, args: [null, 'ag-report', 'llm-main', 'app_llm'], want: 'pass', step: 2 },
+  { name: 'AI Chat 은 슈퍼유저 면제', mod: 'tokenJudge', fn: 'judgeToken', w: W(null, false, [{ obj: 'set-aichatquota', prop: 'value', value: 'all' }]), args: ['p-choi', 'ag-month', null, 'ai_chat'], want: 'nolimit', step: 0 },
+  { name: '현행에는 한도 밖 사용자가 있음', mod: 'tokenJudge', fn: 'coverage', w: W(null), args: [], check: (r) => r.uncovered.includes('p-guest') && r.uncovered.includes('p-moon') },
+  { name: '기준안 적용 뒤 한도 밖 사용자 없음', mod: 'tokenJudge', fn: 'coverage', w: W([]), args: [], check: (r) => r.uncovered.length === 0 },
+];
+let passed = 0;
+for (const { name, mod = 'toolJudge', fn, w, args, want, step, check } of cases) {
+  const run = MODS[mod][fn];
+  if (typeof run !== 'function') {
+    fail++;
+    console.log(`판정 실패 · ${name}: 판정 함수 ${fn} 없음`);
+    continue;
+  }
+  const r = run(w, ...args);
+  const ok = (want === undefined || (r.result === want && r.step === step)) && (!check || check(r) === true);
+  if (ok) passed++;
+  else fail++;
+  // 판정 결과가 없는 사례(한도 밖 사용자 계산)는 사용자 수를 적는다
+  const got = 'result' in r ? `${r.result}/${r.step} ${r.reason}` : `한도 밖 ${r.uncovered.length}명 · 경고만 ${r.warnOnly.length}명 · 차단 한도 ${r.covered.length}명`;
+  console.log(`판정 ${ok ? '통과' : '실패'} · ${name}: ${got}`);
+}
+console.log(`판정 사례 ${passed}/${cases.length}`);
+
+// 관리 엔진 시험: 로컬 변경 묶음의 옛 형식 읽기 · 적용 규칙 · 결재 대기 · 승인 · 반려 · 회수 · 되돌리기 · 검증 · 판정 연동.
+// 대상은 아이디가 아니라 타입 · 키로 찾는다. 조작 전수와 완화 단조는 세 데이터 모두, 나머지는 Geny 시험 데이터로 돌린다
+const MG = await server.ssrLoadModule('/src/model/manage.ts');
+const { World, applyOps } = await server.ssrLoadModule('/src/model/world.ts');
+const NOW = '2026-11-26T05:00:00.000Z';
+const errsOf = (w) => c.runChecks(w).filter((r) => r.level === 'error' && r.violations.length).map((r) => `${r.label} ${r.violations.length}건`).join(' · ');
+// 저장소(custom.tsx)와 같은 순서: 조작마다 지금 그래프에서 묶음을 만들고, 번호는 새 묶음이 생길 때만 늘린다
+const desk = (data, applied = null) => {
+  const st = { seq: 0, changes: [] };
+  const ont = () => m.buildOntology(data, applied, st.changes, Date.parse(NOW));
+  const run = (id, values, ctx) => {
+    const r = MG.runOp(ont().world, MG.opById(id), values, ctx, st.seq + 1, NOW);
+    if (r.ok) { st.seq += 1; st.changes = [...MG.supersede(st.changes, r.change, NOW), r.change]; }
+    return r;
+  };
+  const put = (obj, prop, value) => {
+    const next = MG.editProp(ont().world, st.changes, obj, prop, value, st.seq, NOW);
+    st.seq = next.seq;
+    st.changes = next.changes;
+    return next.result;
+  };
+  const decide = (req, d, note) => {
+    const next = MG.decide(ont().world, st.changes, req, d, st.seq + 1, note, NOW);
+    if (next.length > st.changes.length) st.seq += 1;
+    st.changes = next;
+  };
+  const undo = (id) => { st.changes = st.changes.filter((x) => x.id !== id); };
+  return { st, ont, run, put, decide, undo };
+};
+/** 결재 대기가 된 조작은 승인까지 한다(적용된 결과를 보는 시험용). */
+const settle = (s, r) => {
+  if (r.ok && r.change.state === 'pending') s.decide(r.change.doc.obj.id, 'approve');
+  return r;
+};
+// 결재가 걸린 상태: 「에이전트 자원 용량 변경」 결재 필수를 켜고, 슈퍼유저 결재 면제를 exempt 값으로 맞춘다
+const gatedDesk = (exempt = false) => {
+  const s = desk(G);
+  const w = s.ont().world;
+  const act = w.action('agent.resources');
+  const ex = w.setting('APPROVAL_SUPERUSER_EXEMPT');
+  if (act.props.required !== true) s.run('approval.required', {}, { target: act.id });
+  if (!w.out(act.id, 'routesTo').length) s.run('approval.line.set', { line: w.ofType('ApprovalLine')[0].id }, { target: act.id });
+  if ((ex.props.value === 'true') !== exempt) s.run('approval.exempt', {}, { target: ex.id });
+  return s;
+};
+const moreQuota = (o) => ({ quota: Number(o.props.quotaMB) + 1024 });
+// 용량을 바꿀 수 있는 첫 샌드박스(고정본의 자원은 조작이 막힌다)
+const pickSandbox = (w) => w.ofType('AgentSandbox').find((x) => !MG.opById('res.quota').validate(moreQuota(x), { w, target: x, actor: null }));
+const userQuota = (person, tokenLimit) => ({ targetType: 'user', targetUser: person, period: 'daily', scope: 'total', deployScope: 'all', tokenLimit, onExceed: 'block', model: null, name: '' });
+
+let engineTotal = 0;
+let enginePassed = 0;
+// fn 은 [통과 여부, 덧붙일 글]을 돌려준다. 예외는 실패로 센다
+const engine = (name, fn) => {
+  engineTotal++;
+  let ok = false;
+  let note = '';
+  try { [ok, note = ''] = fn(); } catch (e) { note = `예외 ${e.message}`; }
+  if (ok === true) enginePassed++;
+  else fail++;
+  console.log(`엔진 ${ok === true ? '통과' : '실패'} · ${name}${note ? `: ${note}` : ''}`);
+};
+
+const anyQuota = G.objects.find((o) => o.type === 'TokenQuotaPolicy' && Number(o.props.tokenLimit) >= 1);
+const oldEdit = { obj: anyQuota.id, prop: 'tokenLimit', value: 0 };
+engine('옛 형식 읽기(배열)', () => [m.buildOntology(G, null, [oldEdit]).world.get(anyQuota.id).props.tokenLimit === 0]);
+engine('옛 형식 읽기(파일)', () => {
+  const one = (r) => r.changes.length === 1 && r.changes[0].opId === 'prop.edit' && r.changes[0].state === 'direct';
+  let refused = false;
+  try { MG.parseFile({ x: 1 }); } catch { refused = true; }
+  return [one(MG.parseFile({ kind: 'xgen-aegis-edits', version: 1, edits: [oldEdit] })) && one(MG.parseFile([oldEdit])) && refused];
+});
+engine('저장 형식 왕복', () => {
+  const s = gatedDesk();
+  const sbx = pickSandbox(s.ont().world);
+  s.run('res.quota', moreQuota(sbx), { target: sbx.id });
+  const back = MG.parseFile(JSON.parse(JSON.stringify(MG.toFile(s.st.changes, s.st.seq))));
+  return [s.st.changes.some((x) => x.doc) && JSON.stringify(back.changes) === JSON.stringify(s.st.changes) && back.seq === s.st.seq, `변경 ${back.changes.length}건`];
+});
+engine('변경 적용 규칙', () => {
+  const w0 = new World(G.objects, G.links);
+  const act = w0.ofType('ApprovalAction').find((a) => w0.out(a.id, 'routesTo').length);
+  const other = w0.ofType('ApprovalLine').find((l) => l.id !== w0.out(act.id, 'routesTo')[0].id);
+  const gone = w0.ofType('Snapshot')[0] ?? w0.ofType('AgentSandbox')[0];
+  const flipped = act.props.required !== true;
+  const steps = [
+    ['속성 변경', { op: 'set', obj: act.id, prop: 'required', value: flipped }, (w) => w.get(act.id).props.required === flipped],
+    ['N:1 Link 교체', { op: 'addLink', link: { type: 'routesTo', from: act.id, to: other.id } }, (w) => w.out(act.id, 'routesTo').map((x) => x.id).join() === other.id],
+    ['끝이 없는 Link', { op: 'addLink', link: { type: 'routesTo', from: act.id, to: 'no-such-line' } }, (w) => w.links.length === G.links.length],
+    ['Object 삭제', { op: 'removeObject', id: gone.id }, (w) => !w.has(gone.id) && !w.links.some((l) => l.from === gone.id || l.to === gone.id)],
+    ['같은 아이디 Object 추가', { op: 'addObject', obj: { ...act, title: '겹침' } }, (w) => w.objects.length === G.objects.length && w.get(act.id).title === act.title],
+  ];
+  const bad = steps.filter(([, op, expect]) => {
+    const r = applyOps(G.objects, G.links, [op]);
+    const w = new World(r.objects, r.links);
+    return !expect(w) || errsOf(w);
+  }).map(([name]) => name);
+  return [bad.length === 0, bad.join(' · ')];
+});
+engine('바로 적용', () => {
+  const s = desk(G);
+  const act = s.ont().world.ofType('ApprovalAction').find((a) => a.props.exists !== false && a.props.required !== true);
+  const r = s.run('approval.required', {}, { target: act.id });
+  return [r.ok && r.change.state === 'direct' && s.ont().world.get(act.id).props.required === true, r.ok ? `${act.title} · ${r.change.summary}` : r.error];
+});
+engine('결재 대기', () => {
+  const s = gatedDesk();
+  const sbx = pickSandbox(s.ont().world);
+  const r = s.run('res.quota', moreQuota(sbx), { target: sbx.id });
+  const w = s.ont().world;
+  const doc = r.ok && r.change.doc ? w.get(r.change.doc.obj.id) : undefined;
+  return [r.ok && r.change.state === 'pending' && !!doc && doc.props.status === 'pending' && doc.props.local === true
+    && w.in(doc.id, 'recordedAs').some((x) => x.id === sbx.id) && w.get(sbx.id).props.quotaMB === sbx.props.quotaMB && !errsOf(w), r.ok ? doc?.title ?? '결재 문서 없음' : r.error];
+});
+engine('승인', () => {
+  const s = gatedDesk();
+  const sbx = pickSandbox(s.ont().world);
+  const logs = s.ont().world.ofType('ResourceChange').length;
+  const r = s.run('res.quota', moreQuota(sbx), { target: sbx.id });
+  s.decide(r.change.doc.obj.id, 'approve');
+  const w = s.ont().world;
+  return [s.st.changes.at(-1).state === 'approved' && w.get(sbx.id).props.quotaMB === moreQuota(sbx).quota && w.ofType('ResourceChange').length === logs + 1
+    && w.get(r.change.doc.obj.id).props.status === 'approved' && !errsOf(w), `한도 ${sbx.props.quotaMB} → ${w.get(sbx.id).props.quotaMB} MB`];
+});
+engine('반려 · 회수', () => {
+  const s = gatedDesk();
+  const sbx = pickSandbox(s.ont().world);
+  const first = s.run('res.quota', moreQuota(sbx), { target: sbx.id });
+  s.decide(first.change.doc.obj.id, 'reject', '사유');
+  const second = s.run('res.quota', moreQuota(sbx), { target: sbx.id });
+  s.decide(second.change.doc.obj.id, 'cancel');
+  const w = s.ont().world;
+  const [rejected, canceled] = [w.get(first.change.doc.obj.id), w.get(second.change.doc.obj.id)];
+  return [w.get(sbx.id).props.quotaMB === sbx.props.quotaMB && rejected.props.status === 'rejected' && rejected.props.note === '사유' && canceled.props.status === 'canceled' && !errsOf(w)];
+});
+engine('되돌리기', () => {
+  const size = (o) => `통제 공백 ${o.findings.length} · Object ${o.world.objects.length} · Link ${o.world.links.length}`;
+  const before = size(m.buildOntology(G, null));
+  const s = gatedDesk();
+  const sbx = pickSandbox(s.ont().world);
+  const r = s.run('res.quota', moreQuota(sbx), { target: sbx.id });
+  s.decide(r.change.doc.obj.id, 'approve');
+  const changed = size(s.ont());
+  s.st.changes.map((x) => x.id).forEach(s.undo);
+  return [changed !== before && size(s.ont()) === before, `${changed} → ${size(s.ont())}`];
+});
+engine('슈퍼유저 면제', () => {
+  const s = gatedDesk(true);
+  const w = s.ont().world;
+  const superuser = w.ofType('Person').find((p) => p.props.isSuperuser === true);
+  const sbx = pickSandbox(w);
+  const r = s.run('res.quota', moreQuota(sbx), { target: sbx.id, actor: superuser.id });
+  return [r.ok && r.change.state === 'direct' && r.change.exempt === true && s.ont().world.get(sbx.id).props.quotaMB === moreQuota(sbx).quota, r.ok ? `요청자 ${superuser.title}` : r.error];
+});
+engine('결재 행위 없음 → 추가', () => {
+  const s = desk(G);
+  const w0 = s.ont().world;
+  const person = w0.ofType('Person').find((p) => p.props.isSuperuser !== true);
+  const missing = MG.gateOf(w0, 'quota.policy', person.id).kind === 'missing';
+  const direct = s.run('quota.create', userQuota(person.id, 1000), { target: null, actor: person.id });
+  s.run('approval.action.add', { line: w0.ofType('ApprovalLine')[0].id }, { target: w0.action('quota.policy').id });
+  const gated = s.run('quota.create', userQuota(person.id, 2000), { target: null, actor: person.id });
+  const doc = gated.change.doc.obj.id;
+  const depth = w0.ofType('TokenDepth').find((d) => d.props.key === 'user');
+  const recorded = (w) => w.in(doc, 'recordedAs').map((x) => x.id).join();
+  const w1 = s.ont().world;
+  const atDepth = recorded(w1) === depth.id && !w1.has(gated.change.target);
+  s.decide(doc, 'approve');
+  const w2 = s.ont().world;
+  return [missing && direct.ok && direct.change.state === 'direct' && gated.change.state === 'pending' && atDepth && recorded(w2) === gated.change.target && !errsOf(w1) && !errsOf(w2),
+    `승인 전 ${depth.title} · 승인 뒤 ${w2.get(gated.change.target)?.title}`];
+});
+engine('검증', () => {
+  const s = desk(G);
+  const w = s.ont().world;
+  const [person, agent] = [w.ofType('Person')[0], w.ofType('Agent')[0]];
+  const bundle = (locked) => w.ofType('ToolBundle').find((b) => (b.props.locked === true) === locked);
+  const grant = (b, until) => s.run('tool.exception.grant', { person: person.id, agent: agent.id, bundle: b.id, version: 'v1', until, reason: '시험' }, { target: null });
+  const used = [...w.ofType('DbConnection'), ...w.ofType('LlmModel')].find((x) => w.in(x.id, 'uses').length);
+  const line = w.ofType('ApprovalLine').find((l) => w.in(l.id, 'routesTo').some((a) => a.type === 'ApprovalAction'));
+  const tried = [
+    ['한도 0', s.run('quota.create', { ...userQuota(null, 0), targetType: 'all_users' }, { target: null })],
+    ['잠긴 묶음', grant(bundle(true), '2099-12-31')],
+    ['지난 만료일', grant(bundle(false), '2020-01-01')],
+    ['쓰이는 자산 삭제', s.run('asset.delete', {}, { target: used.id })],
+    ['기본 결재선으로 쓰이는 결재선 삭제', s.run('line.delete', {}, { target: line.id })],
+  ];
+  const applied = tried.filter(([, r]) => r.ok).map(([name]) => name);
+  return [applied.length === 0 && s.st.changes.length === 0, applied.length ? `적용됨 ${applied.join(' · ')}` : ''];
+});
+
+// 조작 전수: 조작마다 조건에 맞는 첫 대상에 초기값(빈 칸은 첫 선택지 · 첫 대상)으로 실행하고 그 묶음 하나를 적용한 그래프의 정합성을 본다.
+// flip 이면 지금 값과 다른 값을 넣는다(초기값 그대로면 바뀐 것이 없어 적용되지 않는 조작)
+const firstPick = (f, ctx, taken = []) => (f.pickTypes ?? []).flatMap((ty) => ctx.w.ofType(ty)).find((o) => !taken.includes(o.id) && (!f.pickFilter || f.pickFilter(o, ctx)) && !f.pickDisabled?.(o, ctx))?.id ?? null;
+const fill = (def, ctx, flip) => {
+  const v = MG.initialValues(def, ctx);
+  for (const f of MG.fieldsOf(def, ctx)) {
+    if (f.showIf && !f.showIf(v)) continue;
+    const cur = v[f.key];
+    const empty = cur === null || cur === undefined || cur === '' || (Array.isArray(cur) && !cur.length);
+    const keys = Object.keys(MG.optionsFor(f, ctx));
+    if (f.kind === 'select') v[f.key] = empty ? keys[0] ?? null : flip ? keys.find((k) => k !== cur) ?? cur : cur;
+    else if (f.kind === 'multi') v[f.key] = empty ? keys.slice(0, 1) : !flip ? cur : cur.length > 1 ? cur.slice(1) : keys.filter((k) => !cur.includes(k)).slice(0, 1);
+    else if (f.kind === 'number') v[f.key] = empty ? 1000 : flip ? Number(cur) + 1 : cur;
+    else if (f.kind === 'date') v[f.key] = empty ? '2099-12-31' : cur;
+    else if (f.kind === 'text') v[f.key] = empty && f.required ? '시험' : flip ? `${cur ?? ''}시험` : cur;
+    else if (f.kind === 'pick') v[f.key] = empty ? firstPick(f, ctx) : flip ? firstPick(f, ctx, [cur]) ?? cur : cur;
+    else if (f.kind === 'picks') v[f.key] = empty ? [firstPick(f, ctx)].filter(Boolean) : flip ? cur.slice(1) : cur;
+  }
+  return v;
+};
+/** 필수로 골라야 하는데 고를 선택지 · 대상이 이 데이터에 없는가. */
+const unfillable = (def, ctx) => {
+  const v = fill(def, ctx, false);
+  return MG.fieldsOf(def, ctx).some((f) => f.required && (!f.showIf || f.showIf(v)) && ['pick', 'picks', 'select', 'multi'].includes(f.kind) && (v[f.key] === null || v[f.key] === undefined || (Array.isArray(v[f.key]) && !v[f.key].length)));
+};
+const UNCHANGED = '변경된 값이 없어';
+const NO_LINE = '결재선이 지정되지 않아';
+const FIXED_BUNDLE = '코드에서 고정한 묶음';
+for (const [id, data] of Object.entries(SETS)) {
+  engine(`조작 전수(${id})`, () => {
+    const w = m.buildOntology(data, null).world;
+    const done = [];
+    const skipped = [];
+    const failed = [];
+    for (const def of MG.OPS) {
+      try {
+        const ctxOf = (o) => ({ w, target: o, actor: o ? MG.ownerOf(w, o.id) : null });
+        const runnable = (x) => MG.applies(def, x) && !def.disabled?.(x) && !def.validate?.(fill(def, x, false), x) && !unfillable(def, x);
+        const ctx = (def.types.includes('*') ? [null] : def.types.flatMap((ty) => w.ofType(ty))).map(ctxOf).find(runnable);
+        if (!ctx) { skipped.push(def.id); continue; }
+        const go = (flip) => MG.runOp(w, def, fill(def, ctx, flip), { target: ctx.target?.id ?? null }, 900, NOW);
+        let r = go(false);
+        if (!r.ok && r.error.startsWith(UNCHANGED)) r = go(true);
+        // 값을 바꿔 넣어도 그대로면 이 데이터에는 바꿀 선택지가 없는 조작이다(양식이 하나뿐인 경우 등)
+        if (!r.ok && r.error.startsWith(UNCHANGED)) { skipped.push(def.id); continue; }
+        // 결재 필수인데 기본 결재선이 없는 행위는 요청을 받지 않는다(제품과 같다)
+        if (!r.ok && r.error.startsWith(NO_LINE)) { skipped.push(`${def.id}(결재선 미지정)`); continue; }
+        if (!r.ok) { failed.push(`${def.id} ${r.error}`); continue; }
+        // 결재 대기는 문서만 올린 그래프와 승인된 그래프를 모두 본다
+        const states = r.change.state === 'pending' ? ['pending', 'approved'] : [r.change.state];
+        const broken = states.map((state) => errsOf(m.buildOntology(data, null, [{ ...r.change, state }], Date.parse(NOW)).world)).find(Boolean);
+        if (broken) failed.push(`${def.id} ${broken}`);
+        else done.push(def.id);
+      } catch (e) { failed.push(`${def.id} 예외 ${e.message}`); }
+    }
+    return [failed.length === 0, `실행 ${done.length} · 건너뜀 ${skipped.length}${skipped.length ? `(${skipped.join(', ')})` : ''}${failed.length ? ` · 실패 ${failed.join(' | ')}` : ''}`];
+  });
+}
+// 완화 단조: 통제를 푸는 조작(판정 스위치 끄기 · 내용 통제 사용 중지 · 묶음 잠금 해제)은 통제 공백 수를 줄이지 않는다.
+// 스위치가 꺼진 데이터는 켠 뒤에 끄고, 코드에서 고정한 묶음은 조작 버튼과 상세의 속성 입력 모두 잠금 해제를 거절해야 한다
+for (const [id, data] of Object.entries(SETS)) {
+  engine(`완화 단조(${id})`, () => {
+    const w = m.buildOntology(data, null).world;
+    const tp = w.setting('TOOL_PERMISSION');
+    const flipSwitch = (s) => s.run('tool.switch', {}, { target: tp.id });
+    // [이름, 준비(없으면 null), 완화 조작]
+    const loosen = [
+      ...(tp && tp.props.exists !== false ? [['판정 스위치 끄기', (s) => { if (tp.props.value !== 'on') settle(s, flipSwitch(s)); }, flipSwitch]] : []),
+      ...w.ofType('ControlPolicy').filter((p) => p.props.exists !== false && p.props.enabled === true).map((p) => [`${p.title} 사용 중지`, null, (s) => s.run('policy.toggle', {}, { target: p.id })]),
+      ...w.ofType('ToolBundle').filter((b) => b.props.locked === true).map((b) => [`${b.title} 잠금 해제`, null, (s) => { const r = s.run('tool.bundle.lock', {}, { target: b.id }); return r.ok ? r : s.put(b.id, 'locked', false); }]),
+    ];
+    const rows = loosen.map(([name, prepare, act]) => {
+      const s = desk(data);
+      prepare?.(s);
+      const before = s.ont().findings.length;
+      const r = settle(s, act(s));
+      const refused = !r.ok && r.error.startsWith(FIXED_BUNDLE);
+      return { name, ok: r.ok || refused, refused, before, after: s.ont().findings.length, error: r.ok ? '' : r.error };
+    });
+    const bad = rows.filter((r) => !r.ok || r.after < r.before);
+    return [bad.length === 0, rows.map((r) => `${r.name} ${r.refused ? '거절(코드 고정)' : r.ok ? `${r.before} → ${r.after}` : r.error}`).join(' · ') || '대상 없음'];
+  });
+}
+
+engine('판정 연동', () => {
+  const s = desk(G, { withProduct: false, strict: [] });
+  const w = s.ont().world;
+  const judge = (who, agent, bundle) => MODS.toolJudge.judge(s.ont().world, who, agent, bundle);
+  // 역할이 있는 사용자 × 에이전트가 쓰는 잠기지 않은 묶음 가운데 역할 허용 밖(5단계)으로 끝나는 첫 조합
+  const [p, a, b] = w.ofType('Person').filter((x) => w.out(x.id, 'hasRole').length)
+    .flatMap((x) => w.ofType('Agent').flatMap((y) => w.out(y.id, 'callsTool').filter((z) => z.type === 'ToolBundle' && z.props.locked !== true).map((z) => [x, y, z])))
+    .find(([x, y, z]) => judge(x.id, y.id, z.id).step === 5);
+  const granted = settle(s, s.run('tool.exception.grant', { person: p.id, agent: a.id, bundle: b.id, version: 'v1', until: '2099-12-31', reason: '시험' }, { target: null }));
+  const byException = judge(p.id, a.id, b.id);
+  settle(s, s.run('tool.exception.revoke', {}, { target: granted.change.target }));
+  settle(s, s.run('tool.role.allow', { bundles: [b.id] }, { target: w.out(p.id, 'hasRole')[0].id }));
+  const byRole = judge(p.id, a.id, b.id);
+  // 사용자 정책이 없는 사용자에게 사용자 정책을 만들면 그 정책이 지배 군이 된다
+  const fresh = w.ofType('Person').find((x) => !w.in(x.id, 'limits').length);
+  const group = () => MODS.tokenJudge.judgeToken(s.ont().world, fresh.id, a.id, null).layers[0]?.group;
+  const groupBefore = group();
+  settle(s, s.run('quota.create', userQuota(fresh.id, 1000), { target: null, actor: fresh.id }));
+  return [byException.result === 'pass' && byException.step === 3 && byRole.result === 'pass' && byRole.step === 4 && groupBefore !== 'user' && group() === 'user',
+    `워크플로 예외 ${byException.result}/${byException.step} · 역할 허용 ${byRole.result}/${byRole.step} · 지배 군 ${groupBefore} → ${group()}`];
+});
+engine('적용 순서', () => {
+  const s = desk(G, { withProduct: false, strict: [] });
+  const act = s.ont().world.action('agent.deploy');
+  const r = s.run('approval.required', {}, { target: act.id });
+  const now = s.ont().world.get(act.id).props.required;
+  return [act.props.required === true && r.ok && now === false, `기준안 결재 필수 ${act.props.required} → 로컬 변경 뒤 ${now}`];
+});
+engine('결재선 없는 결재 필수는 요청 거절', () => {
+  const s = desk(G);
+  const w = s.ont().world;
+  const act = w.action('agent.resources');
+  if (act.props.required !== true) s.run('approval.required', {}, { target: act.id });
+  if (s.ont().world.out(act.id, 'routesTo').length) s.run('approval.line.clear', {}, { target: act.id });
+  const sbx = pickSandbox(s.ont().world);
+  const n = s.st.changes.length;
+  const byOp = s.run('res.quota', moreQuota(sbx), { target: sbx.id });
+  const byProp = s.put(sbx.id, 'quotaMB', moreQuota(sbx).quota);
+  return [!byOp.ok && byOp.error.startsWith(NO_LINE) && !byProp.ok && byProp.error.startsWith(NO_LINE) && s.st.changes.length === n, byOp.ok ? '조작 버튼이 적용됨' : byProp.ok ? '속성 입력이 적용됨' : ''];
+});
+engine('속성 입력과 조작 버튼의 결재 판정 일치', () => {
+  // 한도: 속성 입력도 결재 대기가 되고 조작 버튼과 같은 변경(한도 · 개별 한도 · 한도 변경 기록 · 기록 Link)을 만든다
+  const s = gatedDesk();
+  const sbx = pickSandbox(s.ont().world);
+  const kinds = (c) => c.ops.map((x) => (x.op === 'set' ? `set:${x.prop}` : x.op === 'addObject' ? `add:${x.obj.type}` : `${x.op}:${x.link?.type ?? ''}`)).sort().join();
+  const byProp = s.put(sbx.id, 'quotaMB', moreQuota(sbx).quota);
+  const byOp = MG.runOp(s.ont().world, MG.opById('res.quota'), moreQuota(sbx), { target: sbx.id }, 990, NOW);
+  const quotaSame = byProp.ok && byOp.ok && byProp.change.state === 'pending' && byOp.change.state === 'pending' && kinds(byProp.change) === kinds(byOp.change) && byProp.change.action === byOp.change.action;
+  // 잠긴 묶음: 코드에서 고정한 묶음은 속성 입력으로도 풀 수 없다
+  const t = desk(G);
+  const w = t.ont().world;
+  const fixed = w.ofType('ToolBundle').find((b) => b.props.key === 'pgmcp' && b.props.locked === true);
+  const unlock = fixed ? t.put(fixed.id, 'locked', false) : { ok: false, error: FIXED_BUNDLE };
+  // 회수된 예외를 속성 입력으로 되살리면 워크플로 예외 부여 결재를 탄다(행위를 추가한 뒤)
+  const act = w.action('toolperm.exception');
+  if (act.props.exists === false) t.run('approval.action.add', { line: w.ofType('ApprovalLine')[0].id }, { target: act.id });
+  const person = w.ofType('Person').find((x) => x.props.isSuperuser !== true) ?? w.ofType('Person')[0];
+  const agent = w.ofType('Agent')[0];
+  const bundle = w.ofType('ToolBundle').find((b) => b.props.locked !== true);
+  const granted = settle(t, t.run('tool.exception.grant', { person: person.id, agent: agent.id, bundle: bundle.id, version: 'v1', until: '2099-12-31', reason: '시험' }, { target: null, actor: person.id }));
+  settle(t, t.run('tool.exception.revoke', {}, { target: granted.change.target }));
+  const revive = t.put(granted.change.target, 'status', 'active');
+  const gate = MG.gateOf(t.ont().world, 'toolperm.exception', null);
+  const reviveGated = revive.ok && (gate.kind !== 'required' || revive.change.state === 'pending') && revive.change.action === 'toolperm.exception';
+  return [quotaSame && !unlock.ok && unlock.error.startsWith(FIXED_BUNDLE) && reviveGated,
+    `한도 ${byProp.ok ? byProp.change.state : byProp.error} · 고정 묶음 ${unlock.ok ? '풀림' : '거절'} · 예외 되살리기 ${revive.ok ? revive.change.state : revive.error}`];
+});
+engine('재요청은 앞 결재 대기를 회수', () => {
+  const s = gatedDesk();
+  const sbx = pickSandbox(s.ont().world);
+  const first = s.run('res.quota', moreQuota(sbx), { target: sbx.id });
+  const second = s.run('res.quota', { quota: Number(sbx.props.quotaMB) + 2048 }, { target: sbx.id });
+  const states = s.st.changes.filter((c) => c.opId === 'res.quota').map((c) => c.state).join();
+  const w = s.ont().world;
+  return [first.ok && second.ok && states === 'canceled,pending' && w.get(first.change.doc.obj.id).props.status === 'canceled' && w.get(second.change.doc.obj.id).props.status === 'pending' && !errsOf(w), states];
+});
+engine('승인한 순서대로 적용', () => {
+  // 조작 버튼(용량 변경)과 속성 입력은 조작이 달라 둘 다 결재 대기로 남는다. 나중에 승인한 값이 남아야 한다
+  const s = gatedDesk();
+  const sbx = pickSandbox(s.ont().world);
+  const a = s.run('res.quota', { quota: Number(sbx.props.quotaMB) + 1024 }, { target: sbx.id });
+  const b = s.put(sbx.id, 'quotaMB', Number(sbx.props.quotaMB) + 2048);
+  s.decide(b.change.doc.obj.id, 'approve');
+  s.decide(a.change.doc.obj.id, 'approve');
+  const got = s.ont().world.get(sbx.id).props.quotaMB;
+  return [a.ok && b.ok && got === Number(sbx.props.quotaMB) + 1024 && !errsOf(s.ont().world), `한도 ${got} MB`];
+});
+engine('기본 한도 변경이 건별 한도에 반영', () => {
+  const s = desk(G);
+  const w = s.ont().world;
+  const cur = (k) => Number(w.setting(k).props.value);
+  const keys = { wsDefault: 'AGENT_RESOURCE_WORKSPACE_DEFAULT_MB', wsMax: 'AGENT_RESOURCE_WORKSPACE_MAX_MB', sbxDefault: 'AGENT_RESOURCE_SANDBOX_DEFAULT_MB', sbxMax: 'AGENT_RESOURCE_SANDBOX_MAX_MB' };
+  const next = { wsDefault: cur(keys.wsDefault), wsMax: cur(keys.wsMax), sbxDefault: cur(keys.sbxDefault) + 1024, sbxMax: cur(keys.sbxMax) };
+  const kind = w.ofType('ResourceKind').find((k) => k.props.key === 'reslimit');
+  const follow = w.ofType('AgentSandbox').filter((x) => x.props.custom !== true && typeof x.props.quotaMB === 'number' && !MG.opById('res.quota').validate({ quota: 1 }, { w, target: x, actor: null }));
+  const custom = w.ofType('AgentSandbox').filter((x) => x.props.custom === true);
+  const r = settle(s, s.run('res.policy', next, { target: kind.id }));
+  const after = s.ont().world;
+  const followed = follow.every((x) => after.get(x.id).props.quotaMB === next.sbxDefault);
+  const kept = custom.every((x) => after.get(x.id).props.quotaMB === x.props.quotaMB);
+  return [r.ok && follow.length > 0 && followed && kept && !errsOf(after), r.ok ? `기본 한도를 따르는 샌드박스 ${follow.length}개 → ${next.sbxDefault} MB · 개별 한도 ${custom.length}개 그대로` : r.error];
+});
+engine('동기화 문서 승인', () => {
+  const s = desk(G);
+  const w = s.ont().world;
+  const req = w.ofType('ApprovalRequest').find((r) => r.props.status === 'pending' && w.in(r.id, 'recordedAs')[0]?.props.stage === 'pending');
+  const target = w.in(req.id, 'recordedAs')[0];
+  s.decide(req.id, 'approve');
+  const after = s.ont().world;
+  const made = s.st.changes[0];
+  return [s.st.changes.length === 1 && made.opId === 'request.approve' && after.get(req.id).props.status === 'approved' && after.get(target.id).props.stage === 'deployed' && !errsOf(after), made?.summary ?? ''];
+});
+console.log(`엔진 시험 ${enginePassed}/${engineTotal}`);
+await server.close();
+if (fail) { console.error(`검사 실패 ${fail}건`); process.exit(1); }
+console.log('검사 통과');

@@ -1,0 +1,369 @@
+// 인프라 원본(tools/sync-infra.py 가 읽기만 해서 만든 infra.json)을 온톨로지 Object · Link 로 옮긴다.
+// 공개 파일에 서버 주소 · 호스트 이름 · 도메인 · 파드 이름이 남지 않도록 이름은 역할과 순번으로 바꾸고, 주소는 위치 분류만 남긴다.
+// 읽지 못한 값은 0 이나 「아니요」로 채우지 않고 비운다.
+
+import type { Obj } from '../model/world';
+import { NEAR_PCT } from '../model/schema';
+import { CATALOG_CALLERS, SERVING_CALLERS } from './servingCallers';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type J = any;
+
+export interface InfraRaw {
+  readAt?: string;
+  cluster?: J;
+  hosts?: J[];
+  workloads?: J[];
+  modelServing?: J[];
+  network?: J;
+  storage?: J;
+  sandbox?: J;
+  argocd?: J[];
+  config?: J;
+}
+
+export interface InfraCtx {
+  objects: Obj[];
+  has: (id: string) => boolean;
+  o: (id: string, type: string, title: string, props?: Obj['props']) => string;
+  l: (type: string, from: string, to: string) => void;
+  /** (제공사, 모델 id) → LLM 모델 Object id */
+  modelKey: (provider: string, modelId: string) => string;
+  /** 제공사 이름 정리(한도 판정과 같은 규칙) */
+  providerOf: (provider: unknown) => string;
+}
+
+const GB = 1073741824;
+const MB = 1048576;
+const pct = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : undefined);
+const filled = (p: Record<string, unknown>) => Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined && v !== null)) as Obj['props'];
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+/** '500m' · '2' → 밀리코어 */
+const milli = (v: unknown) => { const s = String(v ?? ''); if (!s) return 0; return s.endsWith('m') ? Number(s.slice(0, -1)) || 0 : Math.round((Number(s) || 0) * 1000); };
+/** '8Gi' · '128Mi' → MB */
+const memMB = (v: unknown) => {
+  const m = /^([\d.]+)\s*(Ki|Mi|Gi|Ti|K|M|G|T)?$/.exec(String(v ?? ''));
+  if (!m) return 0;
+  const unit: Record<string, number> = { Ki: 1 / 1024, Mi: 1, Gi: 1024, Ti: 1048576, K: 1 / 1000, M: 1, G: 1000, T: 1000000 };
+  return Math.round(Number(m[1]) * (m[2] ? unit[m[2]] : 1 / MB));
+};
+/** 모델 파일 경로(models--조직--이름/snapshots/…)는 조직/이름으로 줄인다. */
+const modelName = (v: unknown) => {
+  const s = String(v ?? '').trim();
+  const m = /models--([^/]+?)--([^/]+)/.exec(s);
+  return m ? `${m[1]}/${m[2]}` : s;
+};
+
+/** 워크로드 역할을 이름 대신 데이터로 정한다: 샌드박스 러너(제품 샌드박스 응답의 제어 워크로드) · 모델 서빙(서빙 주소가 도는 워크로드) ·
+ * 앱 호스팅(제품 설정의 앱 런타임 주소 *_RUNTIME_ENDPOINT 가 가리키는 구역) · 관측(표준 수집 주소 OTEL_EXPORTER_OTLP_ENDPOINT 가 가리키는 구역) · 그 밖은 제품 서비스 */
+interface RoleCtx { sandbox: Set<string>; serving: Set<string>; hostingNs: Set<string>; obsNs: Set<string> }
+const svcNs = (raw: InfraRaw | undefined, key: RegExp) => new Set<string>((raw?.config?.configMaps ?? []).flatMap((m: J) => Object.entries(m.data ?? {})
+  .filter(([k]) => key.test(k)).map(([, v]) => /[a-z0-9-]+\.([a-z0-9-]+)\.svc/.exec(String(v))?.[1]).filter((x): x is string => !!x)));
+const roleCtx = (raw: InfraRaw | undefined): RoleCtx => ({
+  sandbox: new Set<string>((raw?.sandbox?.control ?? []).map((x: J) => String(x.id))),
+  serving: new Set<string>((raw?.modelServing ?? []).map((m: J) => m.runsOn?.workload).filter(Boolean).map(String)),
+  hostingNs: svcNs(raw, /RUNTIME_ENDPOINT$/i),
+  obsNs: svcNs(raw, /^OTEL_EXPORTER_OTLP(_TRACES)?_ENDPOINT$/i),
+});
+const ROLE_OF = (w: J, r: RoleCtx): string => {
+  if (r.serving.has(String(w.id))) return 'serving';
+  if (r.sandbox.has(String(w.id))) return 'sandbox';
+  if (r.obsNs.has(String(w.namespace))) return 'observability';
+  if (r.hostingNs.has(String(w.namespace))) return 'hosting';
+  return 'product';
+};
+const PURPOSES = ['llm', 'embedding', 'rerank', 'vision', 'document-vision', 'stt', 'tts', 'asr', 'ocr', 'guard', 'diarization', 'vad', 'serving-runtime'];
+const PURPOSE_LABEL: Record<string, string> = {
+  llm: '대화 모델', embedding: '임베딩', rerank: '재순위', vision: '비전', 'document-vision': '문서 이미지', stt: '음성 받아쓰기', tts: '음성 합성', asr: '음성 인식',
+  ocr: '문자 인식', guard: '가드', diarization: '화자 분리', vad: '음성 구간', 'serving-runtime': '서빙 런타임', other: '기타',
+};
+const DATA_KIND: Record<string, string> = { database: 'database', cache: 'cache', 'object-storage': 'object', 'vector-db': 'vector', vector: 'vector', 'graph-db': 'graph', graph: 'graph', 'triple-store': 'graph' };
+const DATA_LABEL: Record<string, string> = { database: 'DB', cache: '캐시', object: '오브젝트 저장소', vector: '벡터 DB', graph: '그래프 DB', other: '데이터 서비스' };
+// 값이 채워진 경우 비밀값으로 보는 설정 이름
+const SECRET_NAME = /API_KEY|SECRET|PASSWORD|TOKEN|ACCESS_KEY|CREDENTIALS|FERNET|PRIVATE/;
+// 아웃바운드(내부 주소 호출) 허용 설정: xgen-workflow service/security/outbound_http/policy.py
+const OUTBOUND_KEYS: [string, string, string][] = [
+  ['XGEN_OUTBOUND_INTERNAL_HOSTS', '내부 주소 호출 허용 목록', 'API 도구 · HTTP 노드가 호출할 수 있는 내부 주소 목록입니다. * 는 모든 내부 주소를 허용합니다.'],
+  ['XGEN_OUTBOUND_ALLOW_WILDCARDS', '허용 목록의 와일드카드 사용', '허용 목록에 * 패턴을 쓸 수 있게 합니다(개발 환경 값과 함께 켜진 경우에만 적용).'],
+];
+
+export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
+  const roles = roleCtx(raw);
+  if (!raw || !Array.isArray(raw.workloads)) return;
+  const { o, l } = c;
+
+  // ── 서버 · GPU ──
+  const nodeId = new Map<string, string>();
+  const nodes: J[] = raw.cluster?.nodes ?? [];
+  const hosts: J[] = raw.hosts ?? [];
+  nodes.forEach((n, i) => {
+    const h = hosts.find((x) => x.name === n.name) ?? {};
+    const id = `node-${i + 1}`;
+    nodeId.set(n.name, id);
+    const disk = (h.disks ?? [])[0];
+    const gpus: J[] = h.gpus ?? [];
+    o(id, 'InfraNode', nodes.length > 1 ? `서버 ${i + 1}` : '서버', filled({
+      scope: 'cluster',
+      cpuCores: pct(Number(n.capacity?.cpu ?? h.cpuCount)),
+      memoryGB: n.capacity?.memory ? Math.round(Number(n.capacity.memory) / GB) : undefined,
+      cpuRequestPct: pct(n.requested?.cpuPctOfCapacity),
+      memRequestPct: pct(n.requested?.memoryPctOfCapacity),
+      cpuUsedPct: pct(h.cpuUsagePct),
+      memUsedPct: pct(h.memory?.usedPct),
+      diskGB: disk?.totalBytes ? Math.round(disk.totalBytes / GB) : undefined,
+      diskUsedPct: pct(disk?.usedPct),
+      gpuCount: gpus.length || undefined,
+      kubernetes: n.kubeletVersion ? String(n.kubeletVersion) : undefined,
+      os: n.osImage ? String(n.osImage) : undefined,
+      alertPct: NEAR_PCT,
+    }));
+    gpus.forEach((g) => {
+      const gid = `gpu-${i + 1}-${g.index}`;
+      o(gid, 'Gpu', `GPU ${Number(g.index) + 1} · ${String(g.name ?? '').replace(/^NVIDIA\s+(GeForce\s+)?/i, '')}`, filled({
+        model: g.name ? String(g.name) : undefined,
+        memoryGB: pct(g.memoryTotalGb),
+        memUsedPct: pct(g.memoryUsedPct),
+        utilKnown: typeof g.utilizationPct === 'number',
+      }));
+      l('hasGpu', id, gid);
+    });
+  });
+  const gpusOf = (node: string) => c.objects.filter((x) => x.type === 'Gpu' && x.id.startsWith(`gpu-${nodeId.get(node)?.slice(5)}-`)).map((x) => x.id);
+
+  // ── 배포 앱(배포 저장소의 선언과 클러스터 상태를 맞추는 단위) ──
+  const appId = new Map<string, string>();
+  (raw.argocd ?? []).forEach((a) => {
+    const id = `dapp-${slug(String(a.name))}`;
+    appId.set(a.name, id);
+    o(id, 'DeployApp', String(a.name), filled({
+      sync: ['Synced', 'OutOfSync'].includes(a.sync) ? a.sync : 'Unknown',
+      health: ['Healthy', 'Progressing', 'Degraded', 'Missing', 'Suspended'].includes(a.health) ? a.health : 'Unknown',
+      autoSync: a.autoSync === true,
+      drift: Array.isArray(a.outOfSync) ? a.outOfSync.length : undefined,
+      revision: a.revision ? String(a.revision).slice(0, 7) : undefined,
+      lastDeployed: a.lastOperation?.finishedAt ? String(a.lastOperation.finishedAt).slice(0, 10) : undefined,
+    }));
+  });
+
+  // ── 워크로드 ──
+  // 평문 설정(ConfigMap) · 직접 적은 환경 값에 든 비밀값 이름
+  const secretKeysOf = new Map<string, string[]>();
+  (raw.config?.configMaps ?? []).forEach((m: J) => {
+    const keys = Object.entries(m.data ?? {}).filter(([k, v]) => v === '<set>' && SECRET_NAME.test(k)).map(([k]) => k);
+    if (keys.length) secretKeysOf.set(`${m.namespace}/${m.name}`, keys);
+  });
+  const wlId = new Map<string, string>();
+  const wlOfConfig = new Map<string, string[]>();
+  const workloads: J[] = raw.workloads;
+  workloads.forEach((w) => {
+    const id = `wl-${slug(`${w.namespace}-${w.name}`)}`;
+    wlId.set(w.id, id);
+    const cons: J[] = (w.containers ?? []).filter((x: J) => !x.init);
+    const types = new Set<string>((w.networkPolicies ?? []).flatMap((p: J) => p.policyTypes ?? []));
+    const hostPaths: string[] = (w.volumes ?? []).filter((v: J) => v.type === 'hostPath').map((v: J) => String(v.detail));
+    const wide = hostPaths.includes('/') || w.hostNetwork === true || w.hostPID === true
+      || cons.some((x) => x.securityContext?.privileged === true || (x.securityContext?.capabilitiesAdd ?? []).includes('SYS_ADMIN'));
+    const secrets = new Set<string>();
+    cons.forEach((x) => {
+      (x.envFrom ?? []).filter((e: J) => e.kind === 'configMap').forEach((e: J) => {
+        const key = `${w.namespace}/${e.name}`;
+        wlOfConfig.set(key, [...(wlOfConfig.get(key) ?? []), id]);
+        (secretKeysOf.get(key) ?? []).forEach((k) => secrets.add(k));
+      });
+      (x.env ?? []).filter((e: J) => e.value === '<set>' && SECRET_NAME.test(String(e.name))).forEach((e: J) => secrets.add(String(e.name)));
+    });
+    const sum = (key: string, conv: (v: unknown) => number, from: 'requests' | 'limits') => cons.reduce((s, x) => s + conv(x[from]?.[key]), 0);
+    o(id, 'Workload', String(w.name), filled({
+      namespace: String(w.namespace),
+      kind: ['Deployment', 'DaemonSet', 'StatefulSet'].includes(w.kind) ? w.kind : 'Deployment',
+      role: ROLE_OF(w, roles),
+      ready: pct(w.replicas?.ready),
+      desired: pct(w.replicas?.desired),
+      restarts: pct(w.restarts),
+      imageTag: cons[0]?.tag ? String(cons[0].tag) : undefined,
+      imagePinned: cons.length ? cons.every((x) => !!x.digest || (!!x.tag && !/^latest/i.test(String(x.tag)))) : undefined,
+      ingressPolicy: types.has('Ingress'),
+      egressPolicy: types.has('Egress'),
+      secured: cons.length ? cons.every((x) => x.securityContext?.set === true) : undefined,
+      hostAccess: wide ? 'wide' : hostPaths.length ? 'path' : 'none',
+      cpuRequestMilli: sum('cpu', milli, 'requests') || undefined,
+      memLimitMB: sum('memory', memMB, 'limits') || undefined,
+      gpuRequest: sum('nvidia.com/gpu', (v) => Number(v) || 0, 'requests') || undefined,
+      secretKeys: [...secrets].sort(),
+    }));
+    (w.nodes ?? []).forEach((n: string) => { const nid = nodeId.get(n); if (nid) l('runsOn', id, nid); });
+    if (w.argocdApp && appId.has(w.argocdApp)) l('managedBy', id, appId.get(w.argocdApp)!);
+    if (cons.some((x) => Number(x.requests?.['nvidia.com/gpu']) > 0)) (w.nodes ?? []).forEach((n: string) => gpusOf(n).forEach((g) => l('usesGpu', id, g)));
+  });
+
+  // ── 샌드박스: 러너(제어) 워크로드와 사용자별 워커 ──
+  const runner = c.objects.find((x) => x.type === 'Sandbox');
+  (raw.sandbox?.control ?? []).forEach((x: J) => { const id = wlId.get(x.id); if (runner && id) l('deployedAs', runner.id, id); });
+  const workers = raw.sandbox?.workers ?? {};
+  // 워커 구역: 제품 응답의 값, 없으면 러너(제어 워크로드)의 구역
+  const workerNs = String(workers.namespace ?? (raw.sandbox?.control ?? [])[0]?.id?.split('/')[0] ?? '');
+  // 워커가 있는 구역에 정책이 하나도 없으면 워커도 제한이 없다(워커를 고르는 정책을 읽은 경우에는 그 값을 따른다)
+  const workerPolicies: J[] | null = Array.isArray(raw.sandbox?.networkPoliciesSelectingWorkers) ? raw.sandbox!.networkPoliciesSelectingWorkers : null;
+  const nsPolicies = (raw.network?.networkPolicies ?? []).filter((p: J) => p.namespace === workerNs);
+  const workerTypes = new Set<string>((workerPolicies ?? []).flatMap((p: J) => p.policyTypes ?? []));
+  const workerKnown = workerPolicies !== null || nsPolicies.length === 0;
+  const controlNode = (raw.sandbox?.control?.[0]?.nodes ?? [])[0];
+  (workers.pods ?? []).forEach((p: J, i: number) => {
+    const id = `wl-sbx-worker-${i + 1}`;
+    const idle = typeof p.idleSec === 'number' ? Math.round(p.idleSec / 3600) : undefined;
+    o(id, 'Workload', `샌드박스 워커 ${i + 1}`, filled({
+      namespace: workerNs, kind: 'WorkerPod', role: 'sandbox',
+      ready: p.ready === true ? 1 : 0, desired: 1,
+      ingressPolicy: workerKnown ? workerTypes.has('Ingress') : undefined,
+      egressPolicy: workerKnown ? workerTypes.has('Egress') : undefined,
+      memLimitMB: p.memory?.limit ? Math.round(p.memory.limit / MB) : undefined,
+      memUsedPct: p.memory?.limit ? Math.round((p.memory.used / p.memory.limit) * 100) : undefined,
+      appsRunning: pct(p.appsRunning),
+      workspaces: pct(p.workspaces),
+      idleHours: idle,
+    }));
+    if (runner) l('deployedAs', runner.id, id);
+    if (controlNode && nodeId.has(controlNode)) l('runsOn', id, nodeId.get(controlNode)!);
+    if (p.ownerId !== undefined && c.has(`u-${p.ownerId}`)) l('workerFor', id, `u-${p.ownerId}`);
+  });
+
+  // ── 네트워크: 정책 · 바깥에서 들어오는 길 ──
+  (raw.network?.networkPolicies ?? []).forEach((p: J) => {
+    const id = `np-${slug(`${p.namespace}-${p.name}-${p.kind === 'CiliumNetworkPolicy' ? 'c' : 'k'}`)}`;
+    o(id, 'NetPolicy', String(p.name), filled({
+      namespace: String(p.namespace),
+      kind: p.kind === 'CiliumNetworkPolicy' ? 'CiliumNetworkPolicy' : 'NetworkPolicy',
+      ingress: (p.policyTypes ?? []).includes('Ingress'),
+      egress: (p.policyTypes ?? []).includes('Egress'),
+      rules: (p.ingress ?? []).length + (p.egress ?? []).length,
+    }));
+    workloads.filter((w) => w.namespace === p.namespace && (w.networkPolicies ?? []).some((x: J) => x.name === p.name && x.kind === p.kind)).forEach((w) => l('protects', id, wlId.get(w.id)!));
+  });
+  const services: J[] = raw.network?.services ?? [];
+  /** 서비스 이름(또는 FQDN) → 그 서비스가 고르는 워크로드 */
+  const targetsOf = (ref: string, ns: string): string[] => {
+    const [name, nsRef] = ref.split(':')[0].split('.');
+    const svc = services.find((s) => s.name === name && s.namespace === (nsRef && nsRef !== 'svc' ? nsRef : ns));
+    const sel = Object.entries(svc?.selector ?? {});
+    if (!svc || !sel.length) return [];
+    return workloads.filter((w) => w.namespace === svc.namespace && sel.every(([k, v]) => w.podLabels?.[k] === v)).map((w) => wlId.get(w.id)!);
+  };
+  (raw.network?.gateways ?? []).forEach((g: J, i: number) => {
+    const id = `ne-gw-${i + 1}`;
+    const servers: J[] = g.servers ?? [];
+    o(id, 'NetEntry', (raw.network.gateways.length > 1 ? `서비스 도메인 게이트웨이 ${i + 1}` : '서비스 도메인 게이트웨이'), { kind: 'gateway', open: true, tls: servers.length > 0 && servers.every((s) => s.tls === true || s.protocol === 'HTTPS') });
+    (raw.network?.virtualServices ?? []).filter((v: J) => v.namespace === g.namespace && (v.gateways ?? []).includes(g.name))
+      .flatMap((v: J) => (v.http ?? []).flatMap((h: J) => (h.to ?? []).flatMap((t: string) => targetsOf(t, v.namespace))))
+      .forEach((w: string) => l('routesIn', id, w));
+  });
+  (raw.network?.nodePorts ?? []).forEach((n: J) => {
+    const [ns, name] = String(n.service).split('/');
+    const id = `ne-port-${slug(`${ns}-${name}`)}`;
+    o(id, 'NetEntry', `서버 포트 · ${name}`, { kind: 'nodeport', open: true, tls: false });
+    targetsOf(name, ns).forEach((w) => l('routesIn', id, w));
+  });
+
+  // ── 저장소: 영구 볼륨과 데이터 서비스 ──
+  (raw.storage?.pvcs ?? []).forEach((v: J) => {
+    const id = `vol-${slug(`${v.namespace}-${v.name}`)}`;
+    o(id, 'Volume', String(v.name), filled({ kind: 'pvc', sizeGB: Math.round(memMB(v.size) / 1024) || undefined, storageClass: v.storageClass ? String(v.storageClass) : undefined, bound: v.phase === 'Bound' }));
+    (v.usedBy ?? []).forEach((w: string) => { const wid = wlId.get(w); if (wid) l('mounts', wid, id); });
+  });
+  const dataServices: J[] = raw.storage?.dataServices ?? [];
+  // 공인 주소 줄은 Object 로 두지 않고(도메인을 싣지 않는다) 같은 종류 저장소의 속성으로만 남긴다
+  const isPublic = (s: J) => String(s.role).includes('public endpoint');
+  const publicKinds = new Set(dataServices.filter(isPublic).map((s) => DATA_KIND[String(s.role).split(' ')[0]] ?? 'other'));
+  dataServices.filter((s) => !isPublic(s)).forEach((s: J) => {
+    const name = String(s.address ?? '').replace(/^[a-z]+:\/\//, '').split(/[.:/]/)[0];
+    if (!name) return;
+    const kind = DATA_KIND[String(s.role)] ?? 'other';
+    const id = `vol-svc-${slug(name)}`;
+    o(id, 'Volume', `${DATA_LABEL[kind]} · ${name}`, filled({ kind, healthy: typeof s.productHealth === 'boolean' ? s.productHealth : undefined, publicEndpoint: publicKinds.has(kind) ? true : undefined }));
+    (s.referencedBy ?? []).flatMap((cm: string) => wlOfConfig.get(cm) ?? []).forEach((w: string) => l('mounts', w, id));
+  });
+
+  // ── 모델 서빙: 실행 중인 서빙 · 제품 설정 · 모델 카탈로그가 가리키는 주소 ──
+  const serving: J[] = raw.modelServing ?? [];
+  const originOf = (id: string) => (id.startsWith('config/') ? 'config' : id.startsWith('catalog/') ? 'catalog' : id.startsWith('provider/') ? 'provider' : 'runtime');
+  const locationOf = (m: J) => (m.location === 'in-cluster' ? 'cluster' : m.location === 'internal-network' ? 'internal'
+    : m.location === 'public-internet' ? (String(m.detail).startsWith('company') ? 'company-public' : 'third-party') : 'unknown');
+  const isActive = (m: J) => { const a = m.active; return !a ? undefined : a.selected === true || a.default === true || (a.enabled === true && a.configured !== false && a.available !== false); };
+  const addr = (m: J) => (m.host ? `${m.host}:${m.port ?? ''}` : null);
+  // 같은 모델을 제품 설정과 카탈로그가 서로 다른 주소로 가리키는가
+  const mismatch = new Set<string>();
+  serving.filter((m) => originOf(m.id) === 'catalog' && addr(m)).forEach((cat) => {
+    serving.filter((m) => originOf(m.id) === 'config' && m.kind === cat.kind && addr(m) && c.providerOf(m.provider) === c.providerOf(cat.provider) && String(m.model ?? '') === String(cat.model ?? '') && addr(m) !== addr(cat))
+      .forEach((cfg) => { mismatch.add(cat.id); mismatch.add(cfg.id); });
+  });
+  // 클러스터 밖 내부망 주소로 서빙하는 서버: 주소는 싣지 않고 순번으로만 둔다(용량 · 정책은 수집되지 않는다)
+  // 주소가 클러스터 노드의 주소이면 그 노드의 프로세스다
+  const nodeOfIp = new Map<string, string>(nodes.filter((n) => n.internalIP && nodeId.has(n.name)).map((n) => [String(n.internalIP), nodeId.get(n.name)!]));
+  const outsideHosts = [...new Set(serving.filter((m) => m.location === 'internal-network' && m.host && !nodeOfIp.has(String(m.host)) && !m.runsOn?.node && !m.runsOn?.workload).map((m) => String(m.host)))].sort();
+  const outsideId = new Map(outsideHosts.map((h, i) => [h, `node-out-${i + 1}`]));
+  outsideHosts.forEach((h, i) => o(outsideId.get(h)!, 'InfraNode', `내부망 서버 ${i + 1}`, { scope: 'outside' }));
+  const svId = new Map<string, string>();
+  const count: Record<string, number> = {};
+  serving.forEach((m) => {
+    const origin = originOf(m.id);
+    const purpose = PURPOSES.includes(m.kind) ? m.kind : 'other';
+    const model = modelName(m.model);
+    const id = `sv-${origin}-${slug(m.id.replace(/^[a-z]+\//, ''))}`;
+    svId.set(m.id, id);
+    const base = origin === 'runtime' ? (model || `${m.provider} 서빙`) : origin === 'catalog' ? `카탈로그 · ${model}` : origin === 'provider' ? `${m.provider} · 내장 주소` : `${PURPOSE_LABEL[purpose]} 설정 · ${m.provider}`;
+    count[base] = (count[base] ?? 0) + 1;
+    const loaded = m.isRunning === true || m.modelLoaded === true ? 'yes' : m.modelLoaded === false ? (m.portServes ? 'other' : 'no') : undefined;
+    o(id, 'ModelServing', count[base] > 1 ? `${base} (${count[base]})` : base, filled({
+      purpose, origin,
+      provider: String(m.provider ?? ''),
+      modelId: model || undefined,
+      location: locationOf(m),
+      active: origin === 'runtime' ? m.isRunning !== false : isActive(m),
+      loaded,
+      apiKeySet: typeof m.apiKeySet === 'boolean' ? m.apiKeySet : undefined,
+      addressMatch: origin === 'config' || origin === 'catalog' ? (addr(m) ? !mismatch.has(m.id) : undefined) : undefined,
+      agents: pct(m.modelConfigRef?.agents),
+    }));
+    const on = m.runsOn;
+    if (on?.workload && wlId.has(on.workload)) l('hostedBy', id, wlId.get(on.workload)!);
+    else if (on?.node && nodeId.has(on.node)) l('hostedBy', id, nodeId.get(on.node)!);
+    else if (m.host && nodeOfIp.has(String(m.host))) l('hostedBy', id, nodeOfIp.get(String(m.host))!);
+    else if (m.host && outsideId.has(String(m.host))) l('hostedBy', id, outsideId.get(String(m.host))!);
+  });
+  // 서빙 주소를 읽는 서비스(코드에서 확인한 표): 설정 키를 읽는 서비스, 카탈로그 주소는 카탈로그를 읽는 서비스.
+  // 표의 이름은 제품 서비스 이름이다. 설치가 워크로드 이름을 달리 지어도 컨테이너 이미지 이름은 제품 것이라, 같은 이름의 워크로드가 없으면 이미지 이름으로 찾는다
+  const imageNames = (w: J) => ((w.containers ?? []) as J[]).map((c) => String(c.image ?? '').split('@')[0].replace(/:[^/:]*$/, '').split('/').pop() ?? '');
+  const serviceOf = (name: string) => { const byName = workloads.filter((x) => x.name === name); return byName.length ? byName : workloads.filter((x) => imageNames(x).includes(name)); };
+  serving.forEach((m) => {
+    const origin = originOf(m.id);
+    const callers = origin === 'config' ? SERVING_CALLERS[String(m.configKey ?? '')] : origin === 'catalog' ? CATALOG_CALLERS : undefined;
+    (callers ?? []).forEach((name) => serviceOf(name).forEach((wl) => l('readsServing', wlId.get(wl.id)!, svId.get(m.id)!)));
+  });
+  // 다른 모델이 응답하는 주소: 그 주소에 실제로 올라 있는 서빙으로 잇는다
+  serving.filter((m) => m.portServes && svId.has(m.portServes)).forEach((m) => l('answeredBy', svId.get(m.id)!, svId.get(m.portServes)!));
+  // LLM 모델 → 서빙: 카탈로그 주소가 있으면 그 주소, 없으면 그 제공사의 설정 · 내장 주소
+  const llm = serving.filter((m) => m.kind === 'llm');
+  c.objects.filter((x) => x.type === 'LlmModel').forEach((mo) => {
+    const provider = String(mo.props.provider ?? '');
+    const mid = String(mo.props.modelId ?? '');
+    const cats = llm.filter((m) => originOf(m.id) === 'catalog' && c.modelKey(m.provider, String(m.model ?? '')) === mo.id);
+    const cfgs = llm.filter((m) => originOf(m.id) !== 'catalog' && originOf(m.id) !== 'runtime');
+    // 제공사 이름이 같은 설정이 있으면 그것, 없으면 이름 정리 뒤 같은 것(같은 모델을 가리키는 설정은 늘 잇는다)
+    const exact = cfgs.filter((m) => String(m.provider).toLowerCase() === provider);
+    const alias = exact.length ? exact : cfgs.filter((m) => c.providerOf(m.provider) === provider && String(m.model ?? '') === mid);
+    const fallback = alias.length ? alias : cfgs.filter((m) => c.providerOf(m.provider) === provider);
+    [...cats, ...(cats.length ? fallback.filter((m) => mismatch.has(m.id)) : fallback)].forEach((m) => l('servedBy', mo.id, svId.get(m.id)!));
+  });
+
+  // ── 내부 주소 호출 허용 설정(배포 값) ──
+  const data: Record<string, unknown> = Object.assign({}, ...(raw.config?.configMaps ?? []).filter((m: J) => !roles.obsNs.has(String(m.namespace))).map((m: J) => m.data ?? {}));
+  const owner = (key: string) => (raw.config?.configMaps ?? []).filter((m: J) => m.data && key in m.data).flatMap((m: J) => wlOfConfig.get(`${m.namespace}/${m.name}`) ?? []);
+  OUTBOUND_KEYS.forEach(([key, title, behavior]) => {
+    if (!(key in data)) return;
+    const v = String(data[key] ?? '');
+    // 목록 값은 주소를 싣지 않고 「전체(*)」인지와 건수만 남긴다
+    const value = key === 'XGEN_OUTBOUND_INTERNAL_HOSTS' ? (v.split(',').map((x) => x.trim()).includes('*') ? '*' : `${v.split(',').filter((x) => x.trim()).length}개 주소`) : v;
+    const id = `set-infra-${slug(key)}`;
+    o(id, 'Setting', title, { key, value, menu: '(배포 설정 · 워크플로 서비스)', exists: true, area: 'isolation', behavior });
+    owner(key).forEach((w: string) => l('configures', id, w));
+  });
+}

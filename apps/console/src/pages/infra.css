@@ -1,0 +1,40 @@
+/* 전체 관리 「인프라」: 구역 탭 하나씩, 흰 카드와 표. 색은 문제 값에만 쓴다 */
+.seg.inf-nav { margin-bottom: 16px; }
+.inf-count { margin-left: 6px; font-size: 13px; font-weight: 500; color: var(--gray-500); }
+
+/* 문제 값: 배경 없이 글자색만 */
+.inf-flag { font-weight: 600; }
+.inf-flag.bad { color: var(--bad); }
+.inf-flag.warn { color: var(--warn); }
+.inf-sev { font-weight: 600; }
+.inf-sev.high { color: var(--bad); }
+.inf-sev.mid { color: var(--warn); }
+.inf-sev.low { color: var(--gray-500); font-weight: 500; }
+.btn-text.inf-link { font-weight: 500; }
+
+/* 인프라 통제 공백: 머리를 눌러 정렬 */
+.inf-sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; display: inline-flex; align-items: center; gap: 4px; }
+.inf-sort:hover, .inf-sort.on { color: var(--gray-800); }
+.inf-sort-mark { font-size: 11px; }
+.table.res-table.inf-gaps td.inf-gap-title { white-space: normal; width: 38%; min-width: 220px; font-weight: 500; }
+
+/* 용량 막대(서버 · GPU 에서만): 평소는 회색, 경고 기준 이상만 색 */
+.inf-meter { display: flex; align-items: center; gap: 8px; min-width: 116px; }
+.inf-bar { position: relative; flex: 1; min-width: 56px; height: 6px; border-radius: 3px; background: var(--gray-100); overflow: hidden; }
+.inf-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--gray-400); }
+.inf-fill.warn { background: #e2a308; }
+.inf-fill.bad { background: #e43c3c; }
+.inf-mark { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--gray-600); }
+.inf-meter-value { flex: 0 0 36px; text-align: right; font-variant-numeric: tabular-nums; }
+.inf-meter-value.warn { color: var(--warn); font-weight: 600; }
+.inf-meter-value.bad { color: var(--bad); font-weight: 600; }
+
+/* 서빙 주소를 쓰는 모델 · Geny 펼치기 */
+.inf-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: 12.5px; }
+.inf-links + .inf-links { margin-top: 6px; }
+.inf-links-label { flex: 0 0 36px; color: var(--gray-500); }
+
+/* 요약 타일 6칸, 좁은 화면이나 상세가 열린 동안은 3칸 */
+.tiles.res-tiles.inf-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.res-page.has-drawer .tiles.res-tiles.inf-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1500px) { .tiles.res-tiles.inf-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

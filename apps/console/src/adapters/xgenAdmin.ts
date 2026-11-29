@@ -1,0 +1,775 @@
+// Normalize 단계: XGEN 관리 API 원본(tools/sync-xgen.py 가 모은 것)을 온톨로지 오브젝트 · 링크로 옮긴다.
+// 같은 함수를 공개 사이트(이름 가림)와 제품 관리 화면(실명, 관리자 세션으로 바로 읽음)이 함께 쓴다.
+// 규칙은 사례를 모른다. 여기서 만든 그래프에 rules.ts 가 그대로 돈다.
+//
+// 아이디는 원본의 키에서 만든다(사람 u-<id>, Geny wf-<workflow_id>, 결재 행위 act-<action_type>, Geny 별 자원 ws- · sbx- · snap- · mem-<workflow_id>, 토큰 한도 정책 tq-<id> …).
+// 그래서 다시 읽어도 같은 대상은 같은 아이디라, 두 번 읽은 결과를 비교하면 바뀐 것만 나온다(증분).
+
+import { ADMIN_SETTINGS, BUNDLE_EFFECTS, CODE_FACT_LINKS, GENY, PLATFORM_FACT_IDS, REC_MODEL_LIMIT, SETTING_TARGETS, gateLinks, workerPodLimit } from '../cases/geny';
+import { buildBaseline, type OrgValues } from '../model/baseline';
+import { modelCapped } from '../model/rules';
+import { ACTION_TYPES, DEPLOY_LIMIT_MB, NEAR_PCT, OT, fmtValue, registerTypes, type DynamicType } from '../model/schema';
+import { registerContractOps } from '../model/manage';
+import { World, type CaseData, type Link, type Menu, type Obj } from '../model/world';
+import { addInfra, type InfraRaw } from './infra';
+import { addIncidents } from './incidents';
+import { addScreenLists } from './screens';
+import { addUsage } from './usage';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type J = any;
+
+export interface AdminRaw {
+  readAt: string;
+  base: string;
+  data: Record<string, J>;
+  /** 인프라 원본(tools/sync-infra.py). 없으면 인프라 Object 를 만들지 않는다 */
+  infra?: InfraRaw;
+  /** 원본 키별 응답 코드(200 · 404 · 'quiet' 읽지 않기로 한 경로 …) */
+  status?: Record<string, number | string>;
+  /** 수집 계정: 그 계정의 로그인이 울리는 알림 규칙은 장애 알림에서 뺀다 */
+  collector?: { user_id?: string | number | null; loginAlertRules?: string[] };
+}
+
+export interface AdaptOptions {
+  /** 공개 주소에 올릴 때: 사람 · 역할 · Geny · 자원 이름을 번호로 가린다(구조와 설정 값은 그대로). */
+  mask: boolean;
+  /** 가리는 중에도 에이전트 이름은 보이게 할 때: 원래 이름을 받아 화면에 낼 이름을 돌려준다(이름 속 사람 · 고객사 이름을 바꾸는 일은 부르는 쪽이 한다). 빈 값을 돌려주면 번호로 낸다. */
+  agentName?: (name: string) => string;
+}
+
+// 관리 API 에 없는 동작(코드에서 확인한 것)은 Geny 시험 데이터의 같은 오브젝트를 그대로 가져온다. 근거는 Geny 동작 화면.
+const CODE_FACT_IDS = [
+  'set-apfail', 'set-deployfb', 'set-frozenfail', 'set-subagent', 'set-rsi', 'set-memscope', 'set-confine', 'set-egress',
+  'set-subypass', 'set-tpscope', 'set-sharerun', 'set-recall', 'set-quotafail', 'set-rsirec', 'set-unclassified', 'set-newtool', 'set-ceiling',
+  'gt-fs', 'gt-pkg', 'gt-read', 'gt-forge', 'gt-job', 'gt-memory', 'gt-self', 'gt-app', 'gt-device',
+  'sbx', 'cp-prompt', 'ssh-personal',
+  'act-mcp', 'act-api', 'act-toolex', 'act-toolperm', 'act-job-create', 'act-ssh', 'act-freeze', 'act-duplicate',
+  'ex-agent-api', 'ex-agent-public', 'ex-app-share', 'ex-app-api',
+  // 자원 종류 · 토큰 관리 뎁스 · 인증 토큰 · 키 · 제품에 없는 결재 행위와 설정 · 권고 정책
+  ...PLATFORM_FACT_IDS,
+];
+
+// 워크플로 노드 → 도구 묶음: xgen-workflow service/tool_permission/kinds.py @ a3d799e5 와 같은 두 표(정확 id → 접두어 순서로 찾음)
+const KIND_EXACT: Record<string, string> = {
+  'document_loaders/CollectionIndexer': 'rag_index',
+  'mcp/brave_search_mcp': 'web', 'mcp/tavily_search_mcp': 'web', 'mcp/meta_search_mcp': 'web', 'mcp/naver_news_mcp': 'web', 'mcp/naver_datalab_mcp': 'web', 'mcp/epg_daum_mcp': 'web', 'mcp/epg_naver_mcp': 'web', 'mcp/product_search_mcp': 'web', 'mcp/WebAutomationMCP': 'web',
+  'mcp/DatabaseLoader': 'db', 'mcp/DatabaseReader': 'db', 'mcp/DatabaseToolLoader': 'db',
+  'mcp/slack_mcp': 'msg', 'tools/send_email': 'msg', 'tools/xgen_smtp': 'msg',
+  'mcp/github_mcp': 'git', 'mcp/gitlab_mcp': 'git', 'mcp/atlassian_mcp': 'work', 'mcp/ms365_mcp': 'work',
+  'mcp/APICollectionLoader': 'api', 'mcp/MCPLoader': 'mcp', 'tools/comfyui': 'image', 'mcp/nano_banana_mcp': 'image',
+  'tools/workflow_run': 'workflow', 'tools/workflow_tool': 'workflow', 'tools/for_each_workflow': 'workflow', 'tools/sub_agent': 'workflow',
+  'mcp/postgresql_mcp': 'pgmcp',
+};
+const KIND_PREFIX: [string, string][] = [['document_loaders/', 'rag'], ['file_system/', 'file'], ['api_loader/', 'api']];
+// 자원 타입은 묶음과 따로. McpServer 는 MCPLoader(session_id)만 만든다. 내장 MCP 노드(ms365 · product_search · brave …)는 묶음만.
+type ResType = 'McpServer' | 'DbConnection' | 'ApiTool' | 'FileStore' | 'Collection';
+/** API 도구 노드의 tool_id(「xgen-tool:v1:{json}」)에서 함수 이름. 없으면 빈 문자열. */
+function apiFunctionOf(toolId: unknown): string {
+  const s = String(toolId ?? '');
+  const m = /^xgen-tool:v\d+:(\{.*\})$/.exec(s);
+  // 옛 노드는 tool_id 에 함수 이름을 그대로 둔다
+  if (!m) return /^[A-Za-z_][\w.\-]{1,79}$/.test(s) ? s : '';
+  try {
+    const fn = (JSON.parse(m[1]) as { function_id?: unknown }).function_id;
+    return typeof fn === 'string' && /^[\w.\-]{2,80}$/.test(fn) ? fn : '';
+  } catch {
+    return '';
+  }
+}
+const RES_EXACT: Record<string, { type: ResType; label: string }> = {
+  'mcp/MCPLoader': { type: 'McpServer', label: 'MCP 서버' },
+  'mcp/DatabaseLoader': { type: 'DbConnection', label: 'DB 연결' }, 'mcp/DatabaseReader': { type: 'DbConnection', label: 'DB 연결' }, 'mcp/DatabaseToolLoader': { type: 'DbConnection', label: 'DB 연결' },
+  'mcp/APICollectionLoader': { type: 'ApiTool', label: 'API 도구' },
+};
+// Collection 은 params.collection_name 이 있는 노드만 만든다
+const RES_PREFIX: [string, { type: ResType; label: string }][] = [['api_loader/', { type: 'ApiTool', label: 'API 도구' }], ['file_system/', { type: 'FileStore', label: '파일 저장소' }], ['document_loaders/', { type: 'Collection', label: '지식 컬렉션' }]];
+const TOOL_OF_NODE: Record<string, string> = { 'memory/db_memory_v3': 'gt-memory' };
+// 평문 비밀값 칸 이름 앞에 붙이는 노드 이름(자원이 아닌 노드)
+const NODE_LABEL: Record<string, string> = { 'tools/send_email': '메일 보내기', 'tools/comfyui': '이미지 생성', 'tools/workspace_dev': '업무 도구', 'memory/db_memory_v3': '대화 기억' };
+const RES_ID_PREFIX: Record<ResType, string> = { Collection: 'kb', ApiTool: 'api', McpServer: 'mcp', DbConnection: 'db', FileStore: 'st' };
+const kindOf = (fn: string) => KIND_EXACT[fn] ?? KIND_PREFIX.find(([p]) => fn.startsWith(p))?.[1];
+const resOf = (fn: string) => RES_EXACT[fn] ?? RES_PREFIX.find(([p]) => fn.startsWith(p))?.[1];
+
+// 설치마다 다른 조직 값(기준안이 쓰는 값). 메일 도메인은 원본 사용자 메일에서 가장 많은 도메인이다.
+// 공개 화면은 원본 메일을 싣지 않으므로 이름만 보인다(기준안 미리보기의 값 표기)
+const orgFrom = (users: J[]): OrgValues => {
+  const n = new Map<string, number>();
+  users.forEach((u) => { const m = /@([^@\s]+)$/.exec(String(u?.email ?? '')); if (m) n.set(m[1].toLowerCase(), (n.get(m[1].toLowerCase()) ?? 0) + 1); });
+  const top = [...n.entries()].sort((a, b) => b[1] - a[1])[0];
+  return top ? { mailDomain: top[0] } : {};
+};
+const PUBLIC_ORG: OrgValues = { mailDomain: '사내 메일 도메인' };
+
+const STAGE: Record<string, string> = { idle: 'idle', development: 'idle', deployed: 'deployed', pending_approval: 'pending', revoked: 'revoked', rejected: 'rejected' };
+const RISK: Record<string, string> = { critical: 'critical', high: 'high', medium: 'medium', low: 'low', 안전: 'low' };
+const REQ: Record<string, string> = { pending: 'pending', approved: 'approved', rejected: 'rejected', canceled: 'canceled', cancelled: 'canceled' };
+const EXC: Record<string, string> = { active: 'active', version_changed: 'version_changed', expired: 'expired', revoked: 'revoked' };
+const truthy = (v: unknown) => v === true || String(v).toLowerCase() === 'true';
+const short = (s: string) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h.toString(36).slice(0, 5); };
+
+// ── 자원 · 토큰 · 모델 ──
+const MB = 1048576;
+/** 바이트 → 정수 MB. 값이 없으면 undefined(읽지 못한 값은 0 과 구분해 비운다). */
+const toMB = (b: unknown) => (typeof b === 'number' && Number.isFinite(b) ? Math.round(b / MB) : undefined);
+const int = (v: unknown) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? undefined : Math.round(Number(v)));
+/** 값이 있는 속성만 남긴다. */
+const filled = (p: Record<string, unknown>) => Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as Obj['props'];
+/** 목록 응답의 줄: 그대로 목록이거나 이름 붙은 칸 아래 목록(동기화가 줄인 모양과 관리 API 원본 모양을 함께 받는다). */
+const rowsOf = (body: J, ...names: string[]): J[] => (Array.isArray(body) ? body : names.map((n) => body?.[n]).find(Array.isArray) ?? []);
+// 한도 판정이 쓰는 제공사 이름 정리(xgen-workflow quota_resolution.py:85)와 자체 호스팅 제공사(service/observability/pricing.py:76-77)
+const PROVIDER_ALIAS: Record<string, string> = { gemini: 'google', deepseek: 'vllm' };
+const providerOf = (p: unknown) => { const s = String(p ?? '').trim().toLowerCase(); return PROVIDER_ALIAS[s] ?? s; };
+const SELF_HOSTED = ['vllm', 'hosted_vllm', 'sgl', 'sglang', 'ollama', 'llama_cpp', 'llamacpp', 'llama-cpp', 'xgen-model'];
+const modelIdOf = (provider: string, modelId: string) => `llm-${provider}-${short(modelId)}`;
+// 토큰 한도 정책: 대상 유형의 뎁스는 같은 키를 가진 토큰 관리 뎁스 항목, 값 표기는 스키마 선택지(모르는 값이 와도 정책은 만들고 값은 원문 그대로 둔다)
+const depthOf = (objects: Obj[], target: unknown) => objects.find((x) => x.type === 'TokenDepth' && x.props.key === target)?.id;
+// 기본 도구 패밀리 스위치(GENY_TOOLS_<패밀리>_ENABLED, builtin_tools.py:61-101). 설정하지 않은 패밀리는 허용
+const TOOL_FAMILIES = ['web', 'parsing', 'ssh', 'workflow', 'filesystem', 'shell', 'audio', 'agent_builder'];
+// 설정 저장소에 키가 없는 경우의 제품 기본값(없는 키는 설정 Object 를 만들지 않는다)
+const SETTING_DEFAULT: Record<string, string> = { AI_CHAT_QUOTA_SCOPE: 'guest', CLAUDE_CODE_MAX_BUDGET_USD: '0', GENY_AGENT_BUILDER_DAILY_LIMIT: '20' };
+// 한도 정책 설정 키 → 관리 API 필드. 관리 API 를 읽지 못한 경우에만 배포 기본값(DEPLOY_LIMIT_MB)을 쓴다
+const LIMIT_FIELD: Record<string, string> = {
+  AGENT_RESOURCE_WORKSPACE_DEFAULT_MB: 'workspace_default_bytes', AGENT_RESOURCE_WORKSPACE_MAX_MB: 'workspace_max_bytes',
+  AGENT_RESOURCE_SANDBOX_DEFAULT_MB: 'sandbox_default_bytes', AGENT_RESOURCE_SANDBOX_MAX_MB: 'sandbox_max_bytes',
+};
+
+export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
+  const d = raw.data;
+  // 원본을 읽었는가(200). 동기화 결과가 없던 옛 원본(status 없음)은 값이 있으면 읽은 것으로 본다
+  const read = (k: string) => (raw.status ? raw.status[k] === 200 && d[k] !== undefined && d[k] !== null : d[k] !== undefined && d[k] !== null);
+  const agentTitle = (name: unknown, id: unknown) => (opt.agentName ? opt.agentName(String(name ?? '')) || `Geny #${id}` : opt.mask ? `Geny #${id}` : String(name ?? ''));
+  const objects: Obj[] = [];
+  const links: Link[] = [];
+  const has = new Set<string>();
+  const o = (id: string, type: string, title: string, props: Obj['props'] = {}) => { if (!has.has(id)) { has.add(id); objects.push({ id, type, title, props }); } return id; };
+  const l = (type: string, from: string, to: string, order?: number) => { if (has.has(from) && has.has(to) && !links.some((x) => x.type === type && x.from === from && x.to === to)) links.push({ type, from, to, order }); };
+  const cfg: Record<string, J> = Object.fromEntries(((d.config?.persistent_summary?.configs) ?? []).map((c: J) => [c.env_name, c.current_value]));
+
+  // 코드에서 확인한 동작 · 내장 도구 · 샌드박스 · 외부 노출 경로(이들끼리의 링크는 오브젝트를 다 만든 뒤 CODE_FACT_LINKS 로)
+  GENY.objects.filter((x) => CODE_FACT_IDS.includes(x.id)).forEach((x) => o(x.id, x.type, x.title, { ...x.props }));
+
+  // 역할
+  const roles: J[] = d.roles?.roles ?? [];
+  const tpRoles: Record<string, J> = Object.fromEntries((d.toolPermOverview?.roles ?? []).map((r: J) => [r.name, r]));
+  roles.forEach((r) => {
+    const pol = tpRoles[r.name]?.policy;
+    // 게스트 역할 이름은 제품 상수다(core service/guest_account.py:38)
+    o(`r-${r.id}`, 'Role', opt.mask ? `역할 #${r.id}` : r.display_name || r.name, { key: opt.mask ? `role_${r.id}` : r.name, permissions: [], toolMode: pol?.mode ?? 'unset', ...(r.name === 'guest' ? { guest: true } : {}) });
+    // 적용 방식을 정한 역할은 그 방식을 낮추는 것이 도구 권한 완화(결재 대상 행위, 제품에 없음)
+    if (pol?.mode === 'observe' || pol?.mode === 'enforce') l('gatedBy', `r-${r.id}`, 'act-toolperm');
+  });
+  const roleIdByName: Record<string, string> = Object.fromEntries(roles.map((r) => [r.name, `r-${r.id}`]));
+
+  // 사람
+  const users: J[] = d.users?.users ?? [];
+  users.forEach((u) => {
+    o(`u-${u.id}`, 'Person', opt.mask ? `사용자 #${u.id}` : u.full_name || u.username, {
+      department: u.department || undefined, isSuperuser: !!u.is_superuser, status: u.is_active === false ? 'inactive' : u.status === '1' ? 'active' : u.status === '2' ? 'pending' : 'inactive',
+    });
+    (u.roles ?? []).forEach((rn: string) => roleIdByName[rn] && l('hasRole', `u-${u.id}`, roleIdByName[rn]));
+  });
+
+  // 도구 묶음(제품의 14개)과 역할별 허용
+  (d.toolPermOverview?.kinds ?? []).forEach((k: J) => o(`tb-${k.id}`, 'ToolBundle', k.name, { key: k.id, locked: !!k.locked, hitl: false, effects: BUNDLE_EFFECTS[k.id] ?? [], rwSplit: false }));
+  Object.values(tpRoles).forEach((r: J) => (r.policy?.kinds ?? []).forEach((k: string) => roleIdByName[r.name] && l('allows', roleIdByName[r.name], `tb-${k}`)));
+
+  // 결재: 행위 · 결재선 · 양식 · 평가지
+  const formDetail: Record<string, J> = d.formDetails ?? {};
+  (d.approvalForms?.forms ?? []).forEach((f: J) => {
+    const det = formDetail[String(f.id)];
+    const blocks: string[] = (det?.blocks ?? []).map((b: J) => b.block_type);
+    o(`form-${f.id}`, 'ApprovalForm', opt.mask ? `결재 양식 #${f.id}` : f.name, { steps: (det?.steps ?? []).map((s: J) => s.title).join(' → ') || `${f.approver_steps}단계`, hasEvaluation: blocks.includes('evaluation') });
+  });
+  const ev = d.evaluationActive?.policy;
+  if (ev) o('eval-active', 'EvaluationForm', `AI 위험도 평가지 v${ev.version}`, { grades: (ev.policy_data?.grade_levels ?? []).map((g: J) => g.label ?? g.name ?? g).join(' · '), inApproval: false });
+  (d.approvalForms?.forms ?? []).forEach((f: J) => { if (objects.find((x) => x.id === `form-${f.id}`)?.props.hasEvaluation) l('evaluates', `form-${f.id}`, 'eval-active'); });
+  (d.approvalLines?.lines ?? []).forEach((ln: J) => {
+    const steps: J[] = ln.steps ?? [];
+    o(`line-${ln.id}`, 'ApprovalLine', opt.mask ? `결재선 #${ln.id}` : ln.name, { order: steps.map((s) => (opt.mask ? `사용자 #${s.approver_id}` : s.full_name || s.username)).join(' → '), approverType: 'person', external: false });
+    steps.forEach((s) => l('approver', `line-${ln.id}`, `u-${s.approver_id}`, s.step_order));
+    if (ln.form_id) l('usesForm', `line-${ln.id}`, `form-${ln.form_id}`);
+  });
+  (d.approvalPolicies?.actions ?? []).forEach((a: J) => {
+    o(`act-${a.action_type}`, 'ApprovalAction', a.label || a.action_type, { key: a.action_type, exists: true, required: !!a.required, lineLocked: !!a.line_locked });
+    if (a.default_line_id) l('routesTo', `act-${a.action_type}`, `line-${a.default_line_id}`);
+  });
+  // 결재선에 평가지가 걸린 양식이 기본 결재선으로 쓰이는가
+  const evalInUse = links.some((x) => x.type === 'routesTo' && links.some((y) => y.type === 'usesForm' && y.from === x.to && links.some((z) => z.type === 'evaluates' && z.from === y.to)));
+  if (ev) objects.find((x) => x.id === 'eval-active')!.props.inApproval = evalInUse;
+
+  // 설정(관리 화면 값) · 통제 정책
+  // 원본을 읽지 못하면(src) 값을 기본값으로 채우지 않고 미연결로 둔다(꺼짐 · 없음으로 판정하지 않는다)
+  const S = (id: string, title: string, key: string, value: J, menu: string, src = 'config') => o(id, 'Setting', title, read(src)
+    ? { key, value: value === undefined || value === null ? '' : String(value), menu, exists: true }
+    : { key, value: '', menu, exists: true, unread: true });
+  S('set-share', '공유 정책', 'SHARE_POLICY', cfg.SHARE_POLICY, '환경 설정 > 전체 설정');
+  S('set-exempt', '슈퍼유저 결재 면제', 'APPROVAL_SUPERUSER_EXEMPT', String(!!d.approvalPolicies?.superuser_exempt), '결재 설정 > 결재 목록 설정', 'approvalPolicies');
+  S('set-toolperm', '도구 권한 판정', 'TOOL_PERMISSION', d.toolPermOverview?.settings?.enabled ? 'on' : 'off', '사용자 / 접근제어 > 도구 권한', 'toolPermOverview');
+  S('set-tpdefault', '기본 적용 방식', 'TOOL_PERMISSION_DEFAULT_MODE', d.toolPermOverview?.settings?.default_mode ?? 'observe', '사용자 / 접근제어 > 도구 권한', 'toolPermOverview');
+  S('set-maker', '에이전트 제작 권한 관리', 'AGENT_PERMISSION_MANAGEMENT', String(truthy(cfg.AGENT_PERMISSION_MANAGEMENT)), '환경 설정 > 전체 설정');
+  S('set-guard', '가드레일 제공자', 'GUARDER_PROVIDER', cfg.GUARDER_PROVIDER ?? 'none', '환경 설정 > 가드레일');
+  S('set-smtp', '메일 허용 도메인', 'SMTP_ALLOWED_DOMAINS', cfg.SMTP_ALLOWED_DOMAINS ?? '', '환경 설정 > 전체 설정');
+  // 자원 · 토큰 · 모델 설정. 한도 정책 4개는 자원 관리 API 의 정책 값(바이트 → MB), 나머지는 설정 저장소 값(설정을 읽지 못한 경우 만들지 않는다)
+  const limitPolicy: Record<string, J> = d.genyLimits?.policy ?? {};
+  // 음성 패밀리는 받아쓰기 주소가 있어야 도구로 노출된다(builtin_tools.py:222)
+  const toolFamilies = TOOL_FAMILIES.filter((f) => String(cfg[`GENY_TOOLS_${f.toUpperCase()}_ENABLED`] ?? 'true').toLowerCase() !== 'false' && (f !== 'audio' || String(cfg.GENY_STT_API_URL ?? '').trim() !== ''));
+  ADMIN_SETTINGS.forEach((x) => {
+    const lp = LIMIT_FIELD[x.key];
+    // 한도 정책 4개는 자원 관리 API(genyLimits) 값, 그 밖은 설정 저장소 값. 원본을 못 읽으면 미연결
+    if (lp) { const v = toMB(limitPolicy[lp]); S(x.id, x.title, x.key, v ?? DEPLOY_LIMIT_MB[x.key], x.menu, v !== undefined || !raw.status ? 'genyLimits' : '@unread'); return; }
+    const value = x.key === 'GENY_TOOLS_ENABLED' ? toolFamilies.join(',') : cfg[x.key] ?? SETTING_DEFAULT[x.key];
+    if (!read('config') || (value !== undefined && value !== null)) S(x.id, x.title, x.key, value, x.menu);
+  });
+  // 러너 배포 값: 역할은 파드 재고로 읽는다. 내부 토큰 · 패키지 저장소는 값이 설정됐는지 알려 주는 API 가 없어 「확인 안 됨」으로 둔다
+  const setProp = (id: string, key: string, value: Obj['props'][string]) => { const x = objects.find((y) => y.id === id); if (x) x.props[key] = value; };
+  const runnerRole = String(d.genySandboxes?.role ?? '');
+  if (['legacy', 'control', 'worker'].includes(runnerRole)) { setProp('set-sbxrole', 'value', runnerRole); setProp('sbx', 'mode', runnerRole === 'legacy' ? 'legacy' : 'control'); }
+  setProp('set-sbxtoken', 'value', 'unknown');
+  setProp('set-pkgindex', 'value', 'unknown');
+  // 셸 격리도 배포 값이고 값을 알려 주는 관리 API 가 없다(코드 기본값은 auto)
+  setProp('set-confine', 'value', 'unknown');
+  setProp('sbx', 'confine', 'unknown');
+  // 워커 파드의 유휴 회수 시간은 파드 재고 응답의 값으로 적는다
+  const idleTtl = int(d.genySandboxes?.worker_idle_ttl_s);
+  const podKind = objects.find((x) => x.id === 'rk-workerpod');
+  if (idleTtl !== undefined && podKind) podKind.props.limit = workerPodLimit(idleTtl);
+  const keepDays = int(d.genyWorkspaces?.retention_days);
+  if (keepDays !== undefined) setProp('set-gc', 'value', String(keepDays));
+  const piiOn = truthy(cfg.IS_AVAILABLE_PIIS);
+  const points = [truthy(cfg.PII_BLOCK_CHAT_INPUT) && 'chat_input', truthy(cfg.PII_BLOCK_MODEL_INPUT) && 'model_input', truthy(cfg.PII_STRIP_CHAT_UPLOAD) && 'upload'].filter(Boolean) as string[];
+  // 통제 정책 켜짐 · 꺼짐은 설정 저장소 값이다. 설정을 못 읽으면 미연결(꺼짐으로 보지 않는다)
+  const cfgUnread: Obj['props'] = read('config') ? {} : { unread: true };
+  o('cp-pii', 'ControlPolicy', `개인정보 마스킹(규칙 ${(d.piis ?? []).filter((x: J) => x.is_active).length}개)`, { policyType: 'pii', enabled: piiOn, points: piiOn ? points : [], failOpen: false, onGeny: true, exists: true, ...cfgUnread });
+  const fwOn = truthy(cfg.IS_AVAILABLE_FORBIDDEN_WORDS);
+  o('cp-forbid', 'ControlPolicy', `금칙어(규칙 ${(d.forbiddenWords ?? []).filter((x: J) => x.is_active).length}개)`, { policyType: 'forbidden', enabled: fwOn, points: fwOn && truthy(cfg.FORBIDDEN_WORDS_BLOCK_CHAT_INPUT) ? ['chat_input'] : [], failOpen: false, onGeny: true, exists: true, ...cfgUnread });
+  const gp = String(cfg.GUARDER_PROVIDER ?? 'none');
+  o('cp-guard', 'ControlPolicy', '가드레일', { policyType: 'guarder', enabled: gp !== 'none' && gp !== '', points: [], failOpen: truthy(cfg.GUARDER_FAIL_OPEN), onGeny: false, exists: true, ...cfgUnread });
+  l('configures', 'set-guard', 'cp-guard'); l('configures', 'set-tpdefault', 'set-toolperm');
+  l('configures', 'set-share', 'act-agent.share'); l('configures', 'set-exempt', 'act-agent.deploy'); l('configures', 'set-apfail', 'act-agent.deploy');
+  objects.filter((x) => x.type === 'ToolBundle').forEach((b) => l('configures', 'set-toolperm', b.id));
+  l('configures', 'set-smtp', 'tb-msg');
+
+  // Geny: 결재 · 공유 · 판정에 걸린 것(정의를 읽은 것)과, 소유자만 쓰는 작업 중 Geny 는 사용자 속성의 수로만 센다
+  const defs: Record<string, J> = d.definitions ?? {};
+  const derived: [string, string][] = [];
+  const risk: Record<string, string> = Object.fromEntries((d.riskAgents?.workflows ?? []).filter((x: J) => x.riskLevel).map((x: J) => [x.workflowId, RISK[x.riskLevel] ?? 'unknown']));
+  const draft: Record<string, number> = {};
+  // 모델: 정의의 모델 칸 · 한도 정책의 대상 모델 · 모델 사용 색인이 같은 (제공사, 모델 id)를 가리키면 같은 Object 다
+  const llm = (rawProvider: unknown, modelId: string) => {
+    const provider = providerOf(rawProvider);
+    return o(modelIdOf(provider, modelId), 'LlmModel', `${provider} · ${modelId || '기본'}`, { provider, modelId, network: SELF_HOSTED.includes(provider) ? 'closed' : 'external' });
+  };
+  const metaOf = (a: J): J => { try { return (typeof a.metadata === 'string' ? JSON.parse(a.metadata) : a.metadata) ?? {}; } catch { return {}; } };
+  // RSI 노드 id 는 agents/geny-rsi(wf basic_operations.py:113 · editor/geny/contract.py:31)
+  const genyNode = (wid: string) => ((defs[wid]?.nodes ?? []) as J[]).find((n) => n.fn === 'agents/geny' || n.fn === 'agents/geny-rsi');
+  const engineOf = (wid: string) => (genyNode(wid)?.fn === 'agents/geny-rsi' ? 'geny_rsi' : 'geny');
+  // 만들기를 마친 고정본(metadata.frozen, pending 아님)과 그 원본. 원본의 엔진은 같은 그래프를 복사한 고정본의 노드로 정한다
+  const frozenOf = (a: J) => { const f = metaOf(a)?.frozen; return a.is_frozen && f && typeof f === 'object' && !f.pending ? f : undefined; };
+  const origCopy: Record<string, string> = {};
+  (d.agents?.workflows ?? []).forEach((a: J) => { const f = frozenOf(a); if (f?.from_workflow_id && defs[a.workflow_id]) origCopy[String(f.from_workflow_id)] = a.workflow_id; });
+  // 에이전트별 앱 수(자원 관리 API). 앱이 있는 Geny 는 정의를 읽지 않았어도 주인 · 단계만 가진 Object 로 올린다
+  const appCount = new Map<string, number>(((d.genyLimits?.items ?? []) as J[]).filter((x) => Number(x.apps) > 0).map((x) => [String(x.workflow_id), Number(x.apps)]));
+  /** 공유 권한: 역할 · 사용자 가운데 하나라도 읽기 · 쓰기면 읽기 · 쓰기. */
+  const sharePerm = (a: J) => (!a.is_shared ? undefined : JSON.stringify(a.share_permissions ?? '').includes('read_write') ? 'read_write' : 'read');
+  (d.agents?.workflows ?? []).forEach((a: J) => {
+    const wid = a.workflow_id as string;
+    const id = `wf-${wid}`;
+    // 모르는 단계(제품 버전 차이)는 작업 중으로 보지 않고 미확인으로 둔다
+    const stage = STAGE[a.deployment_stage] ?? 'unknown';
+    if (!defs[wid]) {
+      // 정의를 읽지 않은 고정본의 원본: 주인 · 단계만 가진 오브젝트로 두어 사본과 잇는다(규칙 copy-owner-shift 가 사본 전부를 본다)
+      if (origCopy[wid] || appCount.has(wid)) {
+        o(id, 'Agent', agentTitle(a.workflow_name, a.id), { engine: origCopy[wid] ? engineOf(origCopy[wid]) : 'geny', stage, riskGrade: risk[wid] ?? 'none', shared: !!a.is_shared, variant: a.is_frozen ? 'frozen' : 'original', ...filled({ apps: appCount.get(wid), sharePermission: sharePerm(a) }) });
+        l('owns', `u-${a.user_id}`, id);
+        // 앱을 만드는 Geny 는 앱 도구를 쓰고 러너 샌드박스에서 실행된다(정의를 읽지 않아 다른 구성은 비운다)
+        if (appCount.has(wid)) { l('callsTool', id, 'gt-app'); l('runsIn', id, 'sbx'); }
+        if (a.is_shared) { (a.share_roles ?? []).forEach((rn: string) => roleIdByName[rn] && l('sharedWith', id, roleIdByName[rn])); l('gatedBy', id, 'act-agent.share'); l('configures', 'set-sharerun', id); l('configures', 'set-defview', id); l('configures', 'set-shareperm', id); }
+      } else draft[`u-${a.user_id}`] = (draft[`u-${a.user_id}`] ?? 0) + 1;
+      return;
+    }
+    const nodes: J[] = defs[wid].nodes ?? [];
+    const geny = genyNode(wid);
+    const engine = engineOf(wid);
+    const gp: J = geny?.params ?? {};
+    o(id, 'Agent', agentTitle(a.workflow_name, a.id), {
+      engine, stage,
+      riskGrade: risk[wid] ?? 'none', shared: !!a.is_shared, variant: a.is_frozen ? 'frozen' : 'original', promptScope: false,
+      // 노드 값: 모델 주소를 직접 지정했는가(값은 읽지 않는다), 최대 도구 반복, 컨텍스트 창(0 은 자동), 자동 압축
+      ...filled({
+        modelEndpoint: 'base_url_set' in gp ? (gp.base_url_set ? 'override' : 'catalog') : undefined,
+        maxIterations: int(gp.max_iterations), contextWindow: int(gp.context_window),
+        compaction: gp.enable_compaction === undefined || gp.enable_compaction === null ? undefined : truthy(gp.enable_compaction),
+        apps: appCount.get(wid), sharePermission: sharePerm(a),
+        // 답변 길이: 노드의 max_tokens 와 길이 방식(값이 있는 경우만)
+        outputLength: [gp.max_tokens !== undefined && gp.max_tokens !== null && gp.max_tokens !== '' ? `최대 ${Number(gp.max_tokens).toLocaleString('ko-KR')} 토큰` : '', gp.output_length_mode ? String(gp.output_length_mode) : ''].filter(Boolean).join(' · ') || undefined,
+      }),
+    });
+    l('owns', `u-${a.user_id}`, id);
+    // 사본: 관리 목록 응답의 metadata.frozen 에서 사본 기록과 원본을 만든다(배포본 published_for 는 관리 목록에 실리지 않음)
+    const f = frozenOf(a);
+    if (f) {
+      const at = String(f.at ?? '').slice(0, 10);
+      const rel = o(`rel-${wid}`, 'ReleaseRecord', opt.mask && !opt.agentName ? `사본 기록 #${a.id}` : `${agentTitle(a.workflow_name, a.id)} 사본 기록`, {
+        ...(/^\d{4}-\d{2}-\d{2}$/.test(at) ? { at } : {}),
+        // 정의 지문(그래프 지문, compute_graph_fingerprint)은 관리 목록에 없어 비워 두고, 실행 번들 지문은 따로 둔다
+        fromVersion: f.from_version != null ? `v${Number(f.from_version)}` : '', bundleSha: String(f.bundle_sha ?? ''),
+        // 즉석 설치 패키지는 metadata.frozen.sandbox 에 칸이 없다(freeze.py:598)
+        warnings: Array.isArray(f.warnings) ? f.warnings.map(String) : [], envListed: false,
+      });
+      l('releasedAs', id, rel);
+      if (f.from_workflow_id) derived.push([id, `wf-${f.from_workflow_id}`]);
+    }
+    if (a.is_frozen) l('gatedBy', id, 'act-freeze');
+    // 배포된 에이전트는 배포 API 로 열려 있다(require_api_key 를 읽을 수 없어 키 요구로 본다, deploy_auth.py:182)
+    if (stage === 'deployed') l('exposes', 'ex-agent-api', id);
+    (a.share_roles ?? []).forEach((rn: string) => roleIdByName[rn] && l('sharedWith', id, roleIdByName[rn]));
+    // 쓰는 모델
+    const provider = String(gp.provider ?? '');
+    const model = String(gp[`${provider}_model`] ?? gp.azure_deployment ?? '').trim();
+    if (provider) l('uses', id, llm(provider, model));
+    // Geny 기본 도구(server_host.py:60-95 · user_pc.py:1-17): 셸 · 파일 쓰기, 시스템 패키지, 읽기, 도구 만들기, 예약 등록, 자기 설정 변경, 앱, 사용자 PC. 기억을 켰으면 기억 쓰기
+    ['gt-fs', 'gt-pkg', 'gt-read', 'gt-forge', 'gt-job', 'gt-self', 'gt-app', 'gt-device'].forEach((t) => l('callsTool', id, t));
+    // 기본 웹 도구(WebFetch · WebSearch)는 설정으로 끄지 않으면 켜져 있고 웹 묶음으로 판정된다(builtin_tools.py:61-76 · tool_permission_wrap.py:73)
+    if (String(cfg.GENY_TOOLS_WEB_ENABLED ?? 'true').toLowerCase() !== 'false') l('callsTool', id, 'tb-web');
+    l('runsIn', id, 'sbx');
+    if (truthy(gp.enable_memory)) { l('callsTool', id, 'gt-memory'); l('configures', 'set-memscope', id); }
+    // 연결된 도구 노드 → 묶음 · 자원
+    nodes.forEach((n) => {
+      const fn = String(n.fn ?? '');
+      const kind = kindOf(fn);
+      if (kind) l('callsTool', id, `tb-${kind}`);
+      if (TOOL_OF_NODE[fn]) l('callsTool', id, TOOL_OF_NODE[fn]);
+      const res = resOf(fn);
+      if (!res || (res.type === 'Collection' && !n.params?.collection_name)) return;
+      const ref = String(n.params?.collection_name || n.params?.tool_id || n.params?.connection_id || n.params?.session_id || n.params?.host || n.fn);
+      const rid = `${RES_ID_PREFIX[res.type]}-${short(ref)}`;
+      // API 도구는 tool_id 에 든 함수 이름(사람 이름인 owner 는 쓰지 않는다)을 이름으로 쓴다. 못 읽으면 지금처럼 id
+      // 사람 이름 · 고객사 이름 바꾸기(opt.agentName)를 API 이름에도 그대로 건다
+      const apiRaw = res.type === 'ApiTool' ? apiFunctionOf(n.params?.tool_id) : '';
+      const apiName = apiRaw && opt.agentName ? opt.agentName(apiRaw) : apiRaw;
+      const title = apiName || (opt.mask || res.type !== 'Collection' ? `${res.label} #${rid.split('-')[1]}` : String(n.params?.collection_name).replace(/_[0-9a-f-]{8,}$/, ''));
+      // 서버 MCP 실행 자리는 플랫폼 비밀값을 물려주고 세션 생성에 인증이 없다(mcp-station process_manager.py:152)
+      o(rid, res.type, res.type === 'McpServer' && !opt.mask ? res.label : title, res.type === 'ApiTool' ? { host: '', approvedOnly: false, registeredBy: 'user' } : res.type === 'McpServer' ? { location: 'server', hostSecrets: true, hostAuth: false } : {});
+      l('uses', id, rid);
+      // 결재 대상 행위는 아래 「자산의 결재」에서 스키마 행위 표(대상 종류)로 잇는다
+      if (res.type === 'ApiTool') l('configures', 'set-subypass', rid);
+    });
+    // 노드 칸에 평문으로 들어 있는 비밀값(값은 읽지 않고 칸 이름만)
+    const secrets = nodes.flatMap((n) => (n.params?.plain_secrets ?? []).map((s: string) => `${resOf(String(n.fn ?? ''))?.label ?? NODE_LABEL[String(n.fn ?? '')] ?? n.name}.${s}`));
+    if (secrets.length) objects.find((x) => x.id === id)!.props.plainSecrets = secrets;
+    // 결재 · 공통 동작
+    if (a.deployment_stage !== 'idle' || a.is_deployed) { l('gatedBy', id, 'act-agent.deploy'); l('gatedBy', id, 'act-agent.redeploy'); l('configures', 'set-deployfb', id); l('configures', 'set-subagent', id); }
+    // 고정 여부 조회 실패(30초 판정)가 닿는 대상: 배포된 에이전트와 고정본(freeze.py:27,77-93)
+    if (stage === 'deployed' || a.is_frozen) l('configures', 'set-frozenfail', id);
+    if (engine === 'geny_rsi') ['set-rsi', 'set-rsirec', 'set-quotafail'].forEach((s) => l('configures', s, id));
+    if (a.is_shared) { l('gatedBy', id, 'act-agent.share'); l('configures', 'set-sharerun', id); l('configures', 'set-defview', id); l('configures', 'set-shareperm', id); }
+    l('appliesTo', 'cp-pii', id);
+    if (fwOn) l('appliesTo', 'cp-forbid', id);
+  });
+  Object.entries(draft).forEach(([pid, n]) => { const pp = objects.find((x) => x.id === pid); if (pp) pp.props.draftGeny = n; });
+  // 사본 → 원본(정의를 읽지 않은 원본도 위에서 만든다)
+  derived.forEach(([copy, orig]) => l('derivedFrom', copy, orig));
+
+  // ── Geny 별 자원: 작업 공간 · 샌드박스 · 보관본 · 기억. 그래프에 올린 Geny 마다 만들고, 자원 관리 API 에 줄이 없으면 기본 한도만 두고 사용량은 비운다 ──
+  const limitRows = new Map<string, J>(((d.genyLimits?.items ?? []) as J[]).map((x) => [String(x.workflow_id), x]));
+  const snapshots: J | undefined = d.genySnapshots && !d.genySnapshots.error ? d.genySnapshots : undefined;
+  const snapRows = new Map<string, J>(((snapshots?.entries ?? []) as J[]).filter((x) => String(x.scope ?? 'workflow') === 'workflow').map((x) => [String(x.owner), x]));
+  const snapStore = ['minio', 'local'].includes(String(snapshots?.store)) ? String(snapshots?.store) : undefined;
+  const defaultMB = (id: string) => int(objects.find((x) => x.id === id)?.props.value);
+  (d.agents?.workflows ?? []).forEach((a: J) => {
+    const wid = String(a.workflow_id);
+    const id = `wf-${wid}`;
+    const agent = objects.find((x) => x.id === id);
+    if (!agent) return;
+    const row = limitRows.get(wid);
+    const ws = o(`ws-${wid}`, 'Workspace', `${agent.title} 작업 공간`, filled({
+      quotaMB: toMB(row?.workspace_quota_bytes) ?? defaultMB('set-wsdefault'), custom: !!row?.workspace_custom,
+      usedMB: toMB(row?.workspace_bytes), files: int(row?.files), heldFiles: int(row?.held_files),
+    }));
+    l('storesIn', id, ws);
+    // 샌드박스 사용량은 파드마다 있는 트리 가운데 가장 큰 것(한도는 트리 하나에 적용된다). 떠 있는 트리가 없으면 비운다
+    const sb = o(`sbx-${wid}`, 'AgentSandbox', `${agent.title} 샌드박스`, filled({
+      quotaMB: toMB(row?.sandbox_quota_bytes) ?? defaultMB('set-sbxdefault'), custom: !!row?.sandbox_custom,
+      usedMB: toMB(row?.sandbox_largest_bytes), pods: int(row?.pods),
+    }));
+    l('hasResource', id, sb);
+    [ws, sb].forEach((r) => l('gatedBy', r, 'act-agent.resources'));
+    if (!row?.workspace_custom) l('configures', 'set-wsdefault', ws);
+    if (!row?.sandbox_custom) l('configures', 'set-sbxdefault', sb);
+    l('configures', 'set-encrypt', ws);
+    if (Number(row?.snapshot_bytes) > 0) {
+      const snap = o(`snap-${wid}`, 'Snapshot', `${agent.title} 보관본`, filled({ sizeMB: toMB(row.snapshot_bytes), partitions: int(snapRows.get(wid)?.partitions), store: snapStore }));
+      l('hasResource', id, snap);
+      // 보관본 삭제는 결재 대상 행위(제품에 없음)이고, 보관 상한 · 암호화 설정이 닿는다
+      l('gatedBy', snap, 'act-res-purge'); l('configures', 'set-snapover', snap); l('configures', 'set-encrypt', snap);
+    }
+    // 기억은 에이전트 단위로 만들어진다(memory_vault.py:91-95). 고정본의 기억은 읽기 전용
+    if (truthy(genyNode(wid)?.params?.enable_memory)) {
+      const mem = o(`mem-${wid}`, 'AgentMemory', `${agent.title} 기억`, { readOnly: !!a.is_frozen });
+      l('hasResource', id, mem);
+      l('gatedBy', mem, 'act-res-purge'); l('configures', 'set-memscope', mem);
+    }
+  });
+  // 실행 구획: 사용자별 워커 파드에 있는 에이전트 트리(공유받은 사용자는 자기 파드에서 실행한다)
+  const inventory: J | undefined = d.genySandboxes && !d.genySandboxes.error ? d.genySandboxes : undefined;
+  const pods: J[] = inventory?.pods ?? [];
+  const trees: J[] = pods.flatMap((pod) => ((pod.workspaces ?? []) as J[]).map((t) => ({ ...t, pod: pod.owner })));
+  const agentTrees = trees.filter((t) => String(t.scope ?? 'workflow') === 'workflow');
+  agentTrees.forEach((t) => l('execIn', `u-${t.pod}`, `sbx-${t.owner}`));
+  // 한도 변경 기록: 그 Geny 의 자원이 그래프에 있으면 거기서, 없거나 전체 기본값 변경이면 한도 정책에서 잇는다
+  ((d.genyLimits?.changes ?? []) as J[]).forEach((c, i) => {
+    const kind = String(c.kind ?? '');
+    const target = kind.startsWith('workspace') ? 'workspace' : kind.startsWith('sandbox') ? 'sandbox' : undefined;
+    if (!target) return;
+    const platform = String(c.workflow_id) === '*';
+    const at = String(c.created_at ?? '').slice(0, 10);
+    const rc = o(`rc-${i + 1}`, 'ResourceChange', `한도 변경 #${i + 1}`, filled({
+      target, fromMB: toMB(c.from_bytes), toMB: toMB(c.to_bytes), source: ['owner', 'admin'].includes(String(c.source)) ? String(c.source) : undefined,
+      platform, at: /^\d{4}-\d{2}-\d{2}$/.test(at) ? at : undefined,
+    }));
+    const inst = `${target === 'workspace' ? 'ws' : 'sbx'}-${c.workflow_id}`;
+    l('logs', !platform && has.has(inst) ? inst : 'rk-reslimit', rc);
+  });
+
+  // ── 토큰 한도 정책(꺼진 정책 포함)과 구성원 사용량. 정책 이름 · 대상 이름은 가린다 ──
+  const policyRows: J[] = d.tokenPolicies?.policies ?? [];
+  const policyMembers: Record<string, J> = d.tokenPolicyMembers ?? {};
+  policyRows.forEach((x) => {
+    const depth = depthOf(objects, x.target_type);
+    const deployScope = String(x.agent_deploy_scope ?? 'all');
+    const pid = `tq-${x.id}`;
+    const m = policyMembers[String(x.id)];
+    o(pid, 'TokenQuotaPolicy', opt.mask ? `정책 #${x.id} · ${fmtValue('TokenQuotaPolicy', 'targetType', x.target_type)}` : x.name || `정책 #${x.id}`, filled({
+      targetType: x.target_type, period: x.period_type, scope: x.scope, deployScope, tokenLimit: int(x.token_limit), onExceed: x.action_on_exceed,
+      active: !!x.is_active, origin: 'synced', poolUsed: x.target_type === 'role_total' ? int(m?.pool_used_tokens) : undefined,
+    }));
+    if (depth) l('atDepth', pid, depth);
+    if (x.target_type === 'role' || x.target_type === 'role_total') l('limits', pid, `r-${x.target_id}`);
+    if (x.target_type === 'user') l('limits', pid, `u-${x.target_id}`);
+    const modelId = String(x.model_id ?? '').trim();
+    if (providerOf(x.model_provider) && modelId) l('forModel', pid, llm(x.model_provider, modelId));
+    l('gatedBy', pid, 'act-quota-policy');
+    // 사용량 0 은 만들지 않는다(없으면 0 으로 본다)
+    ((m?.members ?? []) as J[]).filter((u) => Number(u.used_tokens) > 0).forEach((u) => {
+      const person = objects.find((y) => y.id === `u-${u.user_id}`);
+      if (!person) return;
+      const q = o(`qu-${x.id}-${u.user_id}`, 'QuotaUsage', `사용량 · 정책 #${x.id} · ${person.title}`, { usedTokens: Math.round(Number(u.used_tokens)) });
+      l('logs', pid, q); l('usageOf', q, person.id);
+    });
+  });
+
+  // ── 모델: 카탈로그 · 모델 사용 색인 · 역할별 모델 · 30일 사용량 ──
+  const catalog: J[] | undefined = d.llmCatalog ? rowsOf(d.llmCatalog, 'items') : undefined;
+  const catalogKey = (x: J) => modelIdOf(providerOf(x.provider), String(x.model_id ?? '').trim());
+  const genyIds = new Set<string>(((d.agents?.workflows ?? []) as J[]).map((a) => String(a.workflow_id)));
+  // 색인에는 모든 워크플로가 있어 Geny 목록에 있는 것만 센다. 읽지 않은 모델은 undefined
+  const usedBy = (x: J): string[] | undefined => {
+    const v = d.llmCatalogWorkflows?.[String(x.id)];
+    return v === undefined ? undefined : rowsOf(v, 'workflows').map((w) => (typeof w === 'string' ? w : String(w.workflow_id))).filter((w) => genyIds.has(w));
+  };
+  // 정의를 읽지 않아 모델이 없는 Geny 는 사용 색인으로 채운다. 색인은 모델 id 만으로 맞추므로 같은 id 가 여러 제공사에 있으면 이미 그래프에 있는 모델을 먼저 고른다
+  const usesModel = (id: string) => links.some((x) => x.type === 'uses' && x.from === id && x.to.startsWith('llm-'));
+  [...(catalog ?? [])].sort((a, b) => Number(has.has(catalogKey(b))) - Number(has.has(catalogKey(a)))).forEach((x) => (usedBy(x) ?? []).forEach((wid) => {
+    const id = `wf-${wid}`;
+    if (has.has(id) && !defs[wid] && !usesModel(id)) l('uses', id, llm(x.provider, String(x.model_id ?? '').trim()));
+  }));
+  const catalogRows = new Map<string, J>((catalog ?? []).map((x) => [catalogKey(x), x]));
+  const tokensByModel: J[] = d.adminOverview?.sections?.tokens?.data?.by_model ?? [];
+  objects.filter((x) => x.type === 'LlmModel').forEach((m) => {
+    const row = catalogRows.get(m.id);
+    Object.assign(m.props, filled({
+      // 제공사가 꺼져 있으면(provider_info 없음) 카탈로그에서 켜져 있어도 쓸 수 없다
+      catalog: !catalog ? 'unknown' : !row ? 'unlisted' : row.deprecated ? 'deprecated' : row.enabled && row.provider_info !== null ? 'enabled' : 'disabled',
+      roleScope: !row ? undefined : row.role_allowlist === null || row.role_allowlist === undefined ? 'all' : row.role_allowlist.length ? 'roles' : 'superuser',
+      // 제공사 종류 local 은 「설정이 필요 없는 제공사」라 CLI 백엔드(Claude Code · Codex)도 들어 있다. CLI 백엔드는 바깥 제공사를 부르므로 외부다
+      network: row?.provider_info?.kind ? (row.provider_info.kind === 'local' && !row.capabilities?.cli_backend ? 'closed' : 'external') : undefined,
+      maxContext: int(row?.capabilities?.max_context),
+      geniesAll: row ? usedBy(row)?.length : undefined,
+      tokens30d: int(tokensByModel.find((b) => modelIdOf(providerOf(b.provider), String(b.model ?? '').trim()) === m.id)?.tokens),
+    }));
+  });
+  const matrixModels = new Map<string, J>(((d.llmOverridesMatrix?.models ?? []) as J[]).map((x) => [String(x.id), x]));
+  ((d.llmOverridesMatrix?.overrides ?? []) as J[]).filter((x) => x.enabled).forEach((x) => {
+    const m = matrixModels.get(String(x.model_catalog_id));
+    if (m) l('allowsModel', `r-${x.role_id}`, catalogKey(m));
+  });
+  // 쓰이는 외부 모델: 등록 · 변경은 결재 대상 행위(제품에 없음)이고, 그 모델을 가리키는 활성 차단 정책이 없으면 권고 정책을 꺼진 채로 둔다
+  objects.filter((x) => x.type === 'LlmModel' && x.props.network === 'external' && links.some((y) => y.type === 'uses' && y.to === x.id)).forEach((m) => {
+    l('gatedBy', m.id, 'act-model-change');
+    if (modelCapped(new World(objects, links), m)) return;
+    const rec = o(`tq-rec-m-${m.id.slice(4)}`, 'TokenQuotaPolicy', `권고 · ${m.props.modelId || m.title} 월 한도`, { targetType: 'all_users', period: 'monthly', scope: 'total', deployScope: 'all', tokenLimit: REC_MODEL_LIMIT, onExceed: 'block', active: false, origin: 'recommended' });
+    const d1 = depthOf(objects, 'all_users');
+    if (d1) l('atDepth', rec, d1);
+    l('forModel', rec, m.id);
+  });
+
+  // ── 자산의 주인 · 공유(관리 목록). 정의에서 만든 같은 키의 Object 에 잇는다 ──
+  const own = (uid: unknown, rid: string) => { if (!links.some((x) => x.type === 'owns' && x.to === rid)) l('owns', `u-${uid}`, rid); };
+  const shareRoles = (rid: string, names: unknown) => (Array.isArray(names) ? names : []).forEach((rn: string) => roleIdByName[rn] && l('sharedWith', rid, roleIdByName[rn]));
+  const dbRows = new Map<string, J>(rowsOf(d.dbConnections, 'data', 'connections').map((x) => [String(x.id), x]));
+  /** DB 연결 Object 의 아이디. 관리 목록에 있는 연결이면 Object 를 만들고(결재 문서가 가리키는 연결이 정의에 없는 경우) 종류 · 접근 · 주인 · 공유를 채운다. */
+  const dbConn = (cid: string) => {
+    const rid = `db-${short(cid)}`;
+    const row = dbRows.get(cid);
+    if (!row) return rid;
+    o(rid, 'DbConnection', `DB 연결 #${short(cid)}`);
+    Object.assign(objects.find((x) => x.id === rid)!.props, filled({
+      dbType: row.db_type ? String(row.db_type) : undefined, access: row.read_only === undefined ? undefined : row.read_only ? 'read_only' : 'read_write', rowCap: int(row.max_rows_limit),
+    }));
+    own(row.user_id, rid);
+    if (row.is_shared) shareRoles(rid, row.share_roles);
+    return rid;
+  };
+  dbRows.forEach((_, cid) => { if (has.has(`db-${short(cid)}`)) dbConn(cid); });
+  rowsOf(d.mcpSessions, 'sessions').forEach((x) => {
+    const rid = `mcp-${short(String(x.session_id))}`;
+    if (!has.has(rid)) return;
+    own(x.user_id, rid);
+    if (x.is_shared) shareRoles(rid, x.share_roles);
+  });
+  rowsOf(d.knowledgeCollections, 'collections', 'items', 'data').forEach((x) => { const rid = `kb-${short(String(x.collection_name))}`; if (has.has(rid)) own(x.user_id, rid); });
+
+  // 도구 권한 예외 · 판정 기록
+  (d.toolPermExceptions?.exceptions ?? []).forEach((e: J) => {
+    const id = `tx-${e.id}`;
+    o(id, 'ToolException', opt.mask ? `예외 #${e.id} · ${e.kind_name ?? e.kind}` : `${e.user_name} · ${e.workflow_name} · ${e.kind_name ?? e.kind}`, {
+      status: EXC[e.state] ?? 'unknown', version: e.workflow_version ? `v${e.workflow_version}` : '', until: String(e.expires_at ?? '').slice(0, 10), reason: opt.mask ? '' : e.reason ?? '',
+    });
+    l('exceptionFor', id, `u-${e.user_id}`); l('exceptionOn', id, `wf-${e.workflow_id}`); l('opens', id, `tb-${e.kind}`); l('gatedBy', id, 'act-toolex');
+  });
+  const all: J[] = d.toolPermLogs?.logs ?? [];
+  const logs: J[] = all.filter((x: J) => x.kind);
+  const byKind = new Map<string, { pass: number; violation: number; blocked: number }>();
+  logs.forEach((x) => { const c = byKind.get(x.kind) ?? { pass: 0, violation: 0, blocked: 0 }; if (x.decision in c) c[x.decision as 'pass'] += 1; byKind.set(x.kind, c); });
+  byKind.forEach((c, k) => { o(`td-${k}`, 'ToolDecision', `판정 기록 · ${objects.find((x) => x.id === `tb-${k}`)?.title ?? k}`, c); l('logs', 'set-toolperm', `td-${k}`); });
+  logs.forEach((x) => l('callsTool', `wf-${x.workflow_id}`, `tb-${x.kind}`));
+  // 도구 권한 설정 변경도 같은 기록 표에 남는다(묶음 칸이 빈 policy_change)
+  const pc = all.filter((x: J) => x.decision === 'policy_change').length;
+  if (pc) { o('td-policy', 'ToolDecision', '도구 권한 설정 변경 기록', { policyChanges: pc }); l('logs', 'set-toolperm', 'td-policy'); }
+  // SSH 묶음을 쓰는 에이전트는 사용자 개인 SSH 서버에 접속한다
+  objects.filter((x) => x.type === 'Agent' && links.some((y) => y.type === 'callsTool' && y.from === x.id && y.to === 'tb-ssh')).forEach((x) => l('uses', x.id, 'ssh-personal'));
+  // 도구 게시 결재
+  l('gatedBy', 'gt-forge', 'act-tool.publish');
+
+  // 결재 문서(결재 로그 전체). target_ref 형식: agent.deploy `workflow:<id>`, db.* `db.create|connection_id=<n>`, app.* `app.share|workflow_id=<id>,item_id=share:<slug>`
+  const now = Date.parse(raw.readAt) || Date.now();
+  (d.approvalLog?.rows ?? []).forEach((r: J) => {
+    const act = `act-${r.action_type}`;
+    if (!has.has(act)) return;
+    const id = `req-${r.id}`;
+    o(id, 'ApprovalRequest', opt.mask ? `${objects.find((x) => x.id === act)?.title} 요청 #${r.id}` : r.title, {
+      status: REQ[r.status] ?? 'unknown', step: `${r.current_step_order ?? 0}/${r.step_count ?? 0}`,
+      waitDays: r.status === 'pending' ? Math.max(0, Math.round((now - Date.parse(r.created_at)) / 86400000)) : 0,
+    });
+    // 요청자와 작성 양식(둘 다 결재 로그에 있다)
+    if (r.requester_id !== undefined && r.requester_id !== null) l('requestedBy', id, `u-${r.requester_id}`);
+    if (r.form_id && String(r.form_id) !== 'None') l('filedWith', id, `form-${r.form_id}`);
+    const ref = String(r.target_ref ?? '');
+    const wid = /workflow_id=([^,|]+)/.exec(ref)?.[1] ?? /(?:^|\|)workflow:([^,|]+)/.exec(ref)?.[1];
+    const cid = /connection_id=([^,|]+)/.exec(ref)?.[1];
+    if (String(r.action_type).startsWith('db.') && cid) l('recordedAs', dbConn(cid), id);
+    else if (String(r.action_type).startsWith('app.') && wid) {
+      // 앱: 결재 문서의 target_ref(workflow_id · 앱 slug)로 만든다. 공유 범위 · API 단계는 관리 API 에 없어 비워 둔다
+      const slug = /item_id=([^,|]+)/.exec(ref)?.[1]?.replace(/^share:/, '').replace(/@v\d+$/, '');
+      if (!slug) return;
+      const app = o(`app-${short(`${wid}|${slug}`)}`, 'AgentApp', opt.mask ? `앱 #${short(`${wid}|${slug}`)}` : slug);
+      l('gatedBy', app, act); l('recordedAs', app, id); l('builtBy', app, `wf-${wid}`);
+    } else if (wid) l('recordedAs', `wf-${wid}`, id);
+  });
+
+  // 점검 · 위험 평가
+  (d.inspections?.inspections ?? []).filter((x: J) => x.inspectionCycle).forEach((x: J) => {
+    const id = `insp-${x.id}`;
+    o(id, 'Inspection', opt.mask && !opt.agentName ? `점검 #${x.id}` : `${agentTitle(x.workflowName, x.id)} 점검`, { cycle: x.inspectionCycle, result: x.inspectionStatus === 'late' ? 'overdue' : x.inspectionResult === 'normal' ? 'normal' : 'needs-improvement', due: String(x.nextInspectionDate ?? '').slice(0, 10) });
+    l('inspectedBy', `wf-${x.workflowId}`, id);
+    // 점검 담당자(대상 워크플로가 Geny 목록에 없는 점검도 담당자로 이어진다)
+    if (x.managerId !== undefined && x.managerId !== null && x.managerId !== '') l('inspector', id, `u-${x.managerId}`);
+  });
+
+  // 자원 종류의 설치 전체 건수(그래프에 없는 작업 중 Geny 의 자원까지). 읽지 못한 값은 0 이 아니라 비운다
+  const count = (id: string, n: unknown, orphan?: unknown) => {
+    const x = objects.find((y) => y.id === id);
+    if (x) Object.assign(x.props, filled({ count: int(n), orphanCount: int(orphan) }));
+  };
+  const summary: J = d.genySummary ?? {};
+  count('rk-workspace', d.genyLimits?.total_agents ?? summary.workspaces?.total_agents, d.genyLimits ? ((d.genyLimits.items ?? []) as J[]).filter((x) => x.orphan).length : undefined);
+  count('rk-sandbox', inventory ? agentTrees.length : summary.sandboxes?.workspace_count);
+  count('rk-chatsbx', inventory ? trees.filter((t) => t.scope === 'chat').length : undefined);
+  count('rk-workerpod', inventory?.pod_count ?? summary.sandboxes?.pod_count);
+  count('rk-pyenv', inventory ? pods.reduce((n, pod) => n + (Number(pod.envs_cached) || 0), 0) : undefined);
+  count('rk-snapshot', snapshots?.count, snapshots?.orphan_count);
+  count('rk-session', d.genyAgents?.total ?? summary.agents?.total, d.genyAgents?.orphan_count);
+  count('rk-model', catalog?.filter((x) => x.enabled && !x.deprecated).length);
+  count('rk-quota', d.tokenPolicies ? policyRows.filter((x) => x.is_active).length : undefined);
+  count('rk-llmkey', d.llmCredentials ? rowsOf(d.llmCredentials, 'credentials').length : undefined);
+  count('rk-mcp', d.mcpSessions ? rowsOf(d.mcpSessions, 'sessions').length : undefined);
+  count('rk-db', d.dbConnections ? dbRows.size : undefined);
+  count('rk-collection', d.knowledgeCollections ? rowsOf(d.knowledgeCollections, 'collections', 'items', 'data').length : undefined);
+  count('rk-filestore', d.filestoreStorages ? d.filestoreStorages.count ?? rowsOf(d.filestoreStorages, 'storages', 'items', 'data').length : undefined);
+  count('rk-appserver', d.devstudioApps ? d.devstudioApps.count ?? rowsOf(d.devstudioApps, 'items').length : undefined);
+  count('rk-app', d.genyLimits ? [...appCount.values()].reduce((n, x) => n + x, 0) : undefined);
+  count('rk-apitool', objects.filter((x) => x.type === 'ApiTool').length || undefined);
+  // 그래프 밖 Geny 의 한도 상태: 자원 관리 API 의 줄 가운데 그래프에 올리지 않은 Geny 의 것만 센다(그래프 안은 화면이 Object 로 센다).
+  // 그래프에는 일부 Geny 만 있어 그래프 밖 Geny 의 초과 · 임박이 화면에서 빠지지 않게 한다
+  if (d.genyLimits) {
+    const tally = (used: (x: J) => unknown, quota: (x: J) => unknown) => {
+      const t = { overOut: 0, nearOut: 0, unlimitedOut: 0, unmeasuredOut: 0 };
+      ((d.genyLimits.items ?? []) as J[]).filter((x) => !x.orphan && !has.has(`wf-${x.workflow_id}`)).forEach((x) => {
+        const q = Number(quota(x));
+        const u = used(x);
+        if (q === 0) t.unlimitedOut += 1;
+        else if (typeof u !== 'number' || !Number.isFinite(q)) t.unmeasuredOut += 1;
+        else if (u >= q) t.overOut += 1;
+        else if ((u / q) * 100 >= NEAR_PCT) t.nearOut += 1;
+      });
+      return t;
+    };
+    const put = (id: string, t: Record<string, number>) => { const x = objects.find((y) => y.id === id); if (x) Object.assign(x.props, t); };
+    put('rk-workspace', tally((x) => x.workspace_bytes, (x) => x.workspace_quota_bytes));
+    put('rk-sandbox', tally((x) => x.sandbox_largest_bytes, (x) => x.sandbox_quota_bytes));
+  }
+
+  // 실행 · 토큰 사용량(90일)과 인프라(서버 · 워크로드 · 모델 서빙 · 네트워크 · 저장소 · 배포 앱)
+  addUsage(d, { objects, links, has: (id) => has.has(id), l, agentId: (wid) => `wf-${wid}` });
+  addInfra(raw.infra, { objects, has: (id) => has.has(id), o, l, providerOf, modelKey: (p, m) => modelIdOf(providerOf(p), m.trim()) });
+  // 장애 · 로그(플랫폼 서비스 · 오류 묶음 · 장애 알림). 워크로드가 생긴 뒤라 서비스 → 워크로드를 잇는다
+  addIncidents(d, { objects, has: (id) => has.has(id), o, l, scrub: (s) => (opt.agentName ? opt.agentName(s) : s), short, collector: raw.collector });
+  // 따로 옮기는 어댑터가 없는 제품 관리 화면의 목록 줄(그 화면 이름의 종류). 만든 종류 정의는 스냅숏에 실어 보낸다
+  const accounts = new Set<string>(((d.users?.users ?? []) as J[]).flatMap((u) => [u.full_name, u.username, u.email]).filter((x): x is string => typeof x === 'string' && x.trim().length >= 3).map((x) => x.trim()));
+  const screenTypes = addScreenLists(d, { o, l, has: (id) => has.has(id), scrub: (s) => (opt.agentName ? opt.agentName(s) : s), short, accounts, named: !opt.mask });
+
+  // 코드 사실끼리의 링크(오브젝트를 다 만든 뒤). 설정이 닿는 대상과 자원 종류의 결재 행위는 양끝이 있는 것만 이어진다
+  CODE_FACT_LINKS.forEach((x) => l(x.type, x.from, x.to));
+  SETTING_TARGETS.forEach(([s, t]) => l('configures', s, t));
+  gateLinks(objects).forEach((x) => l(x.type, x.from, x.to));
+
+  // 제작 권한 관리가 꺼져 있으면 모든 역할이 에이전트를 만들 수 있다: 설정이 닿는 대상은 역할 전체다
+  // (사용자 · 공유 · 한도와 이어진 역할만: 아무도 쓰지 않는 역할은 아래에서 뺀다)
+  if (has.has('set-maker') && !links.some((x) => x.type === 'configures' && x.from === 'set-maker')) {
+    const used = new Set(links.flatMap((x) => [x.from, x.to]));
+    objects.filter((x) => x.type === 'Role' && used.has(x.id)).forEach((x) => l('configures', 'set-maker', x.id));
+  }
+
+  // 연결이 하나도 없는 비활성 · 승인 대기 사용자는 그래프에서 뺀다(활성 사용자는 역할이 없어도 남기고 규칙 role-missing 이 따로 본다).
+  // 노출하는 대상이 없는 외부 노출 경로도 뺀다.
+  // 연결이 없는 것도 뺀다: 어느 결재선 · 문서도 쓰지 않는 양식, 연결 모델이 없는 서빙 주소,
+  // 워크로드를 직접 관리하지 않는 배포 앱(앱 묶음), 대상 워크로드가 수집되지 않은 네트워크 정책.
+  const PRUNE_UNLINKED = ['ApprovalForm', 'ModelServing', 'DeployApp', 'NetPolicy'];
+  // ── 자산의 결재: 자산 항목마다 그 종류가 대상인 결재 대상 행위(스키마 행위 표의 대상 종류)에 잇는다 ──
+  const gateOf = new Map<string, string[]>();
+  objects.filter((x) => x.type === 'ApprovalAction').forEach((a) => {
+    const at = ACTION_TYPES.find((t) => t.key === a.props.key);
+    (at?.target ?? '').split(' · ').map((t) => t.trim()).filter(Boolean).forEach((t) => gateOf.set(t, [...(gateOf.get(t) ?? []), a.id]));
+  });
+  objects.filter((x) => OT[x.type]?.group === 'asset').forEach((x) => (gateOf.get(x.type) ?? []).forEach((a) => {
+    if (!links.some((y) => y.type === 'gatedBy' && y.from === x.id && y.to === a)) l('gatedBy', x.id, a);
+  }));
+  const linked = new Set(links.flatMap((x) => [x.from, x.to]));
+  const lonely = objects.filter((x) => (x.type === 'Person' && !linked.has(x.id) && !x.props.draftGeny && x.props.status !== 'active')
+    || (x.type === 'Exposure' && !links.some((y) => y.type === 'exposes' && y.from === x.id))
+    || (PRUNE_UNLINKED.includes(x.type) && !linked.has(x.id))).map((x) => x.id);
+  const keep = objects.filter((x) => !lonely.includes(x.id));
+  const roleLonely = keep.filter((x) => x.type === 'Role' && !links.some((y) => (y.from === x.id || y.to === x.id))).map((x) => x.id);
+  const final = keep.filter((x) => !roleLonely.includes(x.id));
+
+  const nUsers = users.length;
+  const nSuper = users.filter((u) => u.is_superuser).length;
+  const agentsAll = (d.agents?.workflows ?? []).length;
+  const finalLinks = links.filter((x) => !lonely.includes(x.from) && !lonely.includes(x.to) && !roleLonely.includes(x.from) && !roleLonely.includes(x.to));
+  return {
+    id: 'live',
+    name: 'XGEN',
+    short: 'XGEN',
+    // 원본 이름은 동기화한 주소의 첫 마디(설치마다 다르다)
+    source: sourceOf(raw.base),
+    basis: `${sourceOf(raw.base)} 관리 API · 동기화 ${raw.readAt.slice(0, 16).replace('T', ' ')}`,
+    desc: `연결된 XGEN 관리 API(결재 · 도구 권한 · 에이전트 · 설정 · 사용자 · 통제 정책 · 점검)를 읽기만 해서 옮긴 그래프입니다. 사용자 ${nUsers}명(슈퍼유저 ${nSuper}) 중 활성 사용자와 역할 · 소유 · 결재에 연결된 사용자, Geny ${agentsAll}개 중 배포 · 공유 · 고정 · 판정 기록이 있는 ${Object.keys(defs).length}개를 표시하고, 소유자만 쓰는 작업 중 Geny 는 사용자별 수로 집계합니다. Geny 별 샌드박스 · 작업 공간 · 보관본 · 기억과 토큰 한도 정책 · 모델 카탈로그를 함께 읽습니다.${opt.mask ? ' 공개 주소라 사용자 · 역할 · Geny · 자원 이름은 번호로 가렸습니다.' : ''}`,
+    objects: final,
+    links: finalLinks,
+    baseline: buildBaseline(final, finalLinks, orgFrom(d.users?.users ?? [])),
+    // 관리 화면은 제품 화면 계약에서 찾아 build-live 가 채운다
+    menus: [],
+    types: screenTypes,
+    steps: {},
+  };
+}
+
+// ── 증분 반영: 공개 데이터 파일(public/data/live.json)의 모양과, 앞 판과의 차이 ──
+export interface LiveChange {
+  at: string;
+  added: { id: string; type: string; title: string }[];
+  removed: { id: string; type: string; title: string }[];
+  changed: { id: string; title: string; prop: string; from: string; to: string }[];
+  links: { added: number; removed: number };
+  opened: string[];
+  closed: string[];
+}
+
+export interface LiveSnapshot {
+  readAt: string;
+  /** 데이터 원본 이름(동기화한 주소의 첫 마디) */
+  source?: string;
+  basis: string;
+  desc: string;
+  objects: Obj[];
+  links: Link[];
+  /** 제품 화면 계약에서 찾은 관리 화면(build-live) */
+  menus?: Menu[];
+  /** 실데이터에서 생긴 종류(제품 화면 목록 줄) */
+  types?: DynamicType[];
+  /** 미연결: 이번 판에 읽지 못한 원본(응답 코드), 일부러 읽지 않은 원본, 그래서 판정하지 못한 규칙 */
+  unread?: { failed: Record<string, number | string>; quiet: string[]; rules: { rule: string; title: string; objects: string[] }[] };
+  changes: LiveChange[];
+}
+
+/** 동기화한 관리 주소 → 원본 이름(호스트 첫 마디). 모르면 「제품」 */
+const sourceOf = (base: unknown) => { try { return new URL(String(base)).hostname.split('.')[0] || '제품'; } catch { return '제품'; } };
+
+const show = (v: unknown) => (Array.isArray(v) ? v.join(', ') : v === undefined ? '' : String(v));
+
+/** 두 판의 차이(오브젝트 더함 · 뺌 · 속성 바뀜, 링크 수, 열린 공백 · 닫힌 공백). */
+export function diffSnapshots(prev: Pick<LiveSnapshot, 'objects' | 'links'> | null, next: Pick<LiveSnapshot, 'objects' | 'links'>, at: string, gapsPrev: string[], gapsNext: string[]): LiveChange {
+  const pm = new Map((prev?.objects ?? []).map((x) => [x.id, x]));
+  const nm = new Map(next.objects.map((x) => [x.id, x]));
+  const key = (x: Link) => `${x.type}|${x.from}|${x.to}`;
+  // 미연결 항목에 닿는 링크는 읽지 못해 비었을 수 있어 더함 · 뺌을 세지 않는다
+  const dim = (x: Link) => pm.get(x.from)?.props.unread === true || pm.get(x.to)?.props.unread === true || nm.get(x.from)?.props.unread === true || nm.get(x.to)?.props.unread === true;
+  const pl = new Set((prev?.links ?? []).filter((x) => !dim(x)).map(key));
+  const nl = new Set(next.links.filter((x) => !dim(x)).map(key));
+  const changed: LiveChange['changed'] = [];
+  next.objects.forEach((x) => {
+    const p = pm.get(x.id);
+    if (!p) return;
+    // 미연결이 되거나 풀린 항목은 값이 바뀐 것이 아니라 읽지 못한 것이다: 미연결 여부만 남긴다
+    if (p.props.unread === true || x.props.unread === true) {
+      if (show(p.props.unread) !== show(x.props.unread)) changed.push({ id: x.id, title: x.title, prop: 'unread', from: show(p.props.unread), to: show(x.props.unread) });
+      return;
+    }
+    if (p.title !== x.title) changed.push({ id: x.id, title: x.title, prop: 'title', from: p.title, to: x.title });
+    new Set([...Object.keys(p.props), ...Object.keys(x.props)]).forEach((k) => {
+      if (show(p.props[k]) !== show(x.props[k])) changed.push({ id: x.id, title: x.title, prop: k, from: show(p.props[k]), to: show(x.props[k]) });
+    });
+  });
+  return {
+    at,
+    added: prev ? next.objects.filter((x) => !pm.has(x.id)).map((x) => ({ id: x.id, type: x.type, title: x.title })) : [],
+    removed: (prev?.objects ?? []).filter((x) => !nm.has(x.id)).map((x) => ({ id: x.id, type: x.type, title: x.title })),
+    changed,
+    links: { added: prev ? [...nl].filter((k) => !pl.has(k)).length : 0, removed: [...pl].filter((k) => !nl.has(k)).length },
+    opened: gapsNext.filter((g) => !gapsPrev.includes(g)),
+    closed: gapsPrev.filter((g) => !gapsNext.includes(g)),
+  };
+}
+
+export const isEmptyChange = (c: LiveChange) => !c.added.length && !c.removed.length && !c.changed.length && !c.links.added && !c.links.removed;
+
+export function caseFromSnapshot(s: LiveSnapshot): CaseData {
+  // 데이터와 함께 온 종류와 화면 계약의 조작을 먼저 등록한다(새로 고침마다 불려도 같은 id 는 한 번만)
+  registerTypes(s.types ?? []);
+  registerContractOps(s.menus ?? []);
+  return {
+    id: 'live', name: 'XGEN', short: 'XGEN', basis: s.basis, desc: s.desc,
+    objects: s.objects, links: s.links, baseline: buildBaseline(s.objects, s.links, PUBLIC_ORG), menus: s.menus ?? [], types: s.types ?? [], steps: {},
+  };
+}

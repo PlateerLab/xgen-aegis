@@ -1,0 +1,20 @@
+{
+  "name": "my-install",
+  "cluster": "my-cluster",
+  "product": "https://xgen.example.com",
+  "login": { "kind": "browser-form", "path": "/login" },
+  "credentials": {
+    "file": "/secure/path/credentials.md",
+    "product": "marker on the product account line",
+    "argocd": ["marker on the ArgoCD line", "ArgoCD"],
+    "jump": "jump host label",
+    "host": "node label"
+  },
+  "argocd": "https://argocd.example.com",
+  "ssh": { "jump": "203.0.113.10:22", "host": "10.0.0.10" },
+  "namespaces": { "product": "xgen", "platform": "xgen-system" },
+  "postgres": { "service": "cnpg-cluster-rw", "secret": "cnpg-cluster-app" },
+  "companyDomains": ["example.com"],
+  "quietPaths": [],
+  "loginAlertRules": ["admin_offhours"]
+}

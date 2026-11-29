@@ -1,0 +1,29 @@
+{
+  "name": "xgen-aegis-console",
+  "private": true,
+  "version": "0.1.0",
+  "description": "XGEN Aegis console: the XGEN adapter, its governance rules, the Korean question engine, infrastructure and mock actions, on one ontology.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 7731 --host 127.0.0.1",
+    "typecheck": "tsc --noEmit",
+    "check": "node tools/check.mjs",
+    "build": "tsc --noEmit && node tools/check.mjs && vite build",
+    "preview": "vite preview --port 7731 --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "3.1.1",
+    "@xyflow/react": "12.11.6",
+    "force-graph": "1.52.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.1",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "typescript": "5.9.3",
+    "vite": "8.3.8"
+  }
+}

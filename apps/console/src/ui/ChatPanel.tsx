@@ -1,0 +1,774 @@
+// 관제 대화창: 질문 한 줄로 그래프를 찾아 나간다. 답은 그래프에서 강조되고, 답의 항목을 누르면 그 항목으로 이동한다.
+// 고른 항목은 입력 창 위 카드에 보이고, 카드의 이어 묻기(통제 공백 · 모델 · 서버 등)로 계속 따라간다. 규칙으로 답하며 언어 모델을 쓰지 않는다.
+
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { GROUPS, OBJECT_TYPES, OT, TYPE_ALIASES, fmtValue, type Group } from '../model/schema';
+import { CATEGORY_LABEL, SEVERITY_LABEL, type Category, type Finding } from '../model/rules';
+import { ask, examples, searchObjects, type Answer, type AnswerRow } from '../model/search';
+import { agentGaps } from '../model/lineage';
+import type { Ontology } from '../useOntology';
+import { DecideBar, OpButton, opLabel } from './ManageKit';
+import { fieldsOf, initialValues, opById, opsFor, optionsFor, ownerOf, presetFor, type RunResult, type Values } from '../model/manage';
+import { useManage } from '../custom';
+import type { ScreenOpen } from './ManageScreen';
+import './chat.css';
+
+export type ChatCommand =
+  | { view: 'orbit' | 'flat' | 'explore' | 'schema' }
+  | { groups: Group[] | null }
+  | { full: boolean }
+  | { reset: true };
+
+/** 바깥(개요의 타일 · 메뉴)에서 대화창에 넣는 질문. answer 가 있으면 그 답을 그대로 쓴다. */
+export interface ChatIntent { id: number; text: string; answer?: Answer }
+
+export interface ChatFocus { nodes: Set<string>; links: Set<string> | null }
+
+interface Msg {
+  id: number; who: 'me' | 'bot'; text: string; answer?: Answer; links?: string[]; examples?: string[]; ops?: { target: string; ids: string[]; auto?: string };
+  /** 답을 찾는 중 */
+  pending?: boolean;
+  /** 화면 규칙으로 답했을 때 omnifuse 가 함께 찾은 근거(답 목록에 없는 것) */
+  extra?: AnswerRow[];
+  /** GPT 가 제안한 조치(사람이 눌러 적용 · 결재) */
+  proposals?: Proposal[];
+  /** 적용했거나 취소한 제안(target + op) */
+  done?: string[];
+  /** 뒤에 새 제안이 나와 닫힌 제안 */
+  stale?: boolean;
+  /** 목록을 처음부터 다 펼친다 */
+  full?: boolean;
+  /** 결재 문서(승인 · 반려 · 회수 단추를 붙인다) */
+  decide?: string[];
+  /** 말풍선 아래 한 줄: 어느 엔진으로 찾았는가 */
+  engine?: string;
+  /** 옴니퓨즈가 질문의 이름을 이은 항목(답 위에 「찾은 항목」으로). 빈 배열이면 이름이 맞는 항목이 없었다 */
+  found?: string[];
+}
+
+// 검색 · 대화 서버(Aegis 항목 · 연결 · 통제 공백 그래프). 빌드 때 VITE_AEGIS_SEARCH 로 준다. 없으면 그래프 안 엔진만 쓴다
+const SEARCH_API = String(import.meta.env.VITE_AEGIS_SEARCH ?? '').replace(/\/+$/, '');
+interface OmniItem { id: string; title: string; type: string; typeLabel: string; line: string; gap?: { severity: string; fix: string; anchor: string | null; affected: string[] } }
+interface Omni { answer: string; items: OmniItem[]; focus: string[]; relations: string[]; version: string; took: number; enumerated: number; llm: boolean; exact: string[] }
+/** GPT 가 제안한 조치. values 는 말에서 읽은 입력 값(있으면 대화에서 바로 적용한다) */
+type Proposal = { target: string; op: string; label: string; reason: string; values?: Values };
+interface Gpt { answer: string; found?: string[]; items: OmniItem[]; list?: OmniItem[]; focus: string[]; named: string[]; proposals: Proposal[]; tools: string[]; model: string; took: number }
+/** GPT 도구 호출: 질문 · 고른 항목 · 최근 대화 · 화면 규칙 계산을 넘긴다. */
+async function gptAsk(body: Record<string, unknown>): Promise<Gpt | null> {
+  if (!SEARCH_API) return null;
+  const ctl = new AbortController();
+  const t = window.setTimeout(() => ctl.abort(), 45000);
+  try {
+    const r = await fetch(`${SEARCH_API}/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
+    return r.ok ? ((await r.json()) as Gpt) : null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(t);
+  }
+}
+async function omnifuse(q: string): Promise<Omni | null> {
+  if (!SEARCH_API) return null;
+  const ctl = new AbortController();
+  const t = window.setTimeout(() => ctl.abort(), 8000);
+  try {
+    const r = await fetch(`${SEARCH_API}/search`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q }), signal: ctl.signal });
+    return r.ok ? ((await r.json()) as Omni) : null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(t);
+  }
+}
+
+interface Props {
+  ont: Ontology;
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+  /** 답의 근거 항목을 그래프에서 강조(null 이면 해제) */
+  onFocus: (f: ChatFocus | null) => void;
+  /** 그래프가 지금 대화의 답을 강조 중인가(빈 곳을 눌러 끄면 false) */
+  focused: boolean;
+  onCommand: (c: ChatCommand) => void;
+  intent: ChatIntent | null;
+  /** 관리 화면 모달 열기(항목 · 제안 조치 · 화면 이름) */
+  onScreen: (r: ScreenOpen) => void;
+  /** 관리 화면 모달에서 끝난 조작(결과를 대화에 잇는다) */
+  opDone: { id: number; r: RunResult } | null;
+  /** 대화창 접기(그래프를 넓게) */
+  onCollapse?: () => void;
+}
+
+// 화면을 옮겨도 대화가 남도록 모듈에 둔다(새로 고침하면 비운다)
+let store: Msg[] = [];
+let seq = 1;
+let lastIntent = 0;
+let recent: string[] = [];
+// 조치 이름을 입력해 바로 연 입력 창(대화창을 다시 그려도 다시 열지 않는다)
+const autoUsed = new Set<number>();
+
+const LIST = 6;
+const HITS = 5;
+const SEV: Record<Finding['severity'], number> = { high: 0, mid: 1, low: 2 };
+const NOT_READ = '질문에서 항목 이름이나 종류를 찾지 못했습니다. 이름이나 종류(에이전트, 사용자, 모델, 서버, 워크로드 등)를 넣어 다시 물어 주세요.';
+// 종류를 부르는 말(스키마의 종류 이름 · 별칭) → 종류 id: 「그 사람」 · 「그 에이전트」는 앞 대화의 그 종류 항목, 종류 말 하나만 물으면 고른 항목에 이어 묻는다
+const TYPE_WORD = new Map<string, string>();
+OBJECT_TYPES.forEach((t) => [t.label, ...(TYPE_ALIASES[t.id] ?? [])].forEach((x) => { if (x.length >= 2 && !TYPE_WORD.has(x)) TYPE_WORD.set(x, t.id); }));
+const TYPE_WORD_RE = [...TYPE_WORD.keys()].sort((a, b) => b.length - a.length).map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+// 고른 항목에 이어 물을 종류: 그 항목에 바로 이어진 항목의 종류(많은 순, 답이 있는 것만 카드에 보인다)
+const FOLLOW_MAX = 4;
+
+const norm = (s: string) => s.trim().replace(/\s+/g, ' ');
+/** 받침이 있으면 a(은 · 을), 없으면 b(는 · 를). 숫자는 읽는 소리로, 영문은 받침 없음으로 본다. */
+const josa = (w: string, a: string, b: string) => {
+  const c = w.trim().slice(-1);
+  const k = c.charCodeAt(0) - 0xac00;
+  if (k >= 0 && k <= 11171) return k % 28 ? a : b;
+  return /[013678]/.test(c) ? a : b;
+};
+const plain = (s: string) => s.replace(/[\s?？.!]/g, '');
+// 열린 제안에 대한 짧은 대답(말로 적용 · 취소). 「전부 · 모두」가 앞에 오면 모두
+const YES = /^(전부|모두|다)?(응|네|넵|예|ㅇㅇ|ㅇㅋ|좋아|좋아요|그래|그렇게해|진행|진행해|진행해줘|적용|적용해|적용해줘|해줘|바꿔|바꿔줘|ok|okay|yes|go)(요|주세요)?$/i;
+const NO = /^(아니|아뇨|아니요|취소|취소해|그만|하지마|됐어|no)/i;
+const pkey = (p: { target: string; op: string }) => `${p.target}|${p.op}`;
+const count = (n: number) => n.toLocaleString('ko-KR');
+
+/** 통제 공백 목록 답: 심각도 높은 순, 근거는 대상 · 기준 항목, 강조 연결은 통제 공백 연결.
+ *  scope 를 주면(고른 항목과 그 이웃) 그 안의 대상만 강조한다(설치 전체에 걸친 공백이 그래프 전체를 켜지 않게). */
+function gapAnswer(fs: Finding[], head: string, scope?: Set<string>): { answer: Answer; links: string[] } {
+  const list = [...fs].sort((a, b) => SEV[a.severity] - SEV[b.severity]);
+  const nodes = new Set<string>(scope ? [...scope].slice(0, 1) : []);
+  const links: string[] = [];
+  list.forEach((f) => {
+    f.affected.forEach((a) => { if (scope && !scope.has(a)) return; nodes.add(a); links.push(`gap:${f.id}:${a}`); });
+    if (f.anchor) nodes.add(f.anchor);
+  });
+  const high = list.filter((f) => f.severity === 'high').length;
+  const text = list.length ? `${head}은 ${count(list.length)}건입니다${high && !head.includes('위험 높음') ? `. 위험 높음 ${count(high)}건` : ''}.` : `${head}은 없습니다.`;
+  return { answer: { text, rows: [], nodes: [...nodes], findings: list }, links };
+}
+
+/** 화면 조작 말(보기 바꾸기 · 그룹만 보기 · 처음으로). 해당 없으면 null. */
+function readCommand(text: string): { cmd: ChatCommand; reply: string } | null {
+  const t = plain(text);
+  if (/^(평면|평면으로|평면보기)(로)?(보여줘|바꿔줘|봐)?$/.test(t)) return { cmd: { view: 'flat' }, reply: '평면 보기로 바꿨습니다. 같은 데이터를 그룹별 군집으로 보여 줍니다.' };
+  if (/^(궤도|궤도로|궤도보기)(로)?(보여줘|바꿔줘|봐)?$/.test(t)) return { cmd: { view: 'orbit' }, reply: '궤도 보기로 바꿨습니다.' };
+  if (/^사용자별(탐색|관계도)?(로)?(보여줘|바꿔줘)?$/.test(t)) return { cmd: { view: 'explore' }, reply: '사용자별 탐색으로 바꿨습니다. 왼쪽 목록에서 사용자를 고르면 그 사용자가 실행할 수 있는 Geny 가 보입니다.' };
+  if (/^스키마(그래프)?(로)?(보여줘|바꿔줘)?$/.test(t)) return { cmd: { view: 'schema' }, reply: 'Object Type 과 Link Type 의 스키마 그래프입니다.' };
+  if (/^전체화면(닫기|끄기|나가기)$/.test(t)) return { cmd: { full: false }, reply: '전체 화면을 닫았습니다.' };
+  if (/^전체화면(으로)?(보여줘|켜줘)?$/.test(t)) return { cmd: { full: true }, reply: '전체 화면입니다. Esc 로 닫습니다.' };
+  if (/^(처음으로|초기화|다시시작|강조해제|전체보기|모두보기)$/.test(t)) return { cmd: { reset: true }, reply: '처음 화면으로 돌렸습니다.' };
+  const g = GROUPS.find((x) => new RegExp(`^${plain(x.label)}(그룹)?만(보여줘|봐)?$`).test(t));
+  if (g) return { cmd: { groups: [g.id] }, reply: `${g.label}만 보여 줍니다(${g.desc}). 「전체 보기」로 되돌립니다.` };
+  return null;
+}
+
+export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand, intent, onScreen, opDone, onCollapse }: Props) {
+  const { world: w, findings } = ont;
+  const [msgs, setMsgsRaw] = useState<Msg[]>(store);
+  const setMsgs = (f: (m: Msg[]) => Msg[]) => setMsgsRaw((m) => { store = f(m); return store; });
+  const [active, setActive] = useState<number | null>(null);
+  const [text, setText] = useState('');
+  const [hit, setHit] = useState(-1);
+  const [drop, setDrop] = useState(false);
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const input = useRef<HTMLInputElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const samples = useMemo(() => examples(w).slice(0, 4), [w]);
+  const hits = useMemo(() => (text.trim().length >= 1 ? searchObjects(w, text, HITS) : []), [w, text]);
+  const sel = selected ? w.get(selected) : undefined;
+  // 최근에 고른 항목(새것이 앞). 「이 에이전트」처럼 종류를 말하면 그 종류의 가장 최근 항목을 가리킨다
+  useEffect(() => { if (selected) recent = [selected, ...recent.filter((x) => x !== selected)].slice(0, 12); }, [selected]);
+
+  // 새 말이 오면 맨 아래로
+  // 새 답이 오면 그 질문이 맨 위에 오게(답 첫머리가 스크롤 없이 보이게). 찾는 중 · 다른 알림은 그 말풍선이 보이게
+  const lastKey = msgs.length ? `${msgs[msgs.length - 1].id}:${msgs[msgs.length - 1].pending ? 'p' : 'd'}` : '';
+  useEffect(() => {
+    const el = log.current;
+    const last = msgs[msgs.length - 1];
+    if (!el || !last) return;
+    const prev = msgs[msgs.length - 2];
+    const anchor = last.who === 'bot' && !last.pending && prev?.who === 'me' ? prev.id : last.id;
+    const node = el.querySelector<HTMLElement>(`[data-mid="${anchor}"]`);
+    if (!node) return;
+    const top = node.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 8;
+    // 말풍선이 화면보다 짧으면 맨 아래까지만
+    el.scrollTo({ top: Math.min(top, el.scrollHeight), behavior: 'smooth' });
+  }, [lastKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 「/」로 입력 창
+  useEffect(() => {
+    const key = (e: globalThis.KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key === '/' && !(t instanceof HTMLInputElement) && !(t instanceof HTMLTextAreaElement) && !(t instanceof HTMLSelectElement)) { e.preventDefault(); input.current?.focus(); }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+
+  const show = (m: Msg | null) => {
+    setActive(m?.id ?? null);
+    if (!m?.answer || !m.answer.nodes.length) { onFocus(null); return; }
+    onFocus({ nodes: new Set(m.answer.nodes), links: m.links?.length ? new Set(m.links) : null });
+  };
+
+  const post = (q: string, bot: Omit<Msg, 'id' | 'who'>) => {
+    const me: Msg = { id: seq++, who: 'me', text: q };
+    const reply: Msg = { id: seq++, who: 'bot', ...bot };
+    setMsgs((m) => [...m, me, reply]);
+    show(reply);
+    // 답이 하나면 그 항목으로 바로 간다
+    const rows = reply.answer?.rows ?? [];
+    if (rows.length === 1 && !reply.answer?.findings?.length) onSelect(rows[0].id);
+  };
+
+  /** 대화의 조치가 끝나면 그 결과를 대화에 잇는다: 바로 적용이면 무엇이 바뀌었는지, 결재 대상이면 결재 대기 문서와 결재 단추. */
+  const mg = useManage();
+  /** 제안 조치를 대화에서 바로 적용한다(말에서 읽은 값으로). 지우기 · 회수 같은 위험 조작이나 입력이 모자라면 관리 화면 입력 창으로. 적용하면 그 화면을 띄워 바뀐 줄을 보인다 */
+  const applyProposal = (mid: number, pp: Proposal) => {
+    const def = opById(pp.op);
+    const o = w.get(pp.target);
+    if (!def || !o) return;
+    const star = def.types.includes('*');
+    const actor = ownerOf(w, pp.target);
+    const ctx = { w, target: star ? null : o, actor };
+    const preset: Values = { ...(star ? presetFor(def, o) : {}), ...(pp.values ?? {}) };
+    setMsgs((ms) => ms.map((x) => (x.id === mid ? { ...x, done: [...(x.done ?? []), pkey(pp)] } : x)));
+    const conf = typeof def.confirm === 'function' ? def.confirm(ctx) : def.confirm;
+    if (conf === 'danger') {
+      onScreen({ focus: pp.target, op: pp.op, preset });
+      setMsgs((m) => [...m, { id: seq++, who: 'bot', text: `「${pp.label}」${josa(pp.label, '은', '는')} 되돌리기 어려운 조작이라 관리 화면의 확인 창에서 마저 확인해 주세요.` }]);
+      return;
+    }
+    const r = mg.run(w, def, initialValues(def, ctx, preset), { target: star ? null : pp.target, actor });
+    if (r.ok) {
+      afterOp(r);
+      // 그 답의 결과 창에서 적용했으면 같은 창(답의 줄 · 남은 제안)을 유지하고 바뀐 줄을 짚는다
+      const lp = lastPop.current;
+      if (lp && lp.mid === mid) {
+        lp.open = { ...lp.open, focus: pp.target, proposals: (lp.open.proposals ?? []).filter((x) => x.key !== pkey(pp)) };
+        onScreen(lp.open);
+      } else onScreen({ focus: pp.target });
+    } else {
+      setMsgs((m) => [...m, { id: seq++, who: 'bot', text: `「${pp.label}」${josa(pp.label, '을', '를')} 바로 적용하지 못했습니다. ${r.error} 관리 화면 입력 창에서 마저 채워 주세요.` }]);
+      onScreen({ focus: pp.target, op: pp.op, preset });
+    }
+  };
+  /** 아직 적용 · 취소하지 않은 제안이 있는 가장 최근 답 */
+  const openProposals = () => {
+    const m = [...msgs].reverse().find((x) => x.who === 'bot' && !x.stale && (x.proposals ?? []).some((pp) => w.has(pp.target) && !(x.done ?? []).includes(pkey(pp))));
+    return m ? { m, list: (m.proposals ?? []).filter((pp) => w.has(pp.target) && !(m.done ?? []).includes(pkey(pp))) } : null;
+  };
+  /** 제안 값 요약: 「칸 지금 → 바꿀 값」 */
+  const valuesText = (pp: Proposal) => {
+    const def = opById(pp.op);
+    const o = w.get(pp.target);
+    if (!def || !o || !pp.values) return '';
+    const ctx = { w, target: def.types.includes('*') ? null : o, actor: ownerOf(w, pp.target) };
+    const fields = fieldsOf(def, ctx);
+    const now = initialValues(def, ctx);
+    const show = (f: (typeof fields)[number] | undefined, v: unknown) => (typeof v === 'boolean' ? (v ? '예' : '아니요') : Array.isArray(v) ? v.join(', ') : f && (f.kind === 'select' || f.kind === 'multi') ? optionsFor(f, ctx)[String(v)] ?? String(v) : String(v ?? '-'));
+    // 새로 만드는 조치는 값만, 바꾸는 조치는 지금 값과 다른 칸만 「지금 → 바꿀 값」
+    const fresh = def.types.includes('*');
+    return Object.entries(pp.values)
+      .filter(([k, v]) => fresh || JSON.stringify(now[k] ?? null) !== JSON.stringify(v ?? null))
+      .map(([k, v]) => {
+        const f = fields.find((x) => x.key === k);
+        return fresh ? `${f?.label ?? k} ${show(f, v)}` : `${f?.label ?? k} ${show(f, now[k])} → ${show(f, v)}`;
+      }).join(' · ');
+  };
+  const afterOp = (r: RunResult) => {
+    if (!r.ok) return;
+    const c = r.change;
+    const reply: Msg = c.state === 'pending' && c.doc
+      ? { id: seq++, who: 'bot', text: `「${c.label}」${josa(c.label, '은', '는')} 결재 대상이라 결재 대기 문서를 만들었습니다. 승인되면 값이 바뀝니다.`, decide: [c.doc.obj.id] }
+      : { id: seq++, who: 'bot', text: `「${c.label}」${josa(c.label, '을', '를')} 적용했습니다. ${c.summary}` };
+    setMsgs((m) => [...m, reply]);
+  };
+  useEffect(() => { if (opDone) afterOp(opDone.r); }, [opDone?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** 진행 중인 결재 문서(새것 먼저) */
+  const pendingDocs = () => w.ofType('ApprovalRequest').filter((r) => r.props.status === 'pending').sort((a, b) => Number(b.props.local === true) - Number(a.props.local === true));
+
+  /** 제안 취소(대화의 「취소」 · 화면의 [취소]): 그 제안을 닫고 한 줄 남긴다. 화면에 띄운 제안이면 화면에서도 내린다 */
+  const lastPop = useRef<{ mid: number; open: ScreenOpen } | null>(null);
+  // 화면에 띄운 제안의 [적용] · [취소]는 나중에 눌리므로 그때의 그래프로 적용하도록 늘 최신 함수를 부른다
+  const live = useRef({ applyProposal, dropProposals: (mid: number, list: Proposal[]) => dropProposals(mid, list) });
+  const dropProposals = (mid: number, list: Proposal[], q?: string) => {
+    setMsgs((ms) => [...ms.map((x) => (x.id === mid ? { ...x, done: [...(x.done ?? []), ...list.map(pkey)] } : x)), ...(q ? [{ id: seq++, who: 'me' as const, text: q }] : []), { id: seq++, who: 'bot' as const, text: '제안을 취소했습니다. 바뀐 것은 없습니다.' }]);
+    const lp = lastPop.current;
+    if (lp && lp.mid === mid) {
+      lp.open = { ...lp.open, proposals: (lp.open.proposals ?? []).filter((p) => !list.some((x) => pkey(x) === p.key)) };
+      // 대화로 취소했으면 창에서도 내린다(창의 [취소]는 창이 스스로 내린다)
+      if (q) onScreen(lp.open);
+    }
+  };
+  /** 답이 오면 그 결과를 관리 화면 창(그래프의 80%)으로 바로 띄운다: 제안이 있으면 대상 줄과 제안(적용 · 취소), 목록이면 그 항목들, 이름만 찾았으면 그 항목.
+   * 보는 자리에서 바로 조치하게 한다(줄마다 조작, 제안은 창 맨 위) */
+  const popResult = (q: string, reply: Msg) => {
+    const open = (reply.proposals ?? []).filter((pp) => w.has(pp.target));
+    const ids = (reply.answer?.rows ?? []).map((r) => r.id).filter((id) => w.has(id));
+    const found = (reply.found ?? []).filter((id) => w.has(id));
+    // hint: 답 글과 줄 설명(창이 답이 말한 속성을 먼저 보이게)
+    const hint = [reply.text, ...(reply.answer?.rows ?? []).slice(0, 8).flatMap((r) => r.facts.map((f) => f.text))].join(' ');
+    // 제안이 있으면 그 대상 줄이 먼저(답 목록이 다른 종류여도 대상 줄이 빠지지 않게)
+    const targets = open.map((p) => p.target);
+    const result = { q, text: reply.text.split('\n')[0], ids: [...new Set([...targets, ...(ids.length ? ids : found)])], hint };
+    if (!result.ids.length) return;
+    const req: ScreenOpen = {
+      focus: open[0]?.target ?? (result.ids.length === 1 ? result.ids[0] : null),
+      result,
+      proposals: open.map((pp) => ({ key: pkey(pp), label: pp.label, target: pp.target, detail: valuesText(pp), apply: () => live.current.applyProposal(reply.id, pp), cancel: () => live.current.dropProposals(reply.id, [pp]) })),
+    };
+    lastPop.current = { mid: reply.id, open: req };
+    onScreen(req);
+  };
+  live.current = { applyProposal, dropProposals: (mid: number, list: Proposal[]) => dropProposals(mid, list) };
+  /** 질문 말풍선과 「찾는 중」 말풍선을 올리고, 답이 오면 그 자리를 채운다. */
+  const postLater = (q: string, work: () => Promise<Omit<Msg, 'id' | 'who'>>) => {
+    const me: Msg = { id: seq++, who: 'me', text: q };
+    const wait: Msg = { id: seq++, who: 'bot', text: '찾는 중입니다.', pending: true };
+    setMsgs((m) => [...m, me, wait]);
+    void work().then((bot) => {
+      const reply: Msg = { ...wait, ...bot, pending: false };
+      // 새 제안이 나오면 앞의 열린 제안은 닫는다(말로 「적용해」 하면 새 제안이 적용된다)
+      setMsgs((m) => m.map((x) => (x.id === wait.id ? reply : reply.proposals?.length && x.proposals?.length && x.who === 'bot' ? { ...x, stale: true } : x)));
+      show(reply);
+      const rows = reply.answer?.rows ?? [];
+      if (rows.length === 1 && !reply.answer?.findings?.length) onSelect(rows[0].id);
+      popResult(q, reply);
+    });
+  };
+
+  const selGaps = (): Finding[] => (!sel ? [] : sel.type === 'Agent' ? agentGaps(w, findings, sel.id) : findings.filter((f) => f.affected.includes(sel.id) || f.anchor === sel.id));
+  const postGaps = (q: string) => {
+    if (!sel) return;
+    const scope = new Set([sel.id, ...w.out(sel.id).map((x) => x.id), ...w.in(sel.id).map((x) => x.id)]);
+    const g = gapAnswer(selGaps(), `「${sel.title}」의 통제 공백`, scope);
+    post(q, { text: g.answer.text, answer: g.answer, links: g.links });
+  };
+
+  // 고른 항목에서 고를 수 있는 통제 · 관리 설정(조작)
+  const selOps = useMemo(() => (sel ? opsFor(w, sel.id).map((d) => ({ d, label: opLabel(w, d, sel.id) })) : []), [sel, w]);
+  const postOps = (q: string, only?: string) => {
+    if (!sel) { post(q, { text: '먼저 그래프나 답에서 항목을 고르세요. 고른 항목에서 고를 수 있는 통제 · 관리 설정을 보여 드립니다.' }); return; }
+    if (!selOps.length) { post(q, { text: `「${sel.title}」에서 바로 바꿀 수 있는 설정은 없습니다. [상세]에서 연결된 결재 대상 행위와 통제를 확인하세요.` }); return; }
+    const one = only ? selOps.find((x) => x.d.id === only) : null;
+    post(q, {
+      // 입력할 값이 있는 조치는 입력 창을 열고, 켜기 · 끄기처럼 값이 없는 조치는 바로 실행한다(결재 대상이면 결재 요청)
+      text: one
+        ? (fieldsOf(one.d, { w, target: sel, actor: ownerOf(w, sel.id) }).length ? `「${sel.title}」의 「${one.label}」 입력 창을 엽니다.` : `「${sel.title}」에 「${one.label}」${josa(one.label, '을', '를')} 실행합니다. 결과는 아래와 [로컬 변경]에 나옵니다.`)
+        : `「${sel.title}」에서 고를 수 있는 통제 · 관리 설정 ${selOps.length}가지입니다.`,
+      ops: { target: sel.id, ids: one ? [one.d.id] : selOps.map((x) => x.d.id), auto: one?.d.id },
+    });
+  };
+
+  /** 고른 항목을 가리키는 말(이것 · 여기 · 선택한 항목 · 이 에이전트 등)을 그 이름으로 바꾼다. */
+  const resolve = (q: string) => {
+    if (!sel) return q;
+    let out = q.replace(new RegExp(`^(이|그)\\s*(${TYPE_WORD_RE})(의|에서|이|가|은|는)?\\s*`), (_m, _a, word: string) => {
+      const hit = recent.map((id) => w.get(id)).find((o) => o && o.type === TYPE_WORD.get(word));
+      return `${(hit ?? sel).title} `;
+    });
+    out = out.replace(/^(이것|이거|여기|거기|선택한\s*항목|이\s*항목)(의|에서|이|가|은|는)?\s*/, `${sel.title} `);
+    // 고른 항목이 있을 때 종류 말 하나만 물으면 그 항목에 이어 묻는다
+    // 「이름 샌드박스」가 다른 항목의 이름과 겹치지 않게 「이름 의 샌드박스」로 묻는다
+    if (out === q && (q === '통제 공백' || TYPE_WORD.has(q))) out = q === '통제 공백' ? `${sel.title} ${q}` : `${sel.title} 의 ${q}`;
+    return out;
+  };
+
+  const run = (raw: string, preset?: Answer) => {
+    const q = norm(raw);
+    if (!q) return;
+    setText('');
+    setDrop(false);
+    setHit(-1);
+    if (preset) { post(q, { text: preset.text, answer: preset }); return; }
+    // 열린 제안에 대한 짧은 대답: 「적용해 · 응」은 적용, 「취소 · 아니」는 취소
+    const pend = openProposals();
+    if (pend && (YES.test(plain(q)) || NO.test(plain(q)))) {
+      if (NO.test(plain(q))) {
+        dropProposals(pend.m.id, pend.list, q);
+        return;
+      }
+      setMsgs((ms) => [...ms, { id: seq++, who: 'me', text: q }]);
+      (/^(전부|모두|다)/.test(plain(q)) ? pend.list : pend.list.slice(0, 1)).forEach((pp) => applyProposal(pend.m.id, pp));
+      return;
+    }
+    const c = readCommand(q);
+    if (c) {
+      onCommand(c.cmd);
+      if ('reset' in c.cmd) { onSelect(null); onFocus(null); setActive(null); }
+      post(q, { text: c.reply });
+      return;
+    }
+    // 관리 화면 열기: 「<화면 이름> 열어줘」, 고른 항목이 있으면 「관리 화면」
+    const screenHit = ont.data.menus.find((m) => { const page = plain(m.menu.split('>').pop() ?? ''); return page.length >= 3 && plain(q).includes(page); });
+    if (screenHit && /(열어|화면|보여|띄워|가자|들어가)/.test(q)) {
+      onScreen({ menu: screenHit.menu });
+      post(q, { text: `「${screenHit.menu.replace('>', '›')}」 화면을 열었습니다. 그래프 위 화면에서 바로 바꿀 수 있습니다.` });
+      return;
+    }
+    if (/^(관리화면|관리화면열어줘|화면열어줘|관리화면보여줘)$/.test(plain(q)) && sel) {
+      onScreen({ focus: sel.id });
+      post(q, { text: `「${sel.title}」이(가) 속한 관리 화면을 열었습니다.` });
+      return;
+    }
+    // 앞 답을 목록으로
+    if (/^(목록|리스트|전부|다|나머지)(으로|로)?(보여|정리|알려|펼쳐|다보여)/.test(plain(q))) {
+      const prev = [...msgs].reverse().find((m) => m.who === 'bot' && ((m.answer?.rows.length ?? 0) > 0 || (m.answer?.findings?.length ?? 0) > 0));
+      if (prev?.answer) {
+        const n = prev.answer.rows.length + (prev.answer.findings?.length ?? 0);
+        post(q, { text: `앞 답의 목록 ${count(n)}개입니다.`, answer: { ...prev.answer, text: '' }, links: prev.links, full: true });
+        return;
+      }
+    }
+    // 결재 대기 문서
+    if (/^(결재대기|결재할것|결재할문서|결재함|결재목록|대기중인결재|진행중인결재)(목록|보기)?$/.test(plain(q))) {
+      const docs = pendingDocs();
+      post(q, docs.length
+        ? { text: `진행 중인 결재 문서 ${docs.length}건입니다. 여기서 승인 · 반려 · 회수합니다.`, decide: docs.slice(0, 6).map((d) => d.id), answer: { text: '', rows: docs.map((d) => ({ id: d.id, path: [], facts: [] })), nodes: docs.map((d) => d.id) } }
+        : { text: '진행 중인 결재 문서가 없습니다.' });
+      return;
+    }
+    // 조치 목록 · 조치 이름
+    if (/^(조치|설정|관리|조작|관리설정|통제설정|할수있는(조치|것|거)|뭘할수있어|고칠수있는(것|거))(목록|보기)?$/.test(plain(q))) { postOps(q); return; }
+    const named = selOps.find((x) => plain(x.label) === plain(q));
+    if (named) { postOps(q, named.d.id); return; }
+    if (/^(도움말|무엇을물을수있어|뭘물어볼수있어|예시|사용법)/.test(plain(q))) {
+      post(q, { text: '이름이나 관리 질문을 입력하면 답을 그래프에서 강조합니다. 항목을 고른 뒤에는 「통제 공백」, 「서버」처럼 짧게 이어 물을 수 있습니다. 「평면으로」, 「인프라만」, 「처음으로」로 보기를 바꿉니다.', examples: samples });
+      return;
+    }
+    const resolved = resolve(q);
+    if (sel && plain(resolved) === plain(`${sel.title} 통제 공백`)) { postGaps(q); return; }
+    // 통제 공백 전체 · 위험 높음 · 분류별
+    const t = plain(resolved);
+    const cat = (Object.keys(CATEGORY_LABEL) as Category[]).find((k) => t === plain(CATEGORY_LABEL[k]) || t === plain(`${CATEGORY_LABEL[k]} 통제 공백`));
+    if (/^(통제공백|공백)(전체|모두|목록)?$/.test(t)) { const g = gapAnswer(findings, '통제 공백'); post(q, { text: g.answer.text, answer: g.answer, links: g.links }); return; }
+    if (/^(위험높음|높음|심각도높음|위험높은)(통제공백)?$/.test(t)) { const g = gapAnswer(findings.filter((f) => f.severity === 'high'), '위험 높음 통제 공백'); post(q, { text: g.answer.text, answer: g.answer, links: g.links }); return; }
+    if (cat) { const g = gapAnswer(findings.filter((f) => f.category === cat), `「${CATEGORY_LABEL[cat]}」 통제 공백`); post(q, { text: g.answer.text, answer: g.answer, links: g.links }); return; }
+    // 최근 대화와 고른 항목은 늘 넘긴다. 쓸지는 서버가 질문이 가리키는 종류로, 모델이 질문의 뜻으로 정한다(낱말 목록 · 글자 수로 가르지 않는다).
+    // 답이 낸 제안은 구조 그대로(대상 · 조작 · 이름 · 값 · 처리 여부): 값만 이어 말하면 그 제안을 그 값으로 다시 낸다
+    const history = msgs.filter((m) => !m.pending && m.text).slice(-6).map((m) => ({
+      role: m.who === 'me' ? 'user' : 'assistant',
+      text: m.text,
+      ...((m.proposals ?? []).length ? { proposals: (m.proposals ?? []).map((pp) => ({ target: pp.target, op: pp.op, label: pp.label, values: pp.values, done: (m.done ?? []).includes(pkey(pp)) || !!m.stale })) } : {}),
+    }));
+    postLater(q, async () => {
+      const a = ask(w, findings, resolved);
+      // 화면 규칙이 이름 · 종류만 읽은 일반 답이면 확정 계산이 아니다: GPT 답 · 목록을 앞세우고 규칙 답은 GPT 가 없을 때만 쓴다
+      // 질문이 통제 공백 제목을 그대로 담으면(「조치하기」 · 공백 이름으로 묻기) 제목 속 낱말을 종류로 읽은 계산은 쓰지 않는다
+      const namesGap = findings.some((f) => f.title.length >= 6 && resolved.includes(f.title));
+      const rule = a && !a.generic && !namesGap ? a : null;
+      const g = await gptAsk({ q: resolved, selected: sel?.id ?? null, history, local: rule?.text ?? null, local_ids: rule ? rule.rows.map((r) => r.id).slice(0, 60) : [] });
+      // GPT 빈 답은 「화면 규칙 계산이 답을 다 했다」는 뜻이다
+      if (g && (g.answer || rule)) {
+        // 답 목록은 질문에 맞는 것만: 화면 규칙이 계산한 목록이 있으면 그것(정확), 없으면 GPT 가 가져온 목록(연결 따라가기 · 조건 검색 · 통제 공백), 그것도 없으면 답이 이름을 부른 항목
+        const named = new Set(g.named);
+        const src = g.list && g.list.length ? g.list : g.items.filter((it) => named.has(it.id));
+        const gRows: AnswerRow[] = src.filter((it) => !it.gap && w.has(it.id)).map((it) => ({ id: it.id, path: [], facts: it.line ? [{ text: it.line }] : [] }));
+        const gGaps = src.filter((it) => it.gap).map((it) => findings.find((f) => `gap:${f.id}` === it.id)).filter((f): f is Finding => !!f);
+        const rows = rule && rule.rows.length ? rule.rows : gRows;
+        // 화면 규칙이 목록을 낸 질문이면 그 목록만(GPT 가 조회 중에 들춘 통제 공백을 앞에 끼우지 않는다)
+        const fs = rule ? rule.findings ?? [] : gGaps;
+        const nodes = rule && rule.nodes.length ? rule.nodes : g.focus.filter((id) => w.has(id));
+        const links = fs.flatMap((f) => f.affected.map((x) => `gap:${f.id}:${x}`));
+        const tools = [...new Set(g.tools)].join(' · ') || '도구 없음';
+        // 화면 규칙이 계산한 질문은 그 문장(정확한 수치)을 맨 앞에, GPT 는 문제 · 할 일만 덧붙인다(같은 문장을 되풀이하면 뺀다)
+        const more = rule ? g.answer.split(rule.text).join('').trim() : g.answer;
+        const text = rule ? (more ? `${rule.text}
+
+${more}` : rule.text) : g.answer;
+        return {
+          text, answer: { text, rows, nodes, findings: fs.length ? fs : undefined }, links,
+          proposals: g.proposals.filter((p) => w.has(p.target)),
+          found: g.found?.filter((id) => w.has(id)),
+          engine: `대화 모델 ${g.model} · ${tools} · ${(g.took / 1000).toFixed(1)}초${rule ? ' · 화면 규칙 계산 참고' : ''}`,
+        };
+      }
+      const o = await omnifuse(resolved);
+      const engine = o ? `대화 모델 응답 없음 · 옴니퓨즈 ${o.version} · 근거 ${o.items.length} · ${o.took}ms` : '검색 서버에 닿지 않아 화면 규칙으로 답했습니다';
+      // omnifuse 근거 → 답 목록 줄 · 통제 공백(그래프에 있는 항목만)
+      const oRows: AnswerRow[] = (o?.items ?? []).filter((it) => !it.gap && w.has(it.id)).map((it) => ({ id: it.id, path: [], facts: it.line ? [{ text: it.line }] : [] }));
+      const oGaps = (o?.items ?? []).filter((it) => it.gap).map((it) => findings.find((f) => `gap:${f.id}` === it.id)).filter((f): f is Finding => !!f);
+      // 화면 규칙이 이름 · 종류만 읽은 일반 답인데 omnifuse 가 이름 · 통제 공백을 짚었으면 omnifuse 답이 맞다
+      if (a && !(a.generic && o && (oGaps.length || (o.exact ?? []).length))) {
+        // 조건 · 개수를 화면 규칙이 정확히 계산한 질문: 그 계산을 답으로, omnifuse 가 함께 찾은 근거는 덧붙인다
+        const have = new Set(a.rows.map((r) => r.id));
+        const links = a.findings?.flatMap((f) => f.affected.map((x) => `gap:${f.id}:${x}`)) ?? [];
+        return { text: a.text, answer: a, links, extra: oRows.filter((r) => !have.has(r.id)), engine: o ? `화면 규칙 계산 + ${engine}` : engine };
+      }
+      if (o && (oRows.length || oGaps.length)) {
+        const nodes = o.focus.filter((id) => w.has(id));
+        const links = oGaps.flatMap((f) => f.affected.map((x) => `gap:${f.id}:${x}`));
+        return { text: o.answer || `관련 항목 ${oRows.length + oGaps.length}개를 찾았습니다.`, answer: { text: o.answer, rows: oRows, nodes, findings: oGaps.length ? oGaps : undefined }, links, engine };
+      }
+      // 근거가 없으면 이름이 맞는 항목으로 간다
+      const first = searchObjects(w, resolved, 1)[0];
+      if (first) {
+        onSelect(first.id);
+        return { text: `「${first.title}」(${first.sub})로 이동했습니다.`, engine };
+      }
+      return { text: NOT_READ, examples: samples, engine };
+    });
+  };
+
+  // 바깥에서 넣은 질문(같은 것을 두 번 넣지 않는다)
+  useEffect(() => {
+    if (!intent || intent.id === lastIntent) return;
+    lastIntent = intent.id;
+    run(intent.text, intent.answer);
+  }, [intent]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 고른 항목의 이어 묻기: 답이 있는 것만, 건수와 함께
+  const follow = useMemo(() => {
+    if (!sel) return [];
+    const out: { q: string; label: string; n: number }[] = [];
+    const own = (a: Answer | null) => !!a && a.text.includes(`「${sel.title}」`);
+    const gaps = selGaps().length;
+    if (gaps) out.push({ q: `${sel.title} 통제 공백`, label: '통제 공백', n: gaps });
+    if (selOps.length) out.push({ q: '조치', label: '조치', n: selOps.length });
+    const near = new Map<string, number>();
+    w.links.forEach((l) => { const o = l.from === sel.id ? w.get(l.to) : l.to === sel.id ? w.get(l.from) : undefined; if (o && o.type !== sel.type) near.set(o.type, (near.get(o.type) ?? 0) + 1); });
+    for (const word of [...near.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => OT[t]?.label).filter((x): x is string => !!x)) {
+      if (out.length > FOLLOW_MAX) break;
+      const a = ask(w, findings, `${sel.title} 의 ${word}`);
+      if (own(a) && a!.rows.length) out.push({ q: `${sel.title} 의 ${word}`, label: word, n: a!.rows.length });
+    }
+    return out;
+  }, [sel, w, findings, selOps]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pickHit = (id: string) => { setText(''); setDrop(false); setHit(-1); onSelect(id); };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') { setDrop(false); setHit(-1); return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    if (!hits.length) return;
+    e.preventDefault();
+    setDrop(true);
+    setHit((i) => (e.key === 'ArrowDown' ? (i + 1) % hits.length : i <= 0 ? hits.length - 1 : i - 1));
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (drop && hit >= 0 && hit < hits.length) { pickHit(hits[hit].id); return; }
+    run(text);
+  };
+  const toggle = (id: number) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const clearAll = () => { setMsgs(() => []); setActive(null); onFocus(null); };
+
+  return (
+    <div className="chat">
+      <div className="chat-head">
+        <b>온톨로지 관제</b>
+        <span className="chat-head-acts">
+          {msgs.length > 0 && <button type="button" className="btn-text sm" onClick={clearAll}>대화 지우기</button>}
+          {onCollapse && <button type="button" className="icon-btn chat-fold" title="대화창 접기" aria-label="대화창 접기" onClick={onCollapse}>›</button>}
+        </span>
+      </div>
+      <div className="chat-log" ref={log} aria-live="polite">
+        {msgs.length === 0 && (
+          <div className="msg bot">
+            <p className="chat-text">무엇을 찾을까요? 이름이나 관리 질문을 입력하면 답을 그래프에서 보여 드립니다.</p>
+            <div className="chat-examples">
+              {samples.map((s) => <button key={s} type="button" className="chat-example" onClick={() => run(s)}>{s}</button>)}
+            </div>
+          </div>
+        )}
+        {msgs.map((m) => {
+          if (m.who === 'me') return <div key={m.id} data-mid={m.id} className="msg me"><p className="chat-text">{m.text}</p></div>;
+          const a = m.answer;
+          const all = open.has(m.id) || !!m.full;
+          const fs = a?.findings ?? [];
+          const rows = a?.rows ?? [];
+          const rest = Math.max(fs.length, rows.length) - LIST;
+          const on = active === m.id && focused;
+          return (
+            <div key={m.id} data-mid={m.id} className={`msg bot ${on ? 'active' : ''} ${a && a.nodes.length && !on ? 'reshow' : ''}`} title={a && a.nodes.length && !on ? '누르면 이 답을 그래프에 다시 표시합니다' : undefined} onClick={(e) => { if (a && a.nodes.length && !on && !(e.target as HTMLElement).closest('button')) show(m); }}>
+              {(m.found?.length ?? 0) > 0 && (
+                <div className="chat-found">
+                  <span className="chat-found-head">찾은 항목</span>
+                  {m.found!.map((id) => (
+                    <button key={id} type="button" className="chat-found-item" onClick={() => onSelect(id)}>
+                      {w.get(id)!.title}<span className="muted"> · {OT[w.get(id)!.type]?.label ?? w.get(id)!.type}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <p className="chat-text">{m.text}</p>
+              {fs.length > 0 && (
+                <ul className="chat-list">
+                  {(all ? fs : fs.slice(0, LIST)).map((f) => {
+                    const target = [f.anchor, ...f.affected].find((x): x is string => !!x && w.has(x));
+                    return (
+                      <li key={f.id}>
+                        <button type="button" className="chat-row" title={f.fix} disabled={!target} onClick={() => target && onSelect(target)}>
+                          <span className={`chat-sev ${f.severity === 'high' ? 'bad-text' : 'muted'}`}>{SEVERITY_LABEL[f.severity]}</span>
+                          <span className="chat-name">{f.title}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {rows.length > 0 && (() => {
+                // 줄마다 같은 종류 · 같은 설명이면 목록 위에 한 번만 쓰고 줄에는 다른 것만 남긴다
+                const live = rows.filter((r) => w.has(r.id));
+                const factOf = (r: AnswerRow) => (r.facts.find((f) => f.bad) ?? r.facts[0])?.text ?? '';
+                const t0 = live[0] ? w.get(live[0].id)!.type : '';
+                const sameType = live.length > 1 && live.every((r) => w.get(r.id)!.type === t0);
+                const sameFact = live.length > 1 && !!factOf(live[0]) && live.every((r) => factOf(r) === factOf(live[0]));
+                return (
+                  <>
+                    {(sameType || sameFact) && <div className="chat-list-cap">{[sameType ? `모두 ${OT[t0]?.label ?? t0}` : '', sameFact ? factOf(live[0]) : ''].filter(Boolean).join(' · ')}</div>}
+                    <ul className="chat-list">
+                      {(all ? live : live.slice(0, LIST)).map((r) => {
+                        const o = w.get(r.id)!;
+                        const sub = [sameType ? '' : OT[o.type]?.label ?? o.type, sameFact ? '' : factOf(r)].filter(Boolean).join(' · ');
+                        return (
+                          <li key={r.id}>
+                            <button type="button" className={`chat-row ${selected === r.id ? 'on' : ''}`} onClick={() => onSelect(r.id)}>
+                              <span className="chat-name">{o.title}</span>
+                              {sub && <span className="chat-sub">{sub}</span>}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
+                );
+              })()}
+              {rest > 0 && (
+                <div className="chat-foot">
+                  <button type="button" className="btn-text sm" onClick={() => toggle(m.id)}>{all ? '접기' : `${count(rest)}개 더 보기`}</button>
+                </div>
+              )}
+              {m.extra && m.extra.length > 0 && (
+                <details className="chat-extra">
+                  <summary>함께 찾은 근거 {count(m.extra.length)}</summary>
+                  <ul className="chat-list">
+                    {m.extra.slice(0, 12).map((r) => {
+                      const o = w.get(r.id);
+                      return o ? (
+                        <li key={r.id}>
+                          <button type="button" className={`chat-row ${selected === r.id ? 'on' : ''}`} onClick={() => onSelect(r.id)}>
+                            <span className="chat-name">{o.title}</span>
+                            <span className="chat-sub">{OT[o.type]?.label ?? o.type}{r.facts[0] ? ` · ${r.facts[0].text}` : ''}</span>
+                          </button>
+                        </li>
+                      ) : null;
+                    })}
+                  </ul>
+                </details>
+              )}
+              {m.proposals && m.proposals.length > 0 && (
+                <div className="chat-proposals">
+                  <div className="chat-proposals-head">제안 조치</div>
+                  {m.proposals.filter((pp) => w.has(pp.target)).map((pp) => {
+                    // 바로 가기 조작(대상 없이 여는 「새 정책」 등)은 그 항목으로 채워 연다
+                    const def = opById(pp.op);
+                    const star = !!def?.types.includes('*');
+                    const gone = (m.done ?? []).includes(pkey(pp)) || !!m.stale;
+                    const vals = valuesText(pp);
+                    return (
+                    <div key={pp.target + pp.op} className={`chat-proposal ${gone ? 'done' : ''}`}>
+                      <div className="chat-proposal-title"><b>{pp.label}</b><span className="chat-sub"> · {w.get(pp.target)!.title}</span></div>
+                      {vals && <div className="chat-proposal-vals">{vals}</div>}
+                      <div className="chat-proposal-why">{pp.reason}</div>
+                      {!gone && (
+                        <div className="chat-proposal-acts">
+                          <button type="button" className="btn primary sm chat-apply" onClick={() => applyProposal(m.id, pp)}>적용</button>
+                          {star
+                            ? <OpButton ont={ont} op={pp.op} target={null} actor={ownerOf(w, pp.target)} preset={def ? { ...presetFor(def, w.get(pp.target)!), ...(pp.values ?? {}) } : undefined} className="chat-op" label="입력 창에서" onDone={afterOp} />
+                            : <button type="button" className="chat-op" onClick={() => onScreen({ focus: pp.target, op: pp.op, preset: pp.values })}>화면에서 보기</button>}
+                        </div>
+                      )}
+                      {gone && <div className="chat-proposal-done">{(m.done ?? []).includes(pkey(pp)) ? '처리함' : '새 제안으로 바뀜'}</div>}
+                    </div>
+                    );
+                  })}
+                  {!m.stale && (m.proposals ?? []).some((pp) => w.has(pp.target) && !(m.done ?? []).includes(pkey(pp))) && (
+                    <div className="chat-proposal-hint">[적용]을 누르거나 「적용해」 · 「응」이라고 하면 바로 바뀌고, 「취소」라고 하면 그만둡니다. 다른 값이면 말로 다시 말해 주세요. 이 관제 안의 변경이며 제품에는 보내지 않습니다.</div>
+                  )}
+                </div>
+              )}
+              {(() => {
+                // 조치하기: 설정 · 운영으로 고칠 수 있는 공백이 있으면 그 공백을, 아니면 찾은 항목을 고쳐 달라고 묻는다(제품 보강만 필요한 공백에는 내지 않는다)
+                if (m.pending || m.proposals?.length) return null;
+                const fix = fs.find((f) => f.kind !== 'product');
+                const item = !fs.length && m.found?.length ? w.get(m.found[0]) : undefined;
+                if (!fix && !item) return null;
+                return <button type="button" className="chat-cta" onClick={() => run(fix ? `「${fix.title}」 고쳐줘` : `「${item!.title}」 고칠 것 있으면 고쳐줘`)}>조치하기</button>;
+              })()}
+              {m.decide && m.decide.filter((id) => w.has(id)).map((id) => (
+                <div key={id} className="chat-decide">
+                  <div className="chat-decide-head">
+                    <span className={`chat-decide-state ${w.get(id)!.props.status === 'pending' ? 'wait' : ''}`}>{fmtValue('ApprovalRequest', 'status', w.get(id)!.props.status)}</span>
+                    <span className="chat-name">{w.get(id)!.title}</span>
+                    <span className="chat-sub">{String(w.get(id)!.props.summary ?? '')}</span>
+                  </div>
+                  <DecideBar ont={ont} request={id} compact />
+                </div>
+              ))}
+              {m.engine && <div className="chat-engine">{m.engine}</div>}
+              {m.ops && w.has(m.ops.target) && (
+                <div className="chat-ops">
+                  {m.ops.ids.map((id) => (
+                    <OpButton key={id} ont={ont} op={id} target={m.ops!.target} className="chat-op" auto={m.ops!.auto === id && !autoUsed.has(m.id)} onAuto={() => autoUsed.add(m.id)} onDone={afterOp} />
+                  ))}
+                </div>
+              )}
+              {m.examples && (
+                <div className="chat-examples">
+                  {m.examples.map((s) => <button key={s} type="button" className="chat-example" onClick={() => run(s)}>{s}</button>)}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {sel && (
+        <div className="chat-pick" aria-label="고른 항목">
+          <div className="chat-pick-head">
+            <span className="chat-pick-type">{OT[sel.type]?.label ?? sel.type}</span>
+            <b className="chat-pick-name" title={sel.title}>{sel.title}</b>
+            <button type="button" className="icon-btn" aria-label="선택 해제" onClick={() => onSelect(null)}>×</button>
+          </div>
+          {ont.summaries.get(sel.id)?.sub ? <div className="chat-pick-sub">{ont.summaries.get(sel.id)!.sub}</div> : null}
+          <div className="chat-pick-acts">
+            {follow.map((f) => (
+              <button key={f.q} type="button" className={`chat-follow ${f.label === '통제 공백' ? 'gap' : f.label === '조치' ? 'act' : ''}`} onClick={() => run(f.q)}>{f.label} {count(f.n)}</button>
+            ))}
+            <span className="chat-pick-right">
+              <button type="button" className="chat-follow chat-detail" onClick={() => onScreen({ focus: sel.id })}>관리 화면</button>
+            </span>
+          </div>
+        </div>
+      )}
+
+      <form className="chat-form" onSubmit={submit} role="search">
+        {drop && hits.length > 0 && (
+          <div className="chat-drop" role="listbox" id="chat-drop">
+            {hits.map((h, i) => (
+              <button key={h.id} type="button" role="option" aria-selected={i === hit} className={`chat-hit ${i === hit ? 'on' : ''}`} onMouseDown={(e) => e.preventDefault()} onClick={() => pickHit(h.id)}>
+                <span>{h.title}</span><span className="muted sm">{h.sub}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <input
+          ref={input}
+          className="chat-input"
+          value={text}
+          placeholder={sel ? `「${sel.title}」에 이어 묻기. 예: 통제 공백` : '질문을 입력하세요. 예: 외부 모델을 쓰는 에이전트 중 위험도 평가가 없는 에이전트는?'}
+          aria-label="온톨로지 관제 질문"
+          role="combobox"
+          aria-expanded={drop && hits.length > 0}
+          aria-controls="chat-drop"
+          autoComplete="off"
+          onChange={(e) => { setText(e.target.value); setDrop(true); setHit(-1); }}
+          onBlur={() => setDrop(false)}
+          onKeyDown={onKey}
+        />
+        <button type="submit" className="btn primary chat-send" disabled={!text.trim()}>보내기</button>
+      </form>
+    </div>
+  );
+}

@@ -78,6 +78,7 @@ the failure trace to the error group and the service that is down.
 | `@xgen-aegis/scan` | Reads screen contracts and the menu tree from a git ref of the console's repo (the working tree is not touched). CLI `aegis-scan`. |
 | `@xgen-aegis/react` | `<AegisApp adapter rules />`: the console's menu tree, the graph, the chat, and console screens opened over the graph. The parts (`AegisGraph`, `AegisChat`, `AegisScreen`) work on their own. |
 | `server/` (`xgen-aegis-server`, Python) | OmniFuse search over the graph and LLM tool calling (any OpenAI-compatible endpoint). Read tools only; actions are proposed, never run. |
+| `apps/console` | The full XGEN Aegis console for an XGEN installation: the XGEN adapter (admin APIs, infrastructure, logs and alerts), its governance rules, the Korean question engine, mock management actions, and the collectors that read an installation (GET only). One install file says which installation it reads; see [apps/console](apps/console/README.md). |
 
 Packages ship TypeScript sources: use a bundler (Vite, webpack, esbuild), or Node 22.18+ which runs `.ts` directly.
 

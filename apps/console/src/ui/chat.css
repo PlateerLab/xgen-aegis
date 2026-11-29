@@ -1,0 +1,133 @@
+/* 관제 대화창 */
+.chat { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #fff; }
+.chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--gray-100); font-size: 14px; }
+.chat-log { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 8px; display: flex; flex-direction: column; gap: 10px; }
+.msg { max-width: 100%; }
+.msg.me { align-self: flex-end; max-width: 86%; background: var(--gray-100); border-radius: 12px 12px 4px 12px; padding: 8px 12px; }
+.msg.bot { align-self: stretch; border-left: 2px solid transparent; padding: 2px 0 2px 10px; }
+.msg.bot.active { border-left-color: #4c6ef5; }
+.msg.bot.reshow { cursor: pointer; }
+.msg.bot.reshow:hover { border-left-color: #bac8ff; }
+.chat-text { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--gray-800); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.chat-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.chat-row { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 5px 6px; margin-left: -6px; border: 0; border-radius: 6px; background: none; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.chat-row:hover:not(:disabled), .chat-row.on { background: #eef2ff; }
+.chat-row:disabled { cursor: default; }
+.chat-name { flex: 0 0 auto; max-width: 64%; min-width: 0; font-size: 13px; color: var(--gray-900); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-sub { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--gray-500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-sev { flex: none; width: 28px; font-size: 12px; font-weight: 700; }
+.chat-foot { display: flex; gap: 12px; margin-top: 4px; }
+.chat-examples { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 8px; }
+.chat-example { border: 0; background: none; padding: 2px 0; font: inherit; font-size: 13px; color: #3b5bdb; text-align: left; cursor: pointer; }
+.chat-example:hover { text-decoration: underline; }
+
+/* 고른 항목 카드 */
+.chat-pick { border-top: 1px solid var(--gray-200); padding: 10px 16px 8px; background: #fafbfc; }
+.chat-pick-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.chat-pick-type { flex: none; font-size: 11.5px; color: var(--gray-500); }
+.chat-pick-name { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-pick-sub { margin-top: 2px; font-size: 12px; color: var(--gray-500); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.chat-pick-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.chat-follow { border: 1px solid var(--gray-200); background: #fff; border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; color: var(--gray-700); cursor: pointer; }
+.chat-follow:hover { border-color: #91a7ff; color: #3b5bdb; }
+.chat-follow.gap { color: #c92a2a; }
+.chat-pick-right { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+
+/* 입력 */
+.chat-form { position: relative; display: flex; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--gray-100); }
+.chat-input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; font: inherit; font-size: 13.5px; border: 1px solid var(--gray-300); border-radius: 10px; background: #fff; color: var(--gray-800); }
+.chat-input:focus { outline: 2px solid #91a7ff; outline-offset: -1px; border-color: transparent; }
+.chat-send { flex: none; height: 38px; border-radius: 10px; }
+.chat-drop { position: absolute; left: 16px; right: 16px; bottom: calc(100% - 6px); z-index: 40; background: #fff; border: 1px solid var(--gray-200); border-radius: 10px; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14); padding: 4px; }
+.chat-hit { display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.chat-hit:hover, .chat-hit.on { background: #eef2ff; }
+
+/* 너비 조정 손잡이 */
+.resize-handle { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 30; }
+.resize-handle::after { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background 0.12s; }
+.resize-handle:hover::after, .resize-handle:focus-visible::after, body.resizing .resize-handle::after { background: #748ffc; }
+.resize-handle:focus-visible { outline: none; }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing canvas { pointer-events: none; }
+.chat-head-acts { display: inline-flex; align-items: center; gap: 6px; }
+.chat-fold { font-size: 16px; line-height: 1; }
+/* 대화 안의 조치 단추 */
+.chat-ops { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chat-op { border: 1px solid #bac8ff; background: #f5f7ff; color: #3b5bdb; border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.chat-op:hover:not(:disabled) { background: #e7ecff; }
+.chat-op:disabled { color: var(--gray-400); border-color: var(--gray-200); background: #fff; cursor: not-allowed; }
+.chat-follow.act { color: #3b5bdb; border-color: #bac8ff; }
+/* omnifuse 근거 · 엔진 줄 */
+.chat-extra { margin-top: 6px; }
+.chat-extra summary { cursor: pointer; font-size: 12px; color: #3b5bdb; list-style: none; }
+.chat-extra summary::-webkit-details-marker { display: none; }
+/* 어느 엔진으로 찾았는가: 보는 사람에게는 군더더기라 화면에 보이지 않게 둔다(검사 · 진단용, 말풍선에 마우스를 올리면 제목으로 보인다) */
+.chat-list-cap { font-size: 11.5px; color: var(--gray-500); margin: 4px 0 2px; }
+.chat-engine { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* 대화 안의 결재 문서 */
+.chat-decide { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--gray-200); border-radius: 10px; background: #fafbfc; }
+.chat-decide-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin-bottom: 6px; }
+.chat-decide-state { flex: none; font-size: 11.5px; font-weight: 700; color: #2b8a3e; }
+.chat-decide-state.wait { color: #e67700; }
+/* GPT 가 제안한 조치 */
+.chat-proposals { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.chat-proposals-head { font-size: 11.5px; font-weight: 700; color: var(--gray-500); }
+.chat-proposal .chat-op { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-proposal-why { margin-top: 2px; font-size: 12px; color: var(--gray-500); }
+/* 관리 화면 모달(그래프 위) */
+.ms-wrap { position: absolute; inset: 0; z-index: 40; display: flex; align-items: flex-start; justify-content: center; padding: 56px 24px 24px; background: rgba(8, 12, 30, 0.35); }
+.ms { width: min(860px, 100%); max-height: 100%; display: flex; flex-direction: column; background: #fff; border-radius: 12px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35); overflow: hidden; }
+.ms-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--gray-100); }
+.ms-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.ms-path { font-size: 12px; color: var(--gray-500); }
+.ms-title b { font-size: 15px; }
+.ms-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--gray-100); flex-wrap: wrap; }
+.ms-types { display: flex; gap: 4px; flex-wrap: wrap; }
+.ms-types button { border: 1px solid var(--gray-200); background: #fff; border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12.5px; color: var(--gray-600); cursor: pointer; }
+.ms-types button.on { border-color: #4c6ef5; color: #3b5bdb; font-weight: 700; }
+.ms-search { margin-left: auto; height: 32px; width: 200px; padding: 0 10px; font: inherit; font-size: 13px; border: 1px solid var(--gray-300); border-radius: 8px; }
+.ms-docs { padding: 8px 16px; border-bottom: 1px solid var(--gray-100); background: #fffbeb; }
+.ms-docs-head { font-size: 12px; font-weight: 700; color: #b45309; }
+.ms-body { overflow: auto; min-height: 0; }
+.ms-table { width: 100%; }
+.ms-table th { position: sticky; top: 0; background: #fff; z-index: 1; }
+.ms-row.on td { background: #eef2ff; }
+.ms-name { font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-cell { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gray-600); }
+.ms-act { width: 1%; white-space: nowrap; text-align: right; }
+.ms-auto { margin-right: 4px; }
+.ms-more { padding: 10px 16px; }
+/* 옴니퓨즈가 질문의 이름을 이은 항목 */
+.chat-found { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; font-size: 12.5px; }
+.chat-found-head { color: var(--gray-500); }
+.chat-found-item { border: 1px solid #c5d0fa; background: #eef2ff; color: #3b5bdb; border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.chat-found-item:hover { background: #e0e7ff; }
+.ms-route { font-size: 11.5px; color: var(--gray-500); margin-left: 6px; }
+a.ms-route { color: #3b5bdb; }
+.ms-note { padding: 6px 16px; font-size: 12px; color: #92400e; background: #fffbeb; border-bottom: 1px solid var(--gray-100); }
+.ms-screen-op { font-size: 12.5px; }
+/* 관리 화면: 그래프의 80% */
+.ms-wrap { align-items: center; padding: 0; }
+.ms { width: 80%; height: 82%; max-height: none; animation: ms-pop 0.16s ease-out; }
+@keyframes ms-pop { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
+/* 대화 결과 · 제안: 질문과 답 한 줄, 제안은 화면 안에서 적용 · 취소 */
+.ms-result { display: flex; align-items: baseline; gap: 10px; padding: 10px 16px; background: #f5f7ff; border-bottom: 1px solid var(--gray-100); flex-wrap: wrap; }
+.ms-result-q { font-size: 12px; color: var(--gray-500); }
+.ms-result-a { font-size: 13.5px; font-weight: 600; color: var(--gray-900, #111827); flex: 1; min-width: 200px; }
+.ms-scope { margin-left: auto; }
+.ms-props { padding: 10px 16px; border-bottom: 1px solid var(--gray-100); background: #fffdf5; display: flex; flex-direction: column; gap: 6px; }
+.ms-prop { display: flex; align-items: center; gap: 8px; }
+.ms-prop-text { flex: 1; min-width: 0; font-size: 13px; }
+.ms-prop-vals { font-size: 12.5px; color: #92400e; margin-top: 2px; }
+.ms-prop-hint { font-size: 11.5px; color: var(--gray-500); }
+.ms-row.hit td { background: #f5f7ff; }
+@media (max-width: 900px) { .ms { width: 96%; height: 92%; } }
+/* 제안 조치 카드: 값 · 적용 · 화면에서 보기 */
+.chat-proposal { border: 1px solid var(--gray-200); border-radius: 10px; padding: 8px 10px; margin-top: 6px; background: #fff; }
+.chat-proposal.done { opacity: 0.6; }
+.chat-proposal-title { font-size: 13.5px; }
+.chat-proposal-vals { font-size: 12.5px; color: #3b5bdb; margin-top: 2px; }
+.chat-proposal-acts { display: flex; gap: 6px; margin-top: 6px; align-items: center; flex-wrap: wrap; }
+.chat-proposal-done { font-size: 12px; color: var(--gray-500); margin-top: 4px; }
+.chat-proposal-hint { font-size: 12px; color: var(--gray-500); margin-top: 6px; }
+.chat-cta { margin-top: 6px; border: 1px solid #3b5bdb; color: #3b5bdb; background: #eef2ff; border-radius: 999px; padding: 3px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }

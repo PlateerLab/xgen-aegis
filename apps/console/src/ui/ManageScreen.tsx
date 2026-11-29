@@ -1,0 +1,198 @@
+// 관리 화면 모달: 대화에서 고른 항목 · 제안한 조치가 속한 제품 관리 화면(예: 결재 설정 › 결재 목록 설정)을 그래프 위에 띄운다.
+// 그 화면의 항목 표에서 대상 줄을 짚어 두고, 제안한 조치면 입력 창까지 바로 연다. 적용 · 결재는 이 안에서 하고 결과는 대화에도 남는다.
+// 대화의 답이 오면 그 답(질문 · 항목 · 제안)을 이 창으로 바로 띄운다: 답이 가리킨 줄만 먼저 보이고, 줄마다 조작, 제안은 맨 위에서 적용 · 취소.
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { OT, fmtValue } from '../model/schema';
+import { OPS, opsFor, type RunResult, type Values } from '../model/manage';
+import type { Ontology } from '../useOntology';
+import type { Menu } from '../model/world';
+import { DecideBar, OpBar, OpButton } from './ManageKit';
+import './chat.css';
+
+/** 대화의 답: 질문 · 답 한 줄 · 답이 가리킨 항목. 있으면 화면이 그 항목만 먼저 보인다(「이 화면 전체」로 넓힐 수 있다) */
+export interface ScreenResult { q: string; text: string; ids: string[]; hint?: string }
+/** 대화가 낸 제안: 화면 안에서 바로 적용 · 취소한다(대화의 [적용] · 「적용해」와 같은 길) */
+export interface ScreenProposal { key: string; label: string; target: string; detail: string; apply: () => void; cancel: () => void }
+export interface ScreenReq { id: number; menu: string; types: string[]; route?: string; focus?: string | null; op?: string | null; preset?: Values; result?: ScreenResult; proposals?: ScreenProposal[] }
+/** 대화 · 메뉴가 화면을 여는 요청(어느 화면인지는 받는 쪽이 정한다) */
+export interface ScreenOpen { focus?: string | null; op?: string | null; menu?: string; preset?: Values; result?: ScreenResult; proposals?: ScreenProposal[] }
+
+// 제품 주소(빌드 때 VITE_PRODUCT_BASE). 주면 관리 화면 머리에 「제품에서 열기」를 단다
+const PRODUCT = import.meta.env.VITE_PRODUCT_BASE as string | undefined;
+
+const COLS = 3;
+const ROWS = 60;
+const empty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+
+/** 항목 종류의 관리 화면: 그 종류의 대표 화면, 없으면 그 종류를 다루는 화면, 그것도 없으면 Aegis 가 직접 다룬다. */
+export function screenFor(ont: Ontology, type: string): { menu: string; types: string[]; route?: string } {
+  const m = ont.data.menus.find((x) => x.primary?.includes(type)) ?? ont.data.menus.find((x) => x.types.includes(type));
+  return m ? orderTypes(m) : { menu: `Aegis > ${OT[type]?.label ?? type}`, types: [type] };
+}
+
+/** 화면의 탭 순서: 이 화면이 대표인 종류 먼저. */
+export function orderTypes(m: Menu): { menu: string; types: string[]; route?: string } {
+  const p = m.primary ?? [];
+  const ts = m.types ?? [];
+  return { menu: m.menu, route: m.route, types: [...p.filter((t) => ts.includes(t)), ...ts.filter((t) => !p.includes(t))] };
+}
+
+export function ManageScreen({ ont, req, onClose, onSelect, onDetail, onDone }: {
+  ont: Ontology;
+  req: ScreenReq;
+  onClose: () => void;
+  onSelect: (id: string) => void;
+  /** 상세 정보(오른쪽 구역) */
+  onDetail: (id: string) => void;
+  onDone?: (r: RunResult) => void;
+}) {
+  const w = ont.world;
+  // 대화 결과: 답이 가리킨 항목의 종류(많은 순). 「대화 결과」로 보는 동안은 그 항목만 줄로 낸다
+  const resultTypes = useMemo(() => {
+    const n = new Map<string, number>();
+    (req.result?.ids ?? []).forEach((id) => { const o = w.get(id); if (o) n.set(o.type, (n.get(o.type) ?? 0) + 1); });
+    return [...n.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t);
+  }, [req.result, w]);
+  const [scope, setScope] = useState<'result' | 'all'>(req.result ? 'result' : 'all');
+  const tabs = scope === 'result' && resultTypes.length ? resultTypes : req.types;
+  const first = () => (req.focus && w.get(req.focus) ? w.get(req.focus)!.type : (req.result ? resultTypes[0] : undefined) ?? req.types[0]);
+  const [type, setType] = useState(first);
+  const [q, setQ] = useState('');
+  // 화면 안에서 적용 · 취소한 제안
+  const [gone, setGone] = useState<Set<string>>(new Set());
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => { setScope(req.result ? 'result' : 'all'); setType(first()); setQ(''); setGone(new Set()); }, [req.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const inResult = useMemo(() => new Set(req.result?.ids ?? []), [req.result]);
+  // Esc 로 닫는다(입력 창이 열려 있으면 그 창이 먼저 닫힌다)
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('.mg-overlay')) onClose(); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onClose]);
+  const t = OT[type];
+  // 열: 이 종류에서 값이 있는 속성 앞 몇 개. 대화 결과로 열었으면 답이 말한 속성(「90일 토큰」 등)을 먼저
+  const cols = useMemo(() => {
+    const filled = (t?.props ?? []).filter((p) => (type ? w.ofType(type) : []).some((o) => !empty(o.props[p.key])));
+    const said = req.result?.hint ? filled.filter((p) => p.label.length >= 2 && req.result!.hint!.includes(p.label)) : [];
+    return [...said, ...filled.filter((p) => !said.includes(p))].slice(0, COLS);
+  }, [t, w, type, req.result]);
+  const gapsOf = useMemo(() => {
+    const n = new Map<string, number>();
+    ont.findings.forEach((f) => { new Set([...f.affected, ...(f.anchor ? [f.anchor] : [])]).forEach((x) => n.set(x, (n.get(x) ?? 0) + 1)); });
+    return n;
+  }, [ont.findings]);
+  const rows = useMemo(() => {
+    const all = (type ? w.ofType(type) : []).filter((o) => (scope === 'all' || inResult.has(o.id) || o.id === req.focus) &&(!q.trim() || o.title.toLowerCase().includes(q.trim().toLowerCase())));
+    // 대상 줄을 맨 위에, 그다음 답이 가리킨 줄, 통제 공백 많은 순
+    // 대화 결과는 답이 말한 순서대로(1위가 맨 위)
+    const at = (id: string) => { const i = (req.result?.ids ?? []).indexOf(id); return i < 0 ? Infinity : i; };
+    return all.sort((a, b) => Number(b.id === req.focus) - Number(a.id === req.focus) || Number(inResult.has(b.id)) - Number(inResult.has(a.id)) || (at(a.id) === at(b.id) ? 0 : at(a.id) < at(b.id) ? -1 : 1) || (gapsOf.get(b.id) ?? 0) - (gapsOf.get(a.id) ?? 0) || a.title.localeCompare(b.title, 'ko'));
+  }, [w, type, q, req.focus, gapsOf, scope, inResult]);
+  const props = (req.proposals ?? []).filter((p) => !gone.has(p.key) && w.has(p.target));
+  const ids = useMemo(() => new Set(rows.map((o) => o.id)), [rows]);
+  // 이 화면 항목에 걸린 진행 중 결재 문서
+  const docs = useMemo(() => w.ofType('ApprovalRequest').filter((d) => d.props.status === 'pending' && w.out(d.id).some((x) => ids.has(x.id))), [w, ids]);
+  useEffect(() => { body.current?.querySelector('.ms-row.on')?.scrollIntoView({ block: 'nearest' }); }, [req.id]);
+  const focusObj = req.focus ? w.get(req.focus) : undefined;
+  // 화면 단위 조작: 화면 계약의 쓰기 API 중 특정 줄에 묶이지 않는 것(목록에 새로 만들기 등)
+  const screenOps = OPS.filter((d) => d.area === 'screen' && d.types.includes('*') && d.menu === req.menu);
+  // 이 화면에 조작이 있으면(화면 계약 조작 · 손 조작 모두 이 관제 안의 모의 변경이다) 안내를 단다
+  const hasOps = screenOps.length > 0 || OPS.some((d) => d.menu === req.menu) || [...ids].slice(0, 40).some((id) => opsFor(w, id).length > 0);
+  const [path, page] = req.menu.includes('>') ? req.menu.split('>').map((x) => x.trim()) : ['그 밖의 화면', req.menu];
+  // 제품에 관리 화면이 없는 종류(인프라 등)는 Aegis 가 직접 다룬다
+  const own = path === 'Aegis';
+
+  return (
+    <div className="ms-wrap" role="dialog" aria-label={`관리 화면 ${req.menu}`}>
+      <div className="ms">
+        <div className="ms-head">
+          <div className="ms-title">
+            <span className="ms-path">{path}</span>
+            <b>{page}</b>
+            {own && <span className="ms-route">제품에 관리 화면이 없어 Aegis 에서 다룹니다</span>}
+            {req.route && (PRODUCT
+              ? <a className="ms-route" href={`${PRODUCT}${req.route}`} target="_blank" rel="noreferrer">제품에서 열기</a>
+              : <span className="ms-route" title="제품 안 화면 주소(제품 화면 계약)">{req.route}</span>)}
+          </div>
+          {focusObj && <button type="button" className="btn-text sm" onClick={() => onDetail(focusObj.id)}>상세 정보</button>}
+          <button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}>×</button>
+        </div>
+        {req.result && (
+          <div className="ms-result">
+            <div className="ms-result-q">{req.result.q}</div>
+            <div className="ms-result-a">{req.result.text}</div>
+            <button type="button" className="btn-text sm ms-scope" onClick={() => {
+              const next = scope === 'result' ? 'all' : 'result';
+              setScope(next);
+              if (next === 'all' && !req.types.includes(type)) setType(req.types[0] ?? type);
+              if (next === 'result' && !resultTypes.includes(type)) setType(resultTypes[0] ?? type);
+            }}>
+              {scope === 'result' ? '이 화면 전체 보기' : `대화 결과 ${req.result.ids.length}개만`}
+            </button>
+          </div>
+        )}
+        {props.length > 0 && (
+          <div className="ms-props">
+            {props.map((p) => (
+              <div key={p.key} className="ms-prop">
+                <div className="ms-prop-text"><b>{p.label}</b><span className="muted"> · {w.get(p.target)!.title}</span>{p.detail && <div className="ms-prop-vals">{p.detail}</div>}</div>
+                <button type="button" className="btn primary small ms-prop-apply" onClick={() => { setGone((g) => new Set([...g, p.key])); p.apply(); }}>적용</button>
+                <button type="button" className="btn small" onClick={() => { setGone((g) => new Set([...g, p.key])); p.cancel(); }}>취소</button>
+              </div>
+            ))}
+            <div className="ms-prop-hint">대화창에 「적용해」 · 「취소」라고 말해도 됩니다.</div>
+          </div>
+        )}
+        <div className="ms-bar">
+          {tabs.length > 1 && (
+            <div className="ms-types" role="tablist">
+              {tabs.map((x) => (
+                <button key={x} type="button" role="tab" aria-selected={x === type} className={x === type ? 'on' : ''} onClick={() => setType(x)}>{OT[x]?.label ?? x} {scope === 'result' ? w.ofType(x).filter((o) => inResult.has(o.id)).length : w.ofType(x).length}</button>
+              ))}
+            </div>
+          )}
+          {/* 화면 단추(새로 만들기 · 화면 설정)는 화면 전체를 볼 때만: 대화 결과를 볼 때는 답과 상관없는 단추가 앞에 서지 않게 */}
+          {scope === 'all' && screenOps.map((d) => <OpButton key={d.id} ont={ont} op={d.id} target={null} className="mg-op ms-screen-op" onDone={onDone} />)}
+          {req.types.length > 0 && <input className="ms-search" placeholder="이름으로 찾기" value={q} onChange={(e) => setQ(e.target.value)} aria-label="이 화면에서 이름으로 찾기" />}
+        </div>
+        {hasOps && <div className="ms-note">이 화면의 조작은 제품에 보내지 않고 이 관제 안에만 모의로 남습니다(로컬 변경 · 되돌리기 가능).</div>}
+        {docs.length > 0 && (
+          <div className="ms-docs">
+            <div className="ms-docs-head">결재 대기 {docs.length}</div>
+            {docs.slice(0, 3).map((d) => (
+              <div key={d.id} className="chat-decide">
+                <div className="chat-decide-head"><span className="chat-decide-state wait">{fmtValue('ApprovalRequest', 'status', d.props.status)}</span><span className="chat-name">{d.title}</span></div>
+                <DecideBar ont={ont} request={d.id} compact />
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="ms-body" ref={body}>
+          <table className="table ms-table">
+            <thead><tr><th>이름</th>{cols.map((p) => <th key={p.key}>{p.label}</th>)}<th className="num">통제 공백</th><th className="ms-act">조작</th></tr></thead>
+            <tbody>
+              {rows.slice(0, ROWS).map((o) => {
+                const on = o.id === req.focus;
+                const auto = on && req.op && opsFor(w, o.id).some((d) => d.id === req.op) ? req.op : null;
+                return (
+                  <tr key={o.id} className={`ms-row clickable ${on ? 'on' : ''} ${scope === 'all' && inResult.has(o.id) ? 'hit' : ''}`} onClick={() => onSelect(o.id)}>
+                    <td className="ms-name" title={o.title}>{o.title}</td>
+                    {cols.map((p) => <td key={p.key} className="ms-cell">{empty(o.props[p.key]) ? '-' : fmtValue(o.type, p.key, o.props[p.key], o)}</td>)}
+                    <td className={`num ${gapsOf.get(o.id) ? '' : 'muted'}`}>{gapsOf.get(o.id) ?? 0}</td>
+                    <td className="ms-act" onClick={(e) => e.stopPropagation()}>
+                      {auto ? <OpButton key={`${req.id}:${auto}`} ont={ont} op={auto} target={o.id} preset={req.preset} className="mg-op ms-auto" auto ask onDone={onDone} /> : null}
+                      <OpBar ont={ont} target={o.id} compact max={0} moreLabel="조작" onDone={onDone} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {rows.length > ROWS && <div className="muted sm ms-more">외 {rows.length - ROWS}개. 이름으로 찾아 좁히세요.</div>}
+          {!rows.length && <div className="muted sm ms-more">{req.types.length ? '해당 항목이 없습니다.' : '이 화면의 목록은 읽지 못했습니다(목록 API 가 대상 값을 꼭 받아야 하는 화면). 위의 화면 조작은 쓸 수 있습니다.'}</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
