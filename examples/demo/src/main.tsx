@@ -6,13 +6,14 @@ import '@xgen-aegis/react/aegis.css';
 import { adapter, seed } from '../host.ts';
 import { RULES } from '../rules.ts';
 
-// The stand-in host runs in the page; a real host is reached through its own APIs.
+// The stand-in host runs in the page, so the demo sends approved changes to it (live). Against a real host keep the default
+// (mock) until you mean it: approving then only simulates.
 const host = adapter(seed());
 // ?server=http://localhost:7842 answers through the Aegis server (LLM tool calling); without it, from the graph alone
 const server = new URLSearchParams(location.search).get('server');
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <AegisApp adapter={host} rules={RULES} title="Aegis demo" ask={server ? (q, aegis, findings, history) => askServer(server, aegis, findings, q, { labels: host.labels, history }) : undefined} />
+    <AegisApp adapter={host} rules={RULES} title="Aegis demo" mode="live" ask={server ? (q, aegis, findings, history) => askServer(server, aegis, findings, q, { labels: host.labels, history }) : undefined} />
   </StrictMode>,
 );

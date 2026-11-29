@@ -145,10 +145,10 @@ test('actions: read from the contracts, bound to the item key', async () => {
   assert.deepEqual(a.collectionActions(limits).map((x) => [x.label, x.kind]), [['New policy', 'create']]);
 });
 
-test('approval: nothing runs until approved; approved calls go through the adapter', async () => {
+test('approval (live): nothing runs until approved; approved calls go through the adapter', async () => {
   const state = seed();
   const ad = adapter(state);
-  let a = await load(ad);
+  let a = await load(ad, { mode: 'live' });
   const share = a.actionsFor('agent:a1').find((x) => x.label === 'Shared')!;
   const p = a.propose(share, 'agent:a1', false, 'shared agent on an external model');
   assert.equal(p.status, 'proposed');
@@ -161,7 +161,7 @@ test('approval: nothing runs until approved; approved calls go through the adapt
 
   const applied = await a.decide(a.propose(share, 'agent:a1', false), true, 'reviewer');
   assert.equal(applied.status, 'applied');
-  a = await load(ad);
+  a = await load(ad, { mode: 'live' });
   assert.equal(a.graph.get('agent:a1')!.props.shared, false);
 
   // deciding twice does nothing
@@ -178,19 +178,60 @@ test('approval: nothing runs until approved; approved calls go through the adapt
 test('rules: findings name what to close them with, and close after an approved action', async () => {
   const state = seed();
   const ad = adapter(state);
-  let a = await load(ad);
+  let a = await load(ad, { mode: 'live' });
   const [f] = evaluate(a.graph, [SHARE_RULE]);
   assert.equal(f.rule, 'share-without-approval');
   assert.deepEqual(f.affected, ['rule:agent.share', 'agent:a1', 'agent:a3']);
   const close = a.actionsFor(f.affected[0]).find((x) => f.closeWith!.includes(x.label))!;
   await a.decide(a.propose(close, f.affected[0], true), true);
-  a = await load(ad);
+  a = await load(ad, { mode: 'live' });
   assert.deepEqual(evaluate(a.graph, [SHARE_RULE]), []);
 });
 
-test('an adapter without call() only proposes', async () => {
+test('mock (the default): approving sends nothing to the host and shows the change in the graph', async () => {
+  const state = seed();
+  const calls: string[] = [];
+  const ad = adapter(state);
+  const spy = { ...ad, call: async (m: string, path: string, input: unknown, action: Parameters<NonNullable<typeof ad.call>>[3]) => { calls.push(`${m} ${path}`); return ad.call!(m, path, input, action); } };
+  const a = await load(spy);
+  assert.equal(a.mode, 'mock');
+  const share = a.actionsFor('agent:a1').find((x) => x.label === 'Shared')!;
+  const r = await a.decide(a.propose(share, 'agent:a1', false), true, 'reviewer');
+  assert.equal(r.status, 'simulated');
+  assert.deepEqual(r.result, { mock: true, method: share.method, path: '/api/admin/agents/a1', input: false });
+  assert.deepEqual(calls, []);
+  assert.equal(state.agents.find((x) => x.id === 'a1')!.shared, true);
+  assert.deepEqual(a.simulated.map((x) => x.id), [r.id]);
+  // without simulate() the graph stays as read
+  assert.equal(a.graph.get('agent:a1')!.props.shared, true);
+  // with simulate() the graph shows the change, the host still does not
+  const b = await load({ ...spy, simulate: (p, snap) => ({ ...snap, items: snap.items.map((x) => (x.id === p.target ? { ...x, props: { ...x.props, shared: p.input } } : x)) }) });
+  await b.decide(b.propose(share, 'agent:a1', false), true, 'reviewer');
+  assert.equal(b.graph.get('agent:a1')!.props.shared, false);
+  assert.equal(state.agents.find((x) => x.id === 'a1')!.shared, true);
+  assert.deepEqual(calls, []);
+});
+
+test('approval policy: checked before anything runs', async () => {
+  const state = seed();
+  const a = await load(adapter(state), { mode: 'live' });
+  const del = a.actionsFor('agent:a2').find((x) => x.label === 'Delete')!;
+  // default: an action that cannot be undone needs a named approver
+  const blocked = await a.decide(a.propose(del, 'agent:a2'), true);
+  assert.equal(blocked.status, 'blocked');
+  assert.ok(state.agents.some((x) => x.id === 'a2'));
+  // a custom policy decides who may approve what
+  const strict = await load(adapter(state), { mode: 'live', policy: (p, by) => (by === 'owner' ? { allow: true } : { allow: false, reason: `${by} may not approve ${p.action.label}` }) });
+  const share = strict.actionsFor('agent:a1').find((x) => x.label === 'Shared')!;
+  const no = await strict.decide(strict.propose(share, 'agent:a1', false), true, 'intern');
+  assert.equal(no.status, 'blocked');
+  assert.match(no.error!, /intern may not approve Shared/);
+  assert.equal((await strict.decide(strict.propose(share, 'agent:a1', false), true, 'owner')).status, 'applied');
+});
+
+test('an adapter without call() only proposes (live)', async () => {
   const { call: _drop, ...readOnly } = adapter(seed());
-  const a = await load(readOnly);
+  const a = await load(readOnly, { mode: 'live' });
   const act = a.actionsFor('agent:a2')[0];
   const r = await a.decide(a.propose(act, 'agent:a2', true), true);
   assert.equal(r.status, 'failed');

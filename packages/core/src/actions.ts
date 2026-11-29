@@ -117,7 +117,28 @@ export function collectionActions(menu: Menu, bound: Map<string, Action[]>): Act
   return (bound.get(menu.menu) ?? []).filter((a) => !a.types.length);
 }
 
-export type ProposalStatus = 'proposed' | 'approved' | 'rejected' | 'applied' | 'failed';
+/**
+ * proposed: waiting for a person. rejected: a person said no. blocked: the approval policy did not allow it.
+ * simulated: approved in mock mode, nothing was sent to the host. applied: approved in live mode and the host call went through.
+ * failed: the host call failed (or the adapter cannot call).
+ */
+export type ProposalStatus = 'proposed' | 'approved' | 'rejected' | 'blocked' | 'simulated' | 'applied' | 'failed';
+
+/** mock: approving simulates (nothing is sent to the host). live: approving calls the host through the adapter. */
+export type Mode = 'mock' | 'live';
+
+/** Whether an approval may go ahead, checked before anything runs. */
+export interface PolicyCheck {
+  allow: boolean;
+  reason?: string;
+}
+
+/** Who may approve what. Called with the proposal and the approver before any call (or simulation). */
+export type ApprovalPolicy = (p: Proposal, by: string | undefined) => PolicyCheck;
+
+/** Default policy: an action that cannot be undone (delete, run) needs a named approver. */
+export const defaultPolicy: ApprovalPolicy = (p, by) =>
+  p.action.risky && !by?.trim() ? { allow: false, reason: 'An action that cannot be undone needs a named approver.' } : { allow: true };
 
 export interface Proposal {
   id: string;
@@ -149,12 +170,19 @@ export function fillPath(path: string, params: Record<string, string>): string {
 }
 
 /**
- * Approve or reject a proposal. On approval the host call runs once; its result or error is kept on the proposal.
- * `run` is the adapter's call (method, filled path, input, action).
+ * Approve or reject a proposal. The policy is checked first. On approval in live mode the host call runs once and its result
+ * or error is kept on the proposal; in mock mode nothing is sent and the proposal is marked simulated with the call it would
+ * have made. `run` is the adapter's call (method, filled path, input, action).
  */
-export async function decide(p: Proposal, approve: boolean, run: (method: string, path: string, input: unknown, action: Action) => Promise<unknown>, by?: string): Promise<Proposal> {
+export async function decide(p: Proposal, approve: boolean, run: (method: string, path: string, input: unknown, action: Action) => Promise<unknown>, by?: string,
+  opts: { mode?: Mode; policy?: ApprovalPolicy } = {}): Promise<Proposal> {
   if (p.status !== 'proposed') return p;
   if (!approve) return { ...p, status: 'rejected', decidedBy: by };
+  const check = (opts.policy ?? defaultPolicy)(p, by);
+  if (!check.allow) return { ...p, status: 'blocked', decidedBy: by, error: check.reason ?? 'Not allowed by the approval policy.' };
+  if ((opts.mode ?? 'mock') === 'mock') {
+    return { ...p, status: 'simulated', decidedBy: by, result: { mock: true, method: p.action.method, path: fillPath(p.action.path, p.params), input: p.input } };
+  }
   try {
     const result = await run(p.action.method, fillPath(p.action.path, p.params), p.input, p.action);
     return { ...p, status: 'applied', decidedBy: by, result };

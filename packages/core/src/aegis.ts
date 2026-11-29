@@ -4,15 +4,26 @@
  * Re-run `load()` whenever the host may have changed.
  */
 
-import { actionsFor, bindActions, collectionActions, decide, propose, type Action, type Proposal } from './actions.ts';
+import { actionsFor, bindActions, collectionActions, decide, propose, type Action, type ApprovalPolicy, type Mode, type Proposal } from './actions.ts';
 import type { HostAdapter } from './adapter.ts';
 import { Graph, type Item, type Snapshot } from './graph.ts';
 import { dropCoveredLists, listGraph, readLists } from './lists.ts';
 import { discoverProvenance, type Provenance, type RawRead } from './provenance.ts';
 import { linkScreens, screenOf, type Menu, type Screen } from './screens.ts';
 
+export interface LoadOptions {
+  /** mock (default): approving simulates and nothing is sent to the host. live: approving calls the host through the adapter. */
+  mode?: Mode;
+  /** Who may approve what (default: an action that cannot be undone needs a named approver). */
+  policy?: ApprovalPolicy;
+}
+
 export interface Aegis {
+  /** In mock mode, simulated changes are applied here (through the adapter's simulate) and the graph is replaced. */
   graph: Graph;
+  mode: Mode;
+  /** Proposals approved in mock mode, in order. */
+  simulated: Proposal[];
   screens: Screen[];
   menus: Menu[];
   provenance: Provenance;
@@ -31,11 +42,12 @@ export interface Aegis {
   /** Actions on a screen itself (create, run, page settings). */
   collectionActions(menu: Menu): Action[];
   propose(action: Action, target?: Item | string, input?: unknown, reason?: string): Proposal;
-  /** Approve (runs the host call through the adapter) or reject. */
+  /** Approve or reject. Live: runs the host call through the adapter. Mock: simulates it. The approval policy is checked first. */
   decide(p: Proposal, approve: boolean, by?: string): Promise<Proposal>;
 }
 
-export async function load(adapter: HostAdapter): Promise<Aegis> {
+export async function load(adapter: HostAdapter, options: LoadOptions = {}): Promise<Aegis> {
+  const mode = options.mode ?? 'mock';
   const [raw, screens] = await Promise.all([adapter.read(), adapter.screens()]);
   // screens the adapter does not read still have a list: read it (GET only) and keep the rows as items of that screen
   if (adapter.get) {
@@ -51,14 +63,17 @@ export async function load(adapter: HostAdapter): Promise<Aegis> {
     return { items: [...base.items, ...l.items], links: [...base.links, ...l.links] };
   };
   const coveredLists = adapter.get ? dropCoveredLists(raw, toGraph) : [];
-  const graph = new Graph(toGraph(raw));
+  let snapshot = toGraph(raw);
+  const graph = new Graph(snapshot);
   const provenance = discoverProvenance(toGraph, raw);
   const menus = linkScreens(screens, provenance, raw.urls);
   const label = (t: string) => adapter.labels?.[t] ?? listLabels[t] ?? t;
   const bound = bindActions(menus, screens, provenance, raw.urls, (t) => [t, label(t)]);
-  const item = (x: Item | string | undefined) => (typeof x === 'string' ? graph.get(x) : x);
-  return {
+  const item = (x: Item | string | undefined) => (typeof x === 'string' ? self.graph.get(x) : x);
+  const self: Aegis = {
     graph,
+    mode,
+    simulated: [],
     screens,
     menus,
     provenance,
@@ -74,9 +89,18 @@ export async function load(adapter: HostAdapter): Promise<Aegis> {
     },
     collectionActions: (m) => collectionActions(m, bound),
     propose: (action, target, input, reason) => propose(action, item(target), input, reason),
-    decide: (p, approve, by) => {
-      if (approve && !adapter.call) return Promise.resolve({ ...p, status: 'failed' as const, error: 'This adapter only proposes: it has no call().' });
-      return decide(p, approve, (m, path, input, action) => adapter.call!(m, path, input, action), by);
+    decide: async (p, approve, by) => {
+      if (approve && mode === 'live' && !adapter.call) return { ...p, status: 'failed' as const, error: 'This adapter only proposes: it has no call().' };
+      const r = await decide(p, approve, (m, path, input, action) => adapter.call!(m, path, input, action), by, { mode, policy: options.policy });
+      if (r.status === 'simulated') {
+        self.simulated.push(r);
+        if (adapter.simulate) {
+          snapshot = adapter.simulate(r, snapshot);
+          self.graph = new Graph(snapshot);
+        }
+      }
+      return r;
     },
   };
+  return self;
 }

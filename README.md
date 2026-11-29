@@ -16,8 +16,9 @@ rules, policies, and the platform's own health (services, error logs, alerts), l
 - **Act**: an answer that can fix something shows the change itself (*Approval required: false → true*). Say "yes" (or press
   Apply) and a safe change with a decided value goes through; say "no" to drop it, or just say the other value ("make it off
   instead"). Anything that cannot be undone, or still needs a value, opens the console's own screen over the graph (80% of it)
-  with the action filled in, and a person approves there. Nothing changes without a person saying so. An answer that finds a
-  control gap but proposes nothing offers one **Fix it** button.
+  with the action filled in, and a person approves there. Nothing changes without a person saying so, and by default nothing
+  reaches the host at all: approving is simulated until you switch to live (see [Mock and live](#mock-and-live)). An answer
+  that finds a control gap but proposes nothing offers one **Fix it** button.
 - **Diagnose** without reading server logs: error logs and alerts are items in the same ontology, linked to the agents they hit
   and the services they came from.
 
@@ -134,6 +135,25 @@ const RULES: Rule[] = [{
 `closeWith` names the action label that closes the gap and `closeValue` the value it is given; the chat offers it on the
 affected items with that value, and asking about the gap by name ("Fix this: ...") answers with those proposals.
 
+### Mock and live
+
+Aegis starts in **mock** mode: approving a proposal sends nothing to the host. The proposal is marked `simulated` with the
+call it would have made, and if the adapter has `simulate(proposal, snapshot)` the graph shows the change, so gaps can be seen
+closing before anything is touched. Switch to **live** when you mean it: approving then calls the host through `call()`.
+
+An **approval policy** is checked before anything runs, in both modes. The default lets an action that cannot be undone
+(delete, run) go ahead only with a named approver; pass your own to say who may approve what:
+
+```ts
+const aegis = await load(adapter, {
+  mode: 'live',
+  policy: (p, by) => (p.action.risky && !admins.includes(by ?? '') ? { allow: false, reason: 'Only an admin approves this.' } : { allow: true }),
+});
+// <AegisApp adapter={adapter} rules={RULES} mode="live" policy={...} user={currentUser} />
+```
+
+A proposal the policy stops is `blocked` with the reason; nothing runs.
+
 ## Screen contracts
 
 One per admin screen, next to the screen in the console's repo. Elements can sit anywhere in the object (under views, tabs);
@@ -192,7 +212,9 @@ the graph.
 ## Status
 
 0.1. The core, scanner, React parts and server are tested (`npm test`, `pytest`) and the demo is checked end to end in a
-browser (screen lists, an action-only screen, Fix it, yes / no in the chat, the 80% screen, question kept at the top). Not yet: approval lines with several approvers, audit history of proposals, and packaged npm/PyPI releases.
+browser (screen lists, an action-only screen, Fix it, yes / no in the chat, the 80% screen, question kept at the top). Approving
+is mock by default and an approval policy is checked first. Not yet: approval lines with several approvers, audit history of
+proposals, and packaged npm/PyPI releases.
 
 Next: from a diagnosed failure to a fix of the platform itself, in the same chat. An error group already knows its function,
 endpoint and the agents it hits; linking it to the code that raises it would let Aegis propose a code change as one more
