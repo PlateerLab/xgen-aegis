@@ -450,19 +450,27 @@ export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, 
       });
       ctx.fillStyle = COLOR.control + 'dd';
       ctx.fillText(GROUP_LABEL.control, cx - 12, cy - (SHELL_R + 16) * ck);
+      // 이름표 자리: 항목 오른쪽 위 → 오른쪽 아래 → 왼쪽 위 → 왼쪽 아래. 먼저 놓인 이름표와 겹치면 다음 자리, 네 자리가 다 겹치면 그 이름표는 뺀다
+      // (가운데에 몰린 답 항목의 이름표가 서로 덮어 읽을 수 없게 되지 않게). 고른 항목은 먼저 놓아 늘 보인다
+      const placed: [number, number, number, number][] = [];
+      const hits = (x: number, y: number, w: number, h: number) => placed.some(([a, b, c, d]) => x < a + c && a < x + w && y < b + d && b < y + h);
       const tag = (i: number, strong: boolean) => {
         const text = scene.bodies[i].n.label;
         ctx.font = `${strong ? 700 : 500} ${strong ? 13 : 11.5}px ${FONT}`;
         const w = ctx.measureText(text).width + 12;
-        const x = Math.min(W - w - 6, sx[i] + 10), y = sy[i] - 12;
+        const fit = (x: number, y: number): [number, number] => [Math.max(6, Math.min(W - w - 6, x)), y];
+        const spots = [fit(sx[i] + 10, sy[i] - 22), fit(sx[i] + 10, sy[i] + 4), fit(sx[i] - 10 - w, sy[i] - 22), fit(sx[i] - 10 - w, sy[i] + 4)];
+        const at = spots.find(([x, y]) => !hits(x - 2, y - 2, w + 4, 24)) ?? (strong ? spots[0] : null);
+        if (!at) return;
+        placed.push([at[0], at[1], w, 20]);
         ctx.fillStyle = strong ? 'rgba(15,23,42,0.92)' : 'rgba(15,23,42,0.7)';
-        ctx.beginPath(); ctx.roundRect(x, y - 10, w, 20, 6); ctx.fill();
+        ctx.beginPath(); ctx.roundRect(at[0], at[1], w, 20, 6); ctx.fill();
         ctx.fillStyle = strong ? '#ffffff' : '#cbd5e1';
-        ctx.fillText(text, x + 6, y);
+        ctx.fillText(text, at[0] + 6, at[1] + 10);
       };
       if (lead >= 0) {
-        [...(active ?? [])].filter((i) => i !== lead).sort((a, b) => sz[a] - sz[b]).slice(0, 14).forEach((i) => tag(i, false));
         tag(lead, true);
+        [...(active ?? [])].filter((i) => i !== lead).sort((a, b) => sz[a] - sz[b]).slice(0, 14).forEach((i) => tag(i, false));
       } else if (fc && active) {
         // 대화의 답: 가까운 답 항목 몇 개에 이름표
         [...active].sort((a, b) => sz[a] - sz[b]).slice(0, 12).forEach((i) => tag(i, false));

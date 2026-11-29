@@ -11,7 +11,7 @@ import { modelCapped } from '../model/rules';
 import { ACTION_TYPES, DEPLOY_LIMIT_MB, NEAR_PCT, OT, fmtValue, registerTypes, type DynamicType } from '../model/schema';
 import { registerContractOps } from '../model/manage';
 import { World, type CaseData, type Link, type Menu, type Obj } from '../model/world';
-import { addInfra, type InfraRaw } from './infra';
+import { addInfra, brand, type InfraRaw } from './infra';
 import { addIncidents } from './incidents';
 import { addScreenLists } from './screens';
 import { addUsage } from './usage';
@@ -32,10 +32,13 @@ export interface AdminRaw {
 }
 
 export interface AdaptOptions {
-  /** 공개 주소에 올릴 때: 사람 · 역할 · Geny · 자원 이름을 번호로 가린다(구조와 설정 값은 그대로). */
+  /** 공개 주소에 올릴 때: 사람 · 자원 이름을 가린다(사람은 가명이 있으면 가명, 없으면 번호. 구조와 설정 값은 그대로). */
   mask: boolean;
-  /** 가리는 중에도 에이전트 이름은 보이게 할 때: 원래 이름을 받아 화면에 낼 이름을 돌려준다(이름 속 사람 · 고객사 이름을 바꾸는 일은 부르는 쪽이 한다). 빈 값을 돌려주면 번호로 낸다. */
+  /** 가리는 중에도 에이전트 이름은 보이게 할 때: 원래 이름을 받아 화면에 낼 이름을 돌려준다(이름 속 사람 · 고객사 이름을 바꾸는 일은 부르는 쪽이 한다). 빈 값을 돌려주면 번호로 낸다.
+   *  결재선 · 결재 양식 · 토큰 한도 정책 · 역할의 이름도 이 함수를 거쳐 보인다. */
   agentName?: (name: string) => string;
+  /** 가리는 중에 사용자를 번호 대신 가명으로 낼 때: 사용자 id → 가명(실제 이름과 겹치지 않는 이름) */
+  personName?: (userId: string) => string;
 }
 
 // 관리 API 에 없는 동작(코드에서 확인한 것)은 Geny 시험 데이터의 같은 오브젝트를 그대로 가져온다. 근거는 Geny 동작 화면.
@@ -136,9 +139,13 @@ const LIMIT_FIELD: Record<string, string> = {
 
 export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const d = raw.data;
+  // 사람: 가명이 있으면 가명, 가리면 번호, 아니면 실제 이름. 이름이 있는 통제(결재선 · 양식 · 정책 · 역할): 가리면 이름을 바꿔 보이고(없으면 번호)
+  const personTitle = (uid: unknown, real: unknown) => (opt.personName ? opt.personName(String(uid)) : opt.mask ? `사용자 #${uid}` : String(real ?? ''));
+  const shownName = (name: unknown, fallback: string) => brand((!opt.mask ? String(name ?? '') || fallback : (opt.agentName && String(name ?? '').trim() ? opt.agentName(String(name)) : '') || fallback));
   // 원본을 읽었는가(200). 동기화 결과가 없던 옛 원본(status 없음)은 값이 있으면 읽은 것으로 본다
   const read = (k: string) => (raw.status ? raw.status[k] === 200 && d[k] !== undefined && d[k] !== null : d[k] !== undefined && d[k] !== null);
-  const agentTitle = (name: unknown, id: unknown) => (opt.agentName ? opt.agentName(String(name ?? '')) || `Geny #${id}` : opt.mask ? `Geny #${id}` : String(name ?? ''));
+  // 화면에 보이는 이름 속 제품 이름은 대문자 XGEN(infra.ts brand)
+  const agentTitle = (name: unknown, id: unknown) => brand(opt.agentName ? opt.agentName(String(name ?? '')) || `Geny #${id}` : opt.mask ? `Geny #${id}` : String(name ?? ''));
   const objects: Obj[] = [];
   const links: Link[] = [];
   const has = new Set<string>();
@@ -155,7 +162,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   roles.forEach((r) => {
     const pol = tpRoles[r.name]?.policy;
     // 게스트 역할 이름은 제품 상수다(core service/guest_account.py:38)
-    o(`r-${r.id}`, 'Role', opt.mask ? `역할 #${r.id}` : r.display_name || r.name, { key: opt.mask ? `role_${r.id}` : r.name, permissions: [], toolMode: pol?.mode ?? 'unset', ...(r.name === 'guest' ? { guest: true } : {}) });
+    o(`r-${r.id}`, 'Role', shownName(r.display_name || r.name, `역할 #${r.id}`), { key: opt.mask ? `role_${r.id}` : r.name, permissions: [], toolMode: pol?.mode ?? 'unset', ...(r.name === 'guest' ? { guest: true } : {}) });
     // 적용 방식을 정한 역할은 그 방식을 낮추는 것이 도구 권한 완화(결재 대상 행위, 제품에 없음)
     if (pol?.mode === 'observe' || pol?.mode === 'enforce') l('gatedBy', `r-${r.id}`, 'act-toolperm');
   });
@@ -164,7 +171,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // 사람
   const users: J[] = d.users?.users ?? [];
   users.forEach((u) => {
-    o(`u-${u.id}`, 'Person', opt.mask ? `사용자 #${u.id}` : u.full_name || u.username, {
+    o(`u-${u.id}`, 'Person', personTitle(u.id, u.full_name || u.username), {
       department: u.department || undefined, isSuperuser: !!u.is_superuser, status: u.is_active === false ? 'inactive' : u.status === '1' ? 'active' : u.status === '2' ? 'pending' : 'inactive',
     });
     (u.roles ?? []).forEach((rn: string) => roleIdByName[rn] && l('hasRole', `u-${u.id}`, roleIdByName[rn]));
@@ -179,14 +186,14 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   (d.approvalForms?.forms ?? []).forEach((f: J) => {
     const det = formDetail[String(f.id)];
     const blocks: string[] = (det?.blocks ?? []).map((b: J) => b.block_type);
-    o(`form-${f.id}`, 'ApprovalForm', opt.mask ? `결재 양식 #${f.id}` : f.name, { steps: (det?.steps ?? []).map((s: J) => s.title).join(' → ') || `${f.approver_steps}단계`, hasEvaluation: blocks.includes('evaluation') });
+    o(`form-${f.id}`, 'ApprovalForm', shownName(f.name, `결재 양식 #${f.id}`), { steps: (det?.steps ?? []).map((s: J) => s.title).join(' → ') || `${f.approver_steps}단계`, hasEvaluation: blocks.includes('evaluation') });
   });
   const ev = d.evaluationActive?.policy;
   if (ev) o('eval-active', 'EvaluationForm', `AI 위험도 평가지 v${ev.version}`, { grades: (ev.policy_data?.grade_levels ?? []).map((g: J) => g.label ?? g.name ?? g).join(' · '), inApproval: false });
   (d.approvalForms?.forms ?? []).forEach((f: J) => { if (objects.find((x) => x.id === `form-${f.id}`)?.props.hasEvaluation) l('evaluates', `form-${f.id}`, 'eval-active'); });
   (d.approvalLines?.lines ?? []).forEach((ln: J) => {
     const steps: J[] = ln.steps ?? [];
-    o(`line-${ln.id}`, 'ApprovalLine', opt.mask ? `결재선 #${ln.id}` : ln.name, { order: steps.map((s) => (opt.mask ? `사용자 #${s.approver_id}` : s.full_name || s.username)).join(' → '), approverType: 'person', external: false });
+    o(`line-${ln.id}`, 'ApprovalLine', shownName(ln.name, `결재선 #${ln.id}`), { order: steps.map((s) => personTitle(s.approver_id, s.full_name || s.username)).join(' → '), approverType: 'person', external: false });
     steps.forEach((s) => l('approver', `line-${ln.id}`, `u-${s.approver_id}`, s.step_order));
     if (ln.form_id) l('usesForm', `line-${ln.id}`, `form-${ln.form_id}`);
   });
@@ -258,7 +265,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // 모델: 정의의 모델 칸 · 한도 정책의 대상 모델 · 모델 사용 색인이 같은 (제공사, 모델 id)를 가리키면 같은 Object 다
   const llm = (rawProvider: unknown, modelId: string) => {
     const provider = providerOf(rawProvider);
-    return o(modelIdOf(provider, modelId), 'LlmModel', `${provider} · ${modelId || '기본'}`, { provider, modelId, network: SELF_HOSTED.includes(provider) ? 'closed' : 'external' });
+    return o(modelIdOf(provider, modelId), 'LlmModel', brand(`${provider} · ${modelId || '기본'}`), { provider, modelId, network: SELF_HOSTED.includes(provider) ? 'closed' : 'external' });
   };
   const metaOf = (a: J): J => { try { return (typeof a.metadata === 'string' ? JSON.parse(a.metadata) : a.metadata) ?? {}; } catch { return {}; } };
   // RSI 노드 id 는 agents/geny-rsi(wf basic_operations.py:113 · editor/geny/contract.py:31)
@@ -440,7 +447,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     const deployScope = String(x.agent_deploy_scope ?? 'all');
     const pid = `tq-${x.id}`;
     const m = policyMembers[String(x.id)];
-    o(pid, 'TokenQuotaPolicy', opt.mask ? `정책 #${x.id} · ${fmtValue('TokenQuotaPolicy', 'targetType', x.target_type)}` : x.name || `정책 #${x.id}`, filled({
+    o(pid, 'TokenQuotaPolicy', shownName(x.name, `정책 #${x.id} · ${fmtValue('TokenQuotaPolicy', 'targetType', x.target_type)}`), filled({
       targetType: x.target_type, period: x.period_type, scope: x.scope, deployScope, tokenLimit: int(x.token_limit), onExceed: x.action_on_exceed,
       active: !!x.is_active, origin: 'synced', poolUsed: x.target_type === 'role_total' ? int(m?.pool_used_tokens) : undefined,
     }));
@@ -454,7 +461,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     ((m?.members ?? []) as J[]).filter((u) => Number(u.used_tokens) > 0).forEach((u) => {
       const person = objects.find((y) => y.id === `u-${u.user_id}`);
       if (!person) return;
-      const q = o(`qu-${x.id}-${u.user_id}`, 'QuotaUsage', `사용량 · 정책 #${x.id} · ${person.title}`, { usedTokens: Math.round(Number(u.used_tokens)) });
+      const q = o(`qu-${x.id}-${u.user_id}`, 'QuotaUsage', `사용량 · ${objects.find((y) => y.id === pid)?.title ?? `정책 #${x.id}`} · ${person.title}`, { usedTokens: Math.round(Number(u.used_tokens)) });
       l('logs', pid, q); l('usageOf', q, person.id);
     });
   });
@@ -533,7 +540,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // 도구 권한 예외 · 판정 기록
   (d.toolPermExceptions?.exceptions ?? []).forEach((e: J) => {
     const id = `tx-${e.id}`;
-    o(id, 'ToolException', opt.mask ? `예외 #${e.id} · ${e.kind_name ?? e.kind}` : `${e.user_name} · ${e.workflow_name} · ${e.kind_name ?? e.kind}`, {
+    o(id, 'ToolException', opt.mask ? (opt.personName && e.user_id != null ? `${personTitle(e.user_id, '')} · ${shownName(e.workflow_name, `예외 #${e.id}`)} · ${e.kind_name ?? e.kind}` : `예외 #${e.id} · ${e.kind_name ?? e.kind}`) : `${e.user_name} · ${e.workflow_name} · ${e.kind_name ?? e.kind}`, {
       status: EXC[e.state] ?? 'unknown', version: e.workflow_version ? `v${e.workflow_version}` : '', until: String(e.expires_at ?? '').slice(0, 10), reason: opt.mask ? '' : e.reason ?? '',
     });
     l('exceptionFor', id, `u-${e.user_id}`); l('exceptionOn', id, `wf-${e.workflow_id}`); l('opens', id, `tb-${e.kind}`); l('gatedBy', id, 'act-toolex');
@@ -684,7 +691,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     // 원본 이름은 동기화한 주소의 첫 마디(설치마다 다르다)
     source: sourceOf(raw.base),
     basis: `${sourceOf(raw.base)} 관리 API · 동기화 ${raw.readAt.slice(0, 16).replace('T', ' ')}`,
-    desc: `연결된 XGEN 관리 API(결재 · 도구 권한 · 에이전트 · 설정 · 사용자 · 통제 정책 · 점검)를 읽기만 해서 옮긴 그래프입니다. 사용자 ${nUsers}명(슈퍼유저 ${nSuper}) 중 활성 사용자와 역할 · 소유 · 결재에 연결된 사용자, Geny ${agentsAll}개 중 배포 · 공유 · 고정 · 판정 기록이 있는 ${Object.keys(defs).length}개를 표시하고, 소유자만 쓰는 작업 중 Geny 는 사용자별 수로 집계합니다. Geny 별 샌드박스 · 작업 공간 · 보관본 · 기억과 토큰 한도 정책 · 모델 카탈로그를 함께 읽습니다.${opt.mask ? ' 공개 주소라 사용자 · 역할 · Geny · 자원 이름은 번호로 가렸습니다.' : ''}`,
+    desc: `연결된 XGEN 관리 API(결재 · 도구 권한 · 에이전트 · 설정 · 사용자 · 통제 정책 · 점검)를 읽기만 해서 옮긴 그래프입니다. 사용자 ${nUsers}명(슈퍼유저 ${nSuper}) 중 활성 사용자와 역할 · 소유 · 결재에 연결된 사용자, Geny ${agentsAll}개 중 배포 · 공유 · 고정 · 판정 기록이 있는 ${Object.keys(defs).length}개를 표시하고, 소유자만 쓰는 작업 중 Geny 는 사용자별 수로 집계합니다. Geny 별 샌드박스 · 작업 공간 · 보관본 · 기억과 토큰 한도 정책 · 모델 카탈로그를 함께 읽습니다.${opt.mask ? (opt.personName ? ' 공개 주소라 사용자 이름은 가명(홍길동, 이순신 등)으로 바꾸고, Geny · 결재선 · 정책 이름 속 사람 · 고객사 이름도 바꿔서 보입니다.' : ' 공개 주소라 사용자 · 역할 · Geny · 자원 이름은 번호로 가렸습니다.') : ''}`,
     objects: final,
     links: finalLinks,
     baseline: buildBaseline(final, finalLinks, orgFrom(d.users?.users ?? [])),

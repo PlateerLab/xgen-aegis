@@ -39,13 +39,17 @@ try {
     // 이 항목에 할 수 있는 조작(관제 대화창의 GPT 가 조치를 제안할 때 고르는 목록). 이름은 대상 상태에 따라 바뀐다
     const ctx = { w, target: o, actor: M.ownerOf(w, o.id) };
     // 입력 칸(키 · 이름 · 종류 · 고를 수 있는 값 · 지금 값): GPT 가 말에 나온 값을 채워 제안하면 대화에서 바로 적용한다.
-    // 항목 고르기 칸(pick)은 넘기지 않는다(그런 조작은 관리 화면 입력 창에서)
+    // 항목 고르기 칸(pick · picks)은 고를 수 있는 항목(그 종류의 항목 id=이름, 40개까지)을 값 목록으로 넘긴다: 「결재선은 결재선 A로」 처럼 이름으로 말하면 채운다
+    const pickOptions = (f) => (f.pickTypes ?? []).flatMap((t) => w.ofType(t)).slice(0, 40).map((x) => `${x.id}=${x.title}`);
     const fieldsFor = (d, c) => {
       try {
         const init = M.initialValues(d, c);
-        return M.fieldsOf(d, c).filter((f) => f.kind !== 'pick' && f.kind !== 'picks').slice(0, 6).map((f) => ({
+        // 꼭 채울 칸 먼저, 10개까지(고르는 칸이 늘어 한도 같은 값 칸이 밀려나지 않게)
+        const fs = M.fieldsOf(d, c);
+        return [...fs.filter((f) => f.required), ...fs.filter((f) => !f.required)].slice(0, 10).map((f) => ({
           key: f.key, label: f.label, kind: f.kind, ...(f.required ? { required: true } : {}),
           ...(f.kind === 'select' || f.kind === 'multi' ? { options: Object.entries(M.optionsFor(f, c)).slice(0, 12).map(([k, v]) => `${k}=${v}`) } : {}),
+          ...(f.kind === 'pick' || f.kind === 'picks' ? { options: pickOptions(f) } : {}),
           ...(init[f.key] !== null && init[f.key] !== undefined && init[f.key] !== '' ? { now: init[f.key] } : {}),
         }));
       } catch { return []; }

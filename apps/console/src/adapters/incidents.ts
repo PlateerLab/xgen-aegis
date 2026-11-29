@@ -3,6 +3,7 @@
 // 대화창에서 「최근 장애」, 「이 에이전트 왜 실패해」를 서버 로그를 보지 않고 같은 그래프 안에서 묻게 한다.
 
 import type { Obj } from '../model/world';
+import { brand } from './infra';
 
 type J = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -25,8 +26,8 @@ export function addIncidents(d: Record<string, J>, c: Ctx): void {
   const status: Record<string, J> = d.serverStatus ?? {};
   const workloads = c.objects.filter((x) => x.type === 'Workload');
   Object.entries(status).forEach(([name, s]) => {
-    const id = c.o(`svc-${c.short(name)}`, 'PlatformService', name, { healthy: s?.health === true, ...(s?.version ? { version: String(s.version) } : {}) });
-    workloads.filter((w) => w.title === name).forEach((w) => c.l('runsAs', id, w.id));
+    const id = c.o(`svc-${c.short(name)}`, 'PlatformService', brand(name), { healthy: s?.health === true, ...(s?.version ? { version: String(s.version) } : {}) });
+    workloads.filter((w) => w.title === brand(name)).forEach((w) => c.l('runsAs', id, w.id));
   });
 
   // 오류 묶음: 수준 · 예외 · 함수가 같은 로그(최근분)를 하나로

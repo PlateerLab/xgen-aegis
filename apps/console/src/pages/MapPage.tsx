@@ -64,7 +64,15 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
     // 대화 결과는 그 항목들 중 가장 많은 종류의 관리 화면에 띄운다
     const ids = (r.result?.ids ?? []).filter((id) => w.has(id));
     const top = ids.length ? [...ids.reduce((n, id) => n.set(w.get(id)!.type, (n.get(w.get(id)!.type) ?? 0) + 1), new Map<string, number>()).entries()].sort((a, b) => b[1] - a[1])[0][0] : null;
-    const sc = found ? orderTypes(found) : o ? screenFor(ont, o.type) : top ? screenFor(ont, top) : null;
+    // 항목이 자기 관리 화면을 알면(운영 설정의 「화면」) 그 화면에 띄운다: 설정 하나를 그 종류의 대표 화면(다른 설정 화면)으로 열지 않게
+    const homes = [...new Set((o ? [o.id] : ids).map((id) => String(w.get(id)?.props.menu ?? '')))];
+    const own = homes.length === 1 && homes[0] ? ont.data.menus.find((m) => m.menu === homes[0]) : undefined;
+    const ownType = o?.type ?? top;
+    // 자기 화면을 적었는데 그 화면이 제품 화면 목록에 없으면(코드에 고정된 동작 등) 그 종류의 이 관제 목록 화면에 띄운다
+    const sc = found ? orderTypes(found)
+      : own && ownType ? (({ types, ...rest }) => ({ ...rest, types: [ownType, ...types.filter((t) => t !== ownType)] }))(orderTypes(own))
+        : homes.length === 1 && homes[0] && ownType ? { menu: `Aegis > ${OT[ownType]?.label ?? ownType}`, types: [ownType] }
+          : o ? screenFor(ont, o.type) : top ? screenFor(ont, top) : null;
     if (!sc) return;
     if (o) onSelect(o.id);
     setScreen({ id: Date.now(), menu: sc.menu, types: sc.types, route: sc.route, focus: o?.id ?? null, op: r.op ?? null, preset: r.preset, result: ids.length ? { ...r.result!, ids } : undefined, proposals: r.proposals?.length ? r.proposals : undefined });

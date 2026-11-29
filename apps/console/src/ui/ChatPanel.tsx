@@ -208,6 +208,8 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
   const show = (m: Msg | null) => {
     setActive(m?.id ?? null);
     if (!m?.answer || !m.answer.nodes.length) { onFocus(null); return; }
+    // 새 답이 앞에 고른 항목과 상관없으면 고른 것을 풀어 새 답의 강조가 앞 항목의 선 밑에 묻히지 않게 한다
+    if (selected && !m.answer.nodes.includes(selected) && !(m.found ?? []).includes(selected)) onSelect(null);
     onFocus({ nodes: new Set(m.answer.nodes), links: m.links?.length ? new Set(m.links) : null });
   };
 
@@ -266,7 +268,11 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
     const ctx = { w, target: def.types.includes('*') ? null : o, actor: ownerOf(w, pp.target) };
     const fields = fieldsOf(def, ctx);
     const now = initialValues(def, ctx);
-    const show = (f: (typeof fields)[number] | undefined, v: unknown) => (typeof v === 'boolean' ? (v ? '예' : '아니요') : Array.isArray(v) ? v.join(', ') : f && (f.kind === 'select' || f.kind === 'multi') ? optionsFor(f, ctx)[String(v)] ?? String(v) : String(v ?? '-'));
+    // 고르는 항목 칸(결재선 등)은 항목 id 대신 이름으로 보인다
+    const named = (x: unknown) => w.get(String(x))?.title ?? String(x);
+    const show = (f: (typeof fields)[number] | undefined, v: unknown) => (typeof v === 'boolean' ? (v ? '예' : '아니요')
+      : f && (f.kind === 'pick' || f.kind === 'picks') ? (v === null || v === undefined || v === '' ? '-' : Array.isArray(v) ? v.map(named).join(', ') : named(v))
+        : Array.isArray(v) ? v.join(', ') : f && (f.kind === 'select' || f.kind === 'multi') ? optionsFor(f, ctx)[String(v)] ?? String(v) : String(v ?? '-'));
     // 새로 만드는 조치는 값만, 바꾸는 조치는 지금 값과 다른 칸만 「지금 → 바꿀 값」
     const fresh = def.types.includes('*');
     return Object.entries(pp.values)
@@ -393,6 +399,11 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       (/^(전부|모두|다)/.test(plain(q)) ? pend.list : pend.list.slice(0, 1)).forEach((pp) => applyProposal(pend.m.id, pp));
       return;
     }
+    // 열린 제안이 없는데 「적용해 · 응」만 말하면 질문으로 넘기지 않는다(무엇을 바꿀지 모르는 채 다른 화면이 열리지 않게)
+    if (!pend && YES.test(plain(q))) {
+      post(q, { text: '지금 적용할 제안이 없습니다. 무엇을 바꿀지 말해 주세요. 예: 「도구 권한 판정 켜 줘」, 「앱 서버 배포에 결재선 지정해 줘」' });
+      return;
+    }
     const c = readCommand(q);
     if (c) {
       onCommand(c.cmd);
@@ -469,7 +480,8 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
         const rows = rule && rule.rows.length ? rule.rows : gRows;
         // 화면 규칙이 목록을 낸 질문이면 그 목록만(GPT 가 조회 중에 들춘 통제 공백을 앞에 끼우지 않는다)
         const fs = rule ? rule.findings ?? [] : gGaps;
-        const nodes = rule && rule.nodes.length ? rule.nodes : g.focus.filter((id) => w.has(id));
+        // 그래프 강조는 답 목록(과 이름을 이은 항목)과 같다. 목록이 없을 때만 서버가 다룬 항목(통제 공백의 기준 · 대상 포함)
+        const nodes = rule && rule.nodes.length ? rule.nodes : rows.length ? [...new Set([...(g.found ?? []), ...rows.map((r) => r.id)])].filter((id) => w.has(id)) : g.focus.filter((id) => w.has(id));
         const links = fs.flatMap((f) => f.affected.map((x) => `gap:${f.id}:${x}`));
         const tools = [...new Set(g.tools)].join(' · ') || '도구 없음';
         // 화면 규칙이 계산한 질문은 그 문장(정확한 수치)을 맨 앞에, GPT 는 문제 · 할 일만 덧붙인다(같은 문장을 되풀이하면 뺀다)

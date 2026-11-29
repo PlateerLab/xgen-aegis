@@ -6,6 +6,9 @@ import type { Obj } from '../model/world';
 import { NEAR_PCT } from '../model/schema';
 import { CATALOG_CALLERS, SERVING_CALLERS } from './servingCallers';
 
+/** 화면에 보이는 이름 속 제품 이름은 대문자 XGEN 으로(쿠버네티스 이름 xgen-core → XGEN-core). 찾기 · 잇기는 원래 이름으로 한다 */
+export const brand = (s: string) => s.replace(/(^|[^A-Za-z0-9])xgen(?=$|[^A-Za-z0-9])/gi, '$1XGEN');
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type J = any;
 
@@ -135,7 +138,7 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
   (raw.argocd ?? []).forEach((a) => {
     const id = `dapp-${slug(String(a.name))}`;
     appId.set(a.name, id);
-    o(id, 'DeployApp', String(a.name), filled({
+    o(id, 'DeployApp', brand(String(a.name)), filled({
       sync: ['Synced', 'OutOfSync'].includes(a.sync) ? a.sync : 'Unknown',
       health: ['Healthy', 'Progressing', 'Degraded', 'Missing', 'Suspended'].includes(a.health) ? a.health : 'Unknown',
       autoSync: a.autoSync === true,
@@ -173,8 +176,8 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
       (x.env ?? []).filter((e: J) => e.value === '<set>' && SECRET_NAME.test(String(e.name))).forEach((e: J) => secrets.add(String(e.name)));
     });
     const sum = (key: string, conv: (v: unknown) => number, from: 'requests' | 'limits') => cons.reduce((s, x) => s + conv(x[from]?.[key]), 0);
-    o(id, 'Workload', String(w.name), filled({
-      namespace: String(w.namespace),
+    o(id, 'Workload', brand(String(w.name)), filled({
+      namespace: brand(String(w.namespace)),
       kind: ['Deployment', 'DaemonSet', 'StatefulSet'].includes(w.kind) ? w.kind : 'Deployment',
       role: ROLE_OF(w, roles),
       ready: pct(w.replicas?.ready),
@@ -212,7 +215,7 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
     const id = `wl-sbx-worker-${i + 1}`;
     const idle = typeof p.idleSec === 'number' ? Math.round(p.idleSec / 3600) : undefined;
     o(id, 'Workload', `샌드박스 워커 ${i + 1}`, filled({
-      namespace: workerNs, kind: 'WorkerPod', role: 'sandbox',
+      namespace: brand(String(workerNs)), kind: 'WorkerPod', role: 'sandbox',
       ready: p.ready === true ? 1 : 0, desired: 1,
       ingressPolicy: workerKnown ? workerTypes.has('Ingress') : undefined,
       egressPolicy: workerKnown ? workerTypes.has('Egress') : undefined,
@@ -230,8 +233,8 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
   // ── 네트워크: 정책 · 바깥에서 들어오는 길 ──
   (raw.network?.networkPolicies ?? []).forEach((p: J) => {
     const id = `np-${slug(`${p.namespace}-${p.name}-${p.kind === 'CiliumNetworkPolicy' ? 'c' : 'k'}`)}`;
-    o(id, 'NetPolicy', String(p.name), filled({
-      namespace: String(p.namespace),
+    o(id, 'NetPolicy', brand(String(p.name)), filled({
+      namespace: brand(String(p.namespace)),
       kind: p.kind === 'CiliumNetworkPolicy' ? 'CiliumNetworkPolicy' : 'NetworkPolicy',
       ingress: (p.policyTypes ?? []).includes('Ingress'),
       egress: (p.policyTypes ?? []).includes('Egress'),
@@ -266,7 +269,7 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
   // ── 저장소: 영구 볼륨과 데이터 서비스 ──
   (raw.storage?.pvcs ?? []).forEach((v: J) => {
     const id = `vol-${slug(`${v.namespace}-${v.name}`)}`;
-    o(id, 'Volume', String(v.name), filled({ kind: 'pvc', sizeGB: Math.round(memMB(v.size) / 1024) || undefined, storageClass: v.storageClass ? String(v.storageClass) : undefined, bound: v.phase === 'Bound' }));
+    o(id, 'Volume', brand(String(v.name)), filled({ kind: 'pvc', sizeGB: Math.round(memMB(v.size) / 1024) || undefined, storageClass: v.storageClass ? String(v.storageClass) : undefined, bound: v.phase === 'Bound' }));
     (v.usedBy ?? []).forEach((w: string) => { const wid = wlId.get(w); if (wid) l('mounts', wid, id); });
   });
   const dataServices: J[] = raw.storage?.dataServices ?? [];
@@ -312,7 +315,7 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
     const base = origin === 'runtime' ? (model || `${m.provider} 서빙`) : origin === 'catalog' ? `카탈로그 · ${model}` : origin === 'provider' ? `${m.provider} · 내장 주소` : `${PURPOSE_LABEL[purpose]} 설정 · ${m.provider}`;
     count[base] = (count[base] ?? 0) + 1;
     const loaded = m.isRunning === true || m.modelLoaded === true ? 'yes' : m.modelLoaded === false ? (m.portServes ? 'other' : 'no') : undefined;
-    o(id, 'ModelServing', count[base] > 1 ? `${base} (${count[base]})` : base, filled({
+    o(id, 'ModelServing', brand(count[base] > 1 ? `${base} (${count[base]})` : base), filled({
       purpose, origin,
       provider: String(m.provider ?? ''),
       modelId: model || undefined,

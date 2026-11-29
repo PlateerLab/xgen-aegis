@@ -35,7 +35,9 @@ const productText = [
   ((raw.data.config?.persistent_summary?.configs) ?? []).map((x) => x.env_name).join(' '),
 ].join(' ');
 const productWords = new Set((productText.match(/[A-Za-z][A-Za-z0-9]{2,}/g) ?? []).map((w) => w.toLowerCase()));
-const okName = (x) => !!x && (/[가-힣]/.test(x) ? x.length >= 2 : x.length >= 3) && !NOT_A_NAME.has(x.toLowerCase());
+// 제품 역할 이름과 같은 표시 이름(「도구권한 시연 관리자」 같은 시연 계정)은 역할 · 계정 이름이지 사람 이름이 아니다
+const roleNames = new Set((raw.data.roles?.roles ?? []).flatMap((r) => [r.display_name, r.name]).filter(Boolean).map((x) => String(x).trim().toLowerCase()));
+const okName = (x) => !!x && (/[가-힣]/.test(x) ? x.length >= 2 : x.length >= 3) && !NOT_A_NAME.has(x.toLowerCase()) && !roleNames.has(x.toLowerCase());
 // 사람 계정: 표시 이름이 사람 이름 모양(한글 2~4자, 또는 대문자로 시작하는 로마자 두세 낱말)이다. 그 계정만 이름 낱말 · 아이디 · 메일 앞부분까지 가린다.
 // 공용 · 시험 · 서비스 계정(「guide」 「보안 점검」 같은 표시 이름)은 표시 이름 전체만 가린다
 const personLike = (full) => !NOT_A_NAME.has(full.toLowerCase()) && (/^[가-힣]{2,4}$/.test(full) || /^[A-Z][a-z]+( [A-Z][a-z]+){1,2}$/.test(full));
@@ -54,12 +56,35 @@ const people = [...new Set(users.flatMap(nameBits))].sort((a, b) => b.length - a
 const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // 한글은 붙여 쓰므로 그대로, 로마자 · 숫자는 낱말 경계로(「Liam」 이 「William」 안에서 바뀌지 않게)
 const wordRe = (x) => new RegExp(/^[A-Za-z0-9]/.test(x) ? `(?<![A-Za-z0-9])${esc(x)}(?![A-Za-z0-9])` : esc(x), 'gi');
-const peopleRe = people.map(wordRe);
+// 사용자 가명: 번호 대신 누구나 가명으로 아는 옛 인물 이름(홍길동 · 이순신 …)을 사용자 id 순서로 붙인다(id 가 같으면 판이 바뀌어도 같은 가명).
+// 실제 사용자 이름과 같거나 실제 이름을 품은 가명은 쓰지 않는다. 다 쓰면 「홍길동 2」 처럼 차례를 붙인다
+const realNames = users.map((u) => String(u.full_name ?? '').trim()).filter((x) => x.length >= 2);
+const POOL = ['홍길동', '이순신', '강감찬', '을지문덕', '유관순', '안중근', '김유신', '장영실', '신사임당', '정약용', '허준', '윤봉길', '이황', '정몽주', '최무선', '계백', '연개소문', '장보고', '김정호', '한석봉',
+  '황희', '맹사성', '김홍도', '신윤복', '허균', '김시습', '최치원', '서희', '윤관', '최영', '정도전', '권율', '곽재우', '김종서', '성삼문', '박팽년', '조광조', '송시열', '유성룡', '이항복',
+  '이덕형', '김만덕', '논개', '허난설헌', '홍대용', '박제가', '정약전', '안창호', '이봉창', '주시경', '방정환', '윤동주', '이육사', '한용운', '김좌진', '홍범도', '신채호', '이상설', '최익현', '전봉준',
+  '김대건', '문익점', '정인지', '신숙주', '박연', '온달', '왕건', '설총', '원효', '의상', '혜초', '도선', '지눌', '일연', '이규보', '정철', '윤선도', '김만중', '박세당', '정선',
+  '대조영', '을파소', '사명대사', '서산대사', '강수', '김부식', '최충', '김춘추', '박혁거세', '주몽', '온조', '근초고', '광개토', '진흥', '선덕', '원광', '자장', '담징', '왕인', '아직기',
+  '양만춘', '흑치상지', '최승로', '양규', '하공진', '김윤후', '배중손', '이색', '이승휴', '안향', '우탁', '김방경', '하륜', '조준', '권근', '변계량', '김담', '이순지', '이지함', '서경덕',
+  '조식', '기대승', '이언적', '성혼', '김장생', '송준길', '허목', '윤휴', '박세채', '이익', '안정복', '유형원', '유수원', '홍양호', '이덕무', '유득공', '서유구', '김정희', '신위', '조희룡',
+  '최한기', '김병연', '박규수', '오경석', '유홍기', '김홍집', '어윤중', '서재필', '이상재', '남궁억', '지석영', '이위종', '민영환', '최재형', '이회영', '김마리아', '남자현', '권기옥', '나석주', '김원봉',
+  '지청천', '이범석', '안재홍', '여운형', '조만식', '이승훈', '양기탁', '전형필', '우장춘', '석주명', '장기려', '이중섭', '박수근', '나혜석', '김소월', '이효석', '현진건', '김유정', '나운규', '안익태',
+  '홍난파', '윤심덕', '손기정', '남승룡', '엄복동', '안용복', '김덕령', '정기룡', '이억기', '원균', '정발', '송상현', '신립', '김시민', '조헌', '고경명', '유정', '휴정']
+  .filter((x, i, a) => a.indexOf(x) === i && !realNames.some((r) => r === x || x.includes(r) || r.includes(x)));
+const pseudoOf = new Map();
+[...users].sort((a, b) => Number(a.id) - Number(b.id) || String(a.id).localeCompare(String(b.id))).forEach((u) => {
+  const k = Number.isFinite(Number(u.id)) ? Math.max(0, Number(u.id) - 1) : pseudoOf.size;
+  pseudoOf.set(String(u.id), POOL[k % POOL.length] + (k >= POOL.length ? ` ${Math.floor(k / POOL.length) + 1}` : ''));
+});
+const personName = (id) => pseudoOf.get(String(id)) ?? `사용자 #${id}`;
+// 에이전트 이름 속 사람 이름은 그 사람의 가명으로 바꾼다(누구 것인지 모르는 낱말은 「사용자」)
+const ownerOfBit = new Map();
+users.forEach((u) => nameBits(u).forEach((b) => { if (!ownerOfBit.has(b)) ownerOfBit.set(b, String(u.id)); }));
+const peopleRe = people.map((x) => [wordRe(x), ownerOfBit.has(x) ? personName(ownerOfBit.get(x)) : '사용자']);
 const redactPath = rawPath.replace(/[^/\\]+$/, 'redact.json');
 const words = existsSync(redactPath) ? Object.entries(JSON.parse(readFileSync(redactPath, 'utf8')).replace ?? {}).sort((a, b) => b[0].length - a[0].length) : [];
 const agentName = (name) => {
   let s = name.trim();
-  peopleRe.forEach((re) => { s = s.replace(re, '사용자'); });
+  peopleRe.forEach(([re, to]) => { s = s.replace(re, to); });
   words.forEach(([from, to]) => { s = s.replace(new RegExp(esc(from), 'gi'), to); });
   return s;
 };
@@ -67,7 +92,7 @@ const agentName = (name) => {
 const infraPath = rawPath.replace(/[^/\\]+$/, 'infra.json');
 const infraText = existsSync(infraPath) ? readFileSync(infraPath, 'utf8') : '';
 if (infraText) raw.infra = JSON.parse(infraText);
-let c = A.fromAdminApis(raw, { mask: true, agentName });
+let c = A.fromAdminApis(raw, { mask: true, agentName, personName });
 // 화면 목록(screen:*)이 다른 원본과 같은 경로이고 그 원본이 이미 항목을 만들면(그 원본을 빼면 항목이 사라지면) 그 화면 목록은 뺀다(같은 자원을 두 번 올리지 않는다).
 // 경로가 다르면(같은 자원 가족이라도 이력 · 보존 정책처럼 다른 자원) 남긴다. 사용자 글 칸은 동기화가 이미 버린다(sync-xgen trim_screen)
 {
@@ -78,7 +103,7 @@ let c = A.fromAdminApis(raw, { mask: true, agentName });
   const makes = (k) => {
     if (!makesItems.has(k)) {
       let n = baseN;
-      try { n = own(A.fromAdminApis({ ...raw, data: { ...raw.data, [k]: undefined } }, { mask: true, agentName }).objects); } catch { /* 이 원본 없이 못 돌면 만든다고 본다 */ n = -1; }
+      try { n = own(A.fromAdminApis({ ...raw, data: { ...raw.data, [k]: undefined } }, { mask: true, agentName, personName }).objects); } catch { /* 이 원본 없이 못 돌면 만든다고 본다 */ n = -1; }
       makesItems.set(k, n < baseN);
     }
     return makesItems.get(k);
@@ -86,7 +111,7 @@ let c = A.fromAdminApis(raw, { mask: true, agentName });
   const dup = Object.keys(raw.urls ?? {}).filter((s) => s.startsWith('screen:') && raw.data[s] && Object.keys(raw.urls).some((k) => !k.startsWith('screen:') && same(raw.urls[s], raw.urls[k]) && makes(k)));
   if (dup.length) {
     dup.forEach((s) => { raw.data[s] = undefined; delete raw.urls[s]; });
-    c = A.fromAdminApis(raw, { mask: true, agentName });
+    c = A.fromAdminApis(raw, { mask: true, agentName, personName });
   }
   console.log(`화면 목록 ${Object.keys(raw.urls ?? {}).filter((s) => s.startsWith('screen:')).length}(겹쳐서 뺀 것 ${dup.length})`);
 }
@@ -124,7 +149,7 @@ function screenMenus(screens) {
   for (const k of Object.keys(raw.urls ?? {})) {
     let n;
     try {
-      n = sig(A.fromAdminApis({ ...raw, data: { ...raw.data, [k]: undefined } }, { mask: true, agentName }).objects);
+      n = sig(A.fromAdminApis({ ...raw, data: { ...raw.data, [k]: undefined } }, { mask: true, agentName, personName }).objects);
     } catch {
       continue;
     }
@@ -137,6 +162,16 @@ function screenMenus(screens) {
   // 종류에 가까운 원본: 그 종류 항목을 가장 많이 생기게 하는 원본이 집이고, 값만 바꾸는 원본은 그다음(좁을수록 가깝다).
   // 에이전트 목록처럼 뿌리 원본은 거의 모든 종류를 바꾸므로 값만 바꾸는 종류에서는 폭으로 밀린다
   const dist = (k, t) => (!feeds[k]?.includes(t) ? Infinity : lost[k][t] ? (100000 - lost[k][t]) * 100 + feeds[k].length : 1e8 + feeds[k].length);
+  // 인프라 수집(관리 API 가 아닌 원본)이 만드는 종류: 인프라 원본을 빼면 그 종류의 절반 이상이, 관리 API 원본 어느 것을 뺄 때보다 많이 사라진다. 그 종류는 제품 관리 화면이 다루지 않으므로
+  // 집 화면을 두지 않는다(모델 서빙 33개 중 연결 모델이 없어 지워지는 2개 때문에 에이전트 관리 화면이 모델 서빙의 화면이 되지 않게)
+  const infraLost = {};
+  if (raw.infra) {
+    try {
+      const n = sig(A.fromAdminApis({ ...raw, infra: undefined }, { mask: true, agentName, personName }).objects);
+      Object.entries(base.ids).forEach(([t, xs]) => { infraLost[t] = [...xs].filter((x) => !n.ids[t]?.has(x)).length; });
+    } catch { /* 인프라 없이 못 돌면 가르지 않는다 */ }
+  }
+  const fromInfra = (t) => (infraLost[t] ?? 0) * 2 >= base.ids[t].size && (infraLost[t] ?? 0) > Math.max(0, ...Object.keys(feeds).map((k) => lost[k]?.[t] ?? 0));
   // 경로 맞추기: 화면 계약의 경로 변수({id} · ${id} · :id)는 아무 마디와 맞는다
   const segs = (p) => p.split('?')[0].replace(/\/+$/, '').split('/');
   const param = (s) => /^(\{.*\}|\$\{.*\}|:\w+|<.*>|\[.*\])$/.test(s);
@@ -176,7 +211,7 @@ function screenMenus(screens) {
   const near = (m, t) => Math.min(...m.sources.map((k) => dist(k, t)));
   for (const t of Object.keys(base.all)) {
     const ranked = menus.map((m) => ({ m, d: near(m, t) })).filter((x) => x.d < Infinity);
-    if (!ranked.length) continue;
+    if (!ranked.length || fromInfra(t)) continue;
     const best = Math.min(...ranked.map((x) => x.d));
     // 가장 가까운 화면들이 그 종류를 다루고, 그중 그 원본 자원을 바꾸는 화면 → 그 자원 API 를 가장 많이 다루는 화면 → 원본이 적은(그 종류에 집중한) 화면 → API 가 많은(그 자원 전체를 다루는) 화면이 대표다
     const home = (m) => m.sources.filter((k) => dist(k, t) === best);
@@ -283,7 +318,7 @@ const pub = JSON.stringify(snap);
 const agentNames = new Set((raw.data.agents?.workflows ?? []).map((a) => agentName(String(a.workflow_name ?? ''))));
 const leaks = [
   ...users.flatMap((u) => [u.full_name, u.username, u.email]),
-].filter((x) => typeof x === 'string' && x.length >= 3 && !agentNames.has(x) && pub.includes(`"${x}"`))
+].filter((x) => typeof x === 'string' && x.length >= 3 && !agentNames.has(x) && !NOT_A_NAME.has(x.trim().toLowerCase()) && !roleNames.has(x.trim().toLowerCase()) && pub.includes(`"${x}"`))
   .concat(users.map((u) => u.email).filter((x) => typeof x === 'string' && x.includes('@') && pub.includes(x)))
   // 사람 이름: 전체 이름(글자 종류 상관없이)과 로마자 이름 낱말이 공개 파일 어디에든 낱말로 남으면 멈춘다.
   // 한글 이름 부분(성 뺀 두 글자)은 흔한 낱말과 겹쳐(「지원」 등) 에이전트 이름에서 바꾸기만 하고 여기서는 보지 않는다
