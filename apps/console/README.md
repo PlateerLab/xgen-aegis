@@ -4,7 +4,9 @@ The console for one XGEN installation: everything its admin screens govern, in o
 one chat box, and the installation's own screens and actions (simulated, never sent).
 
 - **Adapter** (`src/adapters`): XGEN admin APIs, infrastructure (cluster, nodes, GPUs, model serving, network, storage,
-  delivery apps) and logs and alerts become items and links.
+  delivery apps) and logs and alerts become items and links. The last 30 days of activity (logins, approvals, policy hits,
+  alerts, admin actions, errors, agent failures) become *activity* items, one per day, person, event and target, linked to
+  the person who acted and what they acted on.
 - **Rules** (`src/model/rules*.ts`, `tokenJudge.ts`, `toolJudge.ts`): about a hundred governance rules over the graph.
   A rule that would read an item whose source could not be read this time (*unread*) is not judged: it neither opens nor
   closes a gap, and the console lists it as not judged.
@@ -27,6 +29,10 @@ else from the file the install file points at. They are never printed or stored.
   the same cookies without opening any page. ArgoCD tokens are reused the same way.
 - GETs that write an audit row in XGEN on every read (DB management audit, batch and schedule lists) are never read.
 - Alerts that the collector account's own login sets off are left out of the graph.
+- Activity is read from the admin dashboard's log feed one day at a time and kept in `.live-raw/raw.json` as a rolling
+  30-day window: a past day is read once after it ends, today only for its new rows. The collector account's own logins,
+  the alerts they set off and the errors its reads cause are left out. New activity changes the data but is not listed as
+  a change in the change history (that history is for the governance state).
 
 ## Install folder
 

@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { PICK_ROLES } from './roles.mjs';
 
 const [repo, ref = 'origin/develop', out = `${process.env.AEGIS_HOME ?? '.'}/.live-raw/screens.json`] = process.argv.slice(2);
 if (!repo) {
@@ -64,7 +65,11 @@ for (const f of files.filter((x) => /^features\/[^/]+\/contracts\/screen\.contra
   const apis = new Map();
   els.filter((e) => e.api && typeof e.api.path === 'string').forEach((e) => {
     const k = `${e.api.method ?? 'GET'} ${e.api.path}`;
-    if (!apis.has(k)) apis.set(k, { method: e.api.method ?? 'GET', path: e.api.path, operation: e.api.operation ?? null, action: e.action ?? null, name: e.name ?? null, role: e.role ?? null });
+    const one = { method: e.api.method ?? 'GET', path: e.api.path, operation: e.api.operation ?? null, action: e.action ?? null, name: e.name ?? null, role: e.role ?? null };
+    // 같은 GET 을 고르는 칸(필터 · 검색)과 읽기 요소(새로고침 · 표)가 함께 부르면 읽기 요소의 역할로 둔다: 고르는 칸만 부르는 GET 이 아니라 그 화면의 목록이다.
+    // 쓰기 흐름 속 조회(고른 사용자 이름 불러오기 등)는 목록이 아니다
+    const listRead = one.method === 'GET' && !PICK_ROLES.has(String(one.role ?? '')) && one.action !== 'write';
+    if (!apis.has(k) || (listRead && PICK_ROLES.has(String(apis.get(k).role ?? '')))) apis.set(k, one);
   });
   // 메뉴 위치: 요소들이 가장 많이 쓰는 권한 자원 중 분류표에 있는 것
   const n = new Map();

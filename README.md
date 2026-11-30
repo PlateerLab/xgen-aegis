@@ -21,6 +21,8 @@ rules, policies, and the platform's own health (services, error logs, alerts), l
   that finds a control gap but proposes nothing offers one **Fix it** button.
 - **Diagnose** without reading server logs: error logs and alerts are items in the same ontology, linked to the agents they hit
   and the services they came from.
+- **Trace activity**: the last 30 days of logins, approvals, admin actions, alerts and failures are items too, linked to the
+  person who acted and what they acted on ("who changed role permissions last week?").
 
 There is no hand-written menu or action table. Aegis learns the console's screens from the console:
 

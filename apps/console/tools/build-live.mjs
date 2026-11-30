@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { createServer } from 'vite';
+import { PICK_ROLES } from './roles.mjs';
 
 const HOME = resolve(process.env.AEGIS_HOME ?? '.');
 const rawPath = process.argv[2] ?? resolve(HOME, '.live-raw/raw.json');
@@ -122,12 +123,20 @@ const prev = existsSync(PUB) ? JSON.parse(scrub(readFileSync(PUB, 'utf8'))) : nu
 const judged = R.judge(new W.World(c.objects, c.links));
 const unjudged = new Set(judged.unjudged.map((u) => u.rule));
 const prevGaps = prev ? R.evaluate(new W.World(prev.objects, prev.links)).filter((f) => !unjudged.has(f.rule)).map((f) => f.title) : [];
-const change = A.diffSnapshots(prev, c, raw.readAt, prevGaps, judged.findings.map((f) => f.title));
+// 쌓이는 기록(스키마 history: 활동 기록)은 「바뀐 것」 이력에 세지 않는다(이력은 통제 상태의 변화다). 기록이 늘면 데이터는 바뀐 것으로 본다(대화 그래프 · 공개 파일이 따라가게)
+const hist = new Set(S.OBJECT_TYPES.filter((t) => t.history).map((t) => t.id));
+const histIds = (s) => new Set((s?.objects ?? []).filter((o) => hist.has(o.type)).map((o) => o.id));
+const govOnly = (s, ids) => s && { objects: s.objects.filter((o) => !ids.has(o.id)), links: s.links.filter((x) => !ids.has(x.from) && !ids.has(x.to)) };
+const histSig = (s, ids) => JSON.stringify([(s?.objects ?? []).filter((o) => ids.has(o.id)).map((o) => [o.id, o.title, o.props]), (s?.links ?? []).filter((x) => ids.has(x.from) || ids.has(x.to)).map((x) => [x.type, x.from, x.to])]);
+const [histPrev, histNext] = [histIds(prev), histIds(c)];
+const histChanged = histSig(prev, histPrev) !== histSig(c, histNext);
+const change = A.diffSnapshots(govOnly(prev, histPrev), govOnly(c, histNext), raw.readAt, prevGaps, judged.findings.map((f) => f.title));
 // 화면 목록 항목(scr-)의 이름 · 속성 변경은 이력에 값을 남기지 않는다(화면 목록은 칸 줄이기 방침이 바뀔 수 있고, 지난 값이 공개 이력에 남으면 안 된다)
 change.changed = (change.changed ?? []).filter((x) => !String(x.id).startsWith('scr-'));
 for (const k of ['added', 'removed']) change[k] = (change[k] ?? []).map((x) => (typeof x === 'object' && String(x.id).startsWith('scr-') ? { ...x, title: '화면 목록 항목' } : x));
-const same = prev && A.isEmptyChange(change);
-const changes = same ? prev.changes : [change, ...(prev?.changes ?? [])].slice(0, 60);
+const govSame = prev && A.isEmptyChange(change);
+const same = govSame && !histChanged;
+const changes = govSame ? prev.changes : [change, ...(prev?.changes ?? [])].slice(0, 60);
 // 관리 화면: 제품 화면 계약(tools/scan-screens.mjs → screens.json)의 API 와 원본 키를 읽은 API(raw.urls)를 이어 종류 → 화면을 찾는다.
 // 원본 키가 어떤 종류를 만드는지는 그 키를 빼고 어댑터를 다시 돌려 줄어드는 종류로 안다(키마다 손으로 적지 않는다)
 function screenMenus(screens) {
@@ -187,8 +196,7 @@ function screenMenus(screens) {
   };
   // 고르는 칸(선택 · 필터 · 검색)이 부르는 GET: 그 화면에 표 · 영역 같은 목록이 따로 있으면 고를 거리를 읽는 것이다(목록이 그것뿐이면 그 화면의 목록이다.
   // 제품 계약은 목록 GET 에 검색 칸 · 선택 칸 역할을 붙이기도 한다)
-  const PICK = new Set(['switch', 'checkbox', 'combobox', 'listbox', 'radio', 'radiogroup', 'textbox', 'spinbutton', 'searchbox']);
-  const pickGet = (a) => a.method === 'GET' && PICK.has(String(a.role ?? ''));
+  const pickGet = (a) => a.method === 'GET' && PICK_ROLES.has(String(a.role ?? ''));
   const listed = new Set(screens.filter((x) => x.apis.some((a) => a.method === 'GET' && !pickGet(a))).map((x) => x.id));
   const picks = (a, sid) => pickGet(a) && listed.has(sid);
   const byMenu = new Map();
@@ -340,6 +348,6 @@ writeFileSync(PUB, pub, 'utf8');
 const k = { setting: 0, product: 0, ops: 0 };
 judged.findings.forEach((f) => { k[f.kind] += 1; });
 console.log(`live 오브젝트 ${c.objects.length} 링크 ${c.links.length} | 공백 설정 ${k.setting} · 보강 ${k.product} · 운영 ${k.ops} | 판정 못 한 규칙 ${unjudged.size} | 원본 실패 ${bad.map(([n, s]) => `${n}:${s}`).join(',') || '없음'} | 읽지 않음 ${quiet.length}`);
-console.log(same ? 'SAME' : `CHANGED +${change.added.length} -${change.removed.length} ~${change.changed.length} 링크 +${change.links.added} -${change.links.removed} 공백 열림 ${change.opened.length} 닫힘 ${change.closed.length}`);
+console.log(same ? 'SAME' : govSame ? `CHANGED 활동 기록만 ${histNext.size}` : `CHANGED +${change.added.length} -${change.removed.length} ~${change.changed.length} 링크 +${change.links.added} -${change.links.removed} 공백 열림 ${change.opened.length} 닫힘 ${change.closed.length}`);
 await server.close();
 process.exit(same ? 3 : 0);

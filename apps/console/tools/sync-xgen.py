@@ -618,6 +618,88 @@ with sync_playwright() as p:
             edges = [{"from": (e.get("source") or {}).get("nodeId"), "to": (e.get("target") or {}).get("nodeId"), "port": (e.get("target") or {}).get("portId")}
                      for e in content.get("edges", [])]
             data["definitions"][a["workflow_id"]] = {"nodes": nodes, "edges": edges}
+    # 활동 기록(최근 ACT_DAYS 일): 관리 대시보드 「전체 로그」(로그인 · 결재 · 정책 감지 · 경보 · 관리자 감사 · 오류 · 에이전트 실패 · CLI 실패 · 문의 · 피드백)를
+    # 하루씩 옮겨 가며 읽어 앞 판 위에 쌓는다. 지난 날은 끝난 뒤 한 번 다 읽으면 다시 읽지 않고, 오늘은 주기마다 새 줄만(앞 판에 있는 줄이 나올 때까지) 읽는다.
+    # 창은 하루씩 민다(ACT_DAYS 를 넘은 날은 버린다). 이 API 는 조회만 한다(xgen-core dashboardLogController, 쓰기 없음).
+    # 한 번에 1000줄(쪽 × 크기)까지라, 하루가 넘치면 분류별로 다시 읽고 분류 하나가 넘치면 최근 1000줄만 남긴다(truncated)
+    ACT_DAYS, ACT_PAGE = 30, 100
+    act_url = "/api/dashboard/admin-overview/logs"
+    act_prev = (prev.get("data") or {}).get("activity") or {}
+    act_keep = {str(TODAY - timedelta(days=i)) for i in range(ACT_DAYS)}
+    act_days = {k: v for k, v in (act_prev.get("days") or {}).items() if k in act_keep}
+    # 덧말(detail)은 사람이 쓴 글이 아닌 것만: 관리자 감사의 요청 경로 · 오류의 엔드포인트 · 결재 요청의 행위 이름 · 경보 대상(user:<id> · agent:<id>) · 정책 감지 출처 · 문의 분류.
+    # 결재 처리 메모 · 오류 문장 · 실패 사유 · 접속 IP · CLI 계정은 버린다
+    ACT_EXTRA = {"area", "action", "target_type", "action_type", "action_label", "rule_id", "level", "workflow_id", "provider", "purpose", "superuser", "source", "detected", "rating"}
+
+    def trim_act(x):
+        cat = x.get("category")
+        out = {k: x.get(k) for k in ("id", "category", "event", "status", "severity", "at", "actor", "subject") if x.get(k) not in (None, "")}
+        if x.get("detail") and (cat in ("audit", "error", "alarm", "policy", "support") or x.get("event") == "approval_requested"):
+            out["detail"] = str(x["detail"]).split("?")[0][:200]
+        if cat in ("error", "support"):
+            out.pop("subject", None)  # 오류 문장 · 문의 제목
+        ex = {k: v for k, v in (x.get("extra") or {}).items() if k in ACT_EXTRA and v not in (None, "")}
+        if ex:
+            out["extra"] = ex
+        return out
+
+    def act_read(day, cat="all", known=None):
+        """하루(한 분류)의 줄을 최근부터 쪽 단위로. known 이 있으면 그 id 가 나오는 쪽에서 멈춘다. 읽지 못하면 None"""
+        got, page, first = [], 1, None
+        while True:
+            st, body = fetch(f"{act_url}?date_from={day}&date_to={day}&category={cat}&page={page}&page_size={ACT_PAGE}", "activity")
+            if st != 200 or not isinstance(body, dict) or body.get("failed"):
+                return None
+            first = first or body
+            rows = body.get("items") or []
+            got += rows
+            if not body.get("has_more") or (known and any(r.get("id") in known for r in rows)):
+                return {"items": got, "total": first.get("total"), "counts": {c.get("key"): c.get("count", 0) for c in first.get("categories") or []},
+                        "capped": bool(body.get("capped")) and not body.get("has_more")}
+            page += 1
+
+    def act_full(day):
+        r = act_read(day)
+        if r is None:
+            return None
+        trunc = []
+        if r["capped"]:
+            r["items"] = []
+            for cat, n in r["counts"].items():
+                if not n:
+                    continue
+                one = act_read(day, cat)
+                if one is None:
+                    return None
+                r["items"] += one["items"]
+                if one["capped"]:
+                    trunc.append(cat)
+        return {"items": [trim_act(x) for x in r["items"]], "counts": r["counts"], **({"truncated": trunc} if trunc else {})}
+
+    act_st = 200
+    for i in range(ACT_DAYS):
+        day = str(TODAY - timedelta(days=i))
+        old = act_days.get(day)
+        # 끝난 날(어제 이전)은 끝난 뒤 한 번 읽었으면 그대로 둔다
+        if i >= 1 and old and old.get("final"):
+            continue
+        new = None
+        if i == 0 and old:
+            # 오늘: 새 줄만 읽어 앞 판에 더한다. 더한 수가 서버의 하루 전체 수와 다르면 그날을 다시 다 읽는다
+            r = act_read(day, known={x.get("id") for x in old.get("items") or []})
+            if r is not None:
+                seen = {x.get("id") for x in old["items"]}
+                items = [trim_act(x) for x in r["items"] if x.get("id") not in seen] + old["items"]
+                if len(items) == r["total"] and not old.get("truncated"):
+                    new = {"items": items, "counts": r["counts"]}
+        if new is None:
+            new = act_full(day)
+        if new is None:
+            act_st = 0
+            continue
+        act_days[day] = {**new, "final": i >= 1, "readAt": time.strftime("%Y-%m-%dT%H:%M:%S+09:00")}
+    status["activity"] = act_st
+    data["activity"] = {"days": dict(sorted(act_days.items(), reverse=True)), "windowDays": ACT_DAYS}
     # 인프라 동기화가 쓸 제품 GET(호스트 · GPU · 모델 서빙 · 샌드박스 워커). 그 스크립트는 직접 로그인하지 못해(브라우저 세션 전용) 이 세션으로 1시간에 한 번 읽어 둔다.
     # 목록은 sync-infra 의 PRODUCT_GETS 하나뿐이다(여기서 다시 적지 않는다). 설정 응답은 같은 비밀값 지우기를 거친다
     pinfra = OUT / "product-infra.json"

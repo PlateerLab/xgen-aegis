@@ -10,7 +10,7 @@ export const GROUPS: { id: Group; label: string; col: number; desc: string }[] =
   { id: 'means', label: '실행 수단', col: 2, desc: '도구 묶음 · 샌드박스 · 작업 공간 · 보관본 · 기억 · 예약 · 외부 노출 경로 · 자원 종류' },
   { id: 'asset', label: '자산', col: 2, desc: 'DB · 컬렉션 · API · MCP · SSH · 모델 · 데이터 분류' },
   { id: 'control', label: '통제', col: 3, desc: '결재 · 정책 · 설정 · 토큰 한도 · 인증 키' },
-  { id: 'evidence', label: '기록', col: 4, desc: '결재 문서 · 평가 · 점검 · 이벤트 · 사본 기록 · 토큰 사용량 · 한도 변경' },
+  { id: 'evidence', label: '기록', col: 4, desc: '결재 문서 · 평가 · 점검 · 이벤트 · 사본 기록 · 토큰 사용량 · 한도 변경 · 활동 기록' },
   { id: 'infra', label: '인프라', col: 5, desc: '서버 · GPU · 워크로드 · 모델 서빙 · 네트워크 · 저장소 · 배포 앱' },
 ];
 
@@ -40,6 +40,8 @@ export interface ObjectType {
   props: PropDef[];
   /** 기록형 항목: 짝이 되는 id(에이전트 · 사용자 · 워크로드)가 원본에 있을 때만 링크가 생긴다. 링크 없이 혼자 있어도 정상이다(로그 · 알림 · 화면 목록 줄) */
   standalone?: boolean;
+  /** 쌓이는 기록(활동 기록): 새 줄이 늘면 데이터는 바뀐 것이지만 「바뀐 것」 이력(통제 상태의 변화)에는 세지 않는다 */
+  history?: boolean;
 }
 
 const STAGE = { idle: '개발 중', pending: '결재 진행 중', deployed: '배포됨', rejected: '반려', revoked: '배포 해제', unknown: '미확인' };
@@ -92,6 +94,7 @@ export const TYPE_ALIASES: Record<string, string[]> = {
   ReleaseRecord: ['사본기록'],
   QuotaUsage: ['토큰사용량'],
   ResourceChange: ['한도변경기록', '한도변경'],
+  Activity: ['활동기록', '활동이력', '감사로그', '감사기록', '관리자조작', '로그인기록', '로그인실패', '접속기록', '활동'],
   InfraNode: ['서버', '노드', '인프라'],
   Gpu: ['gpu', '지피유'],
   Workload: ['워크로드', '파드', '워커'],
@@ -702,6 +705,31 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'acknowledged', label: '확인함', type: 'bool', readonly: true },
     ],
   },
+  {
+    id: 'Activity', label: '활동 기록', apiName: 'activity', group: 'evidence', badge: '활동', color: '#475569', standalone: true, history: true,
+    source: '관리 대시보드 전체 로그(최근 30일, 하루씩 쌓음)',
+    desc: '누가 언제 무엇을 했는지: 로그인 · 결재 · 정책 감지 · 경보 · 관리자 조작 · 오류 · 에이전트 실패를 같은 날 · 같은 사람 · 같은 대상끼리 묶은 것. 수집 계정의 로그인 · 그 로그인이 울린 경보 · 그 계정 이름으로 난 시스템 오류는 이 그래프의 읽기가 남긴 것이라 뺍니다',
+    props: [
+      { key: 'day', label: '날짜', type: 'date', readonly: true },
+      { key: 'event', label: '사건', type: 'enum', readonly: true, options: {
+        login: '로그인', logout: '로그아웃', force_logout: '강제 로그아웃', login_failed: '로그인 실패', approval_requested: '결재 요청', approval_approved: '결재 승인',
+        approval_rejected: '결재 반려', policy_blocked: '정책 차단', policy_detected: '정책 감지', alarm: '경보', admin_action: '관리자 조작', system_error: '시스템 오류',
+        agent_failed: '에이전트 실패', cli_failed: 'CLI 실패', question: '문의', feedback: '피드백' } },
+      { key: 'count', label: '건수', type: 'int', readonly: true },
+      { key: 'problems', label: '문제 건수', type: 'int', readonly: true, desc: '실패 · 반려 · 오류 · 경고 수준의 건수' },
+      { key: 'result', label: '결과', type: 'string', readonly: true },
+      { key: 'target', label: '대상', type: 'string', readonly: true },
+      { key: 'action', label: '조작', type: 'string', readonly: true, desc: '관리자 조작의 조작 이름 · 결재 대상 행위 · 경보 규칙 · 감지한 정책' },
+      { key: 'actionKey', label: '조작 키', type: 'string', readonly: true, desc: '관리자 조작의 원본 작업 코드' },
+      { key: 'targetKind', label: '대상 종류', type: 'string', readonly: true },
+      { key: 'area', label: '영역', type: 'string', readonly: true },
+      { key: 'path', label: '요청 경로', type: 'string', readonly: true },
+      { key: 'firstAt', label: '처음 시각', type: 'string', readonly: true },
+      { key: 'lastAt', label: '마지막 시각', type: 'string', readonly: true },
+      { key: 'kind', label: '분류', type: 'enum', readonly: true, options: {
+        access: '접속', approval: '결재', policy: '정책 감지', alarm: '경보', audit: '관리자 감사', error: '시스템 오류', agent: '에이전트 실패', llm_cli: 'CLI 실패', support: '문의', feedback: '피드백' } },
+    ],
+  },
 ];
 
 export const OT =Object.fromEntries(OBJECT_TYPES.map((t) => [t.id, t])) as Record<string, ObjectType>;
@@ -751,7 +779,7 @@ export const ABSTRACT_TYPES: AbstractType[] = [
   { id: 'Credential', label: '자격 · 키', parent: 'Control', desc: '호출자를 증명하는 토큰과 키', links: ['authenticates'] },
   { id: 'Evidence', label: '기록', parent: 'GovObject', desc: '통제가 실제로 적용된 증거' },
   { id: 'ApprovalRecord', label: '결재 기록', parent: 'Evidence', desc: '결재 문서와 그때 확정된 위험 등급' },
-  { id: 'OpsRecord', label: '운영 기록', parent: 'Evidence', desc: '점검 · 정책 이벤트 · 도구 판정 · 사본 · 토큰 사용량 · 한도 변경 기록' },
+  { id: 'OpsRecord', label: '운영 기록', parent: 'Evidence', desc: '점검 · 정책 이벤트 · 도구 판정 · 사본 · 토큰 사용량 · 한도 변경 · 활동 기록' },
   { id: 'Infra', label: '인프라', parent: 'GovObject', desc: '에이전트 · 모델 · 샌드박스가 실제로 실행되는 서버 · 네트워크 · 저장소' },
   { id: 'Compute', label: '연산 자원', parent: 'Infra', desc: '서버 · GPU 와 그 위에서 실행되는 워크로드', links: ['runsOn'] },
   { id: 'ServingGroup', label: '서빙', parent: 'Infra', desc: '모델 호출이 도착하는 주소', links: ['servedBy', 'hostedBy'] },
@@ -774,7 +802,7 @@ export const TYPE_PARENT: Record<string, string> = {
   TokenDepth: 'UsageControl', TokenQuotaPolicy: 'UsageControl', AuthKey: 'Credential',
   ApprovalRequest: 'ApprovalRecord', RiskAssessment: 'ApprovalRecord', Inspection: 'OpsRecord', PolicyEvent: 'OpsRecord', ToolDecision: 'OpsRecord', ReleaseRecord: 'OpsRecord',
   QuotaUsage: 'OpsRecord', ResourceChange: 'OpsRecord',
-  InfraNode: 'Compute', Gpu: 'Compute', Workload: 'Compute', PlatformService: 'Compute', ErrorGroup: 'OpsRecord', AlertIncident: 'OpsRecord', ModelServing: 'ServingGroup', NetPolicy: 'NetworkGroup', NetEntry: 'NetworkGroup', Volume: 'StorageGroup', DeployApp: 'Delivery',
+  InfraNode: 'Compute', Gpu: 'Compute', Workload: 'Compute', PlatformService: 'Compute', ErrorGroup: 'OpsRecord', AlertIncident: 'OpsRecord', Activity: 'OpsRecord', ModelServing: 'ServingGroup', NetPolicy: 'NetworkGroup', NetEntry: 'NetworkGroup', Volume: 'StorageGroup', DeployApp: 'Delivery',
 };
 
 /** 타입의 상위 분류 사슬(가까운 것부터). */
@@ -872,6 +900,8 @@ export const LINK_TYPES: LinkType[] = [
   { id: 'runsAs', label: '워크로드', group: 'structure', from: ['PlatformService'], to: ['Workload'], card: 'N:M', source: '서비스 이름 = 워크로드 이름' },
   { id: 'errorIn', label: '오류 난 에이전트', group: 'uses', from: ['ErrorGroup'], to: ['Agent'], card: 'N:M', source: '로그 metadata.workflow_id' },
   { id: 'alertOn', label: '알림 대상', group: 'governance', from: ['AlertIncident'], to: ['Person', 'Agent'], card: 'N:1', source: '알림 대상 · 워크플로' },
+  { id: 'actedBy', label: '한 사람', group: 'evidence', from: ['Activity'], to: ['Person'], card: 'N:1', source: '전체 로그의 행위자(사용자 아이디 · 이름)' },
+  { id: 'actedOn', label: '활동 대상', group: 'evidence', from: ['Activity'], to: ['Agent', 'Person', 'Role', 'Setting', 'ApprovalRequest'], card: 'N:M', source: '전체 로그의 대상(경보 대상 · 워크플로 · 감사 대상 · 결재 문서)' },
   { id: 'refersTo', label: '가리키는 항목', group: 'uses', from: [], to: ['Agent', 'Person'], card: 'N:M', source: '제품 화면 목록 줄의 에이전트 · 사용자 id', quiet: true },
   { id: 'gap', label: '통제 공백', group: 'gap', from: ['*'], to: ['*'], card: '규칙이 만듦', source: '규칙 판정' },
 ];

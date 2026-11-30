@@ -11,6 +11,7 @@ import { modelCapped } from '../model/rules';
 import { ACTION_TYPES, DEPLOY_LIMIT_MB, NEAR_PCT, OT, fmtValue, registerTypes, type DynamicType } from '../model/schema';
 import { registerContractOps } from '../model/manage';
 import { World, type CaseData, type Link, type Menu, type Obj } from '../model/world';
+import { addActivity } from './activity';
 import { addInfra, brand, type InfraRaw } from './infra';
 import { addIncidents } from './incidents';
 import { addScreenLists } from './screens';
@@ -642,6 +643,9 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   addInfra(raw.infra, { objects, has: (id) => has.has(id), o, l, providerOf, modelKey: (p, m) => modelIdOf(providerOf(p), m.trim()) });
   // 장애 · 로그(플랫폼 서비스 · 오류 묶음 · 장애 알림). 워크로드가 생긴 뒤라 서비스 → 워크로드를 잇는다
   addIncidents(d, { objects, has: (id) => has.has(id), o, l, scrub: (s) => (opt.agentName ? opt.agentName(s) : s), short, collector: raw.collector });
+  // 활동 기록(최근 30일 전체 로그): 사람 · Geny · 역할 · 설정 · 결재 문서가 다 생긴 뒤에 잇는다
+  addActivity(d, { objects, has: (id) => has.has(id), o, l, scrub: (s) => (opt.agentName ? opt.agentName(s) : s), users, roles,
+    agents: d.agents?.workflows ?? [], requests: d.approvalLog?.rows ?? [], collector: raw.collector });
   // 따로 옮기는 어댑터가 없는 제품 관리 화면의 목록 줄(그 화면 이름의 종류). 만든 종류 정의는 스냅숏에 실어 보낸다
   const accounts = new Set<string>(((d.users?.users ?? []) as J[]).flatMap((u) => [u.full_name, u.username, u.email]).filter((x): x is string => typeof x === 'string' && x.trim().length >= 3).map((x) => x.trim()));
   const screenTypes = addScreenLists(d, { o, l, has: (id) => has.has(id), scrub: (s) => (opt.agentName ? opt.agentName(s) : s), short, accounts, named: !opt.mask });
