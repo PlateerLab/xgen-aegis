@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent,
 import { createPortal } from 'react-dom';
 import { downloadChanges, readChangesFile, useManage } from '../custom';
 import {
-  actionOf, applies, describeChange, fieldsOf, gateOf, initialValues, isApplied, opById, opsFor, optionsFor, ownerOf, requestInfo, staleOf,
+  NO_TAB, actionOf, applies, describeChange, fieldsOf, gateOf, initialValues, isApplied, opById, opGroups, opsFor, optionsFor, ownerOf, requestInfo, staleOf, tabOf,
   type ChangeSet, type ChangeState, type Decision, type Field, type FieldValue, type Gate, type OpCtx, type OpDef, type RunResult, type Values, type Via,
 } from '../model/manage';
 import { OT, fmtValue } from '../model/schema';
@@ -17,8 +17,9 @@ const stop = (e: MouseEvent) => e.stopPropagation();
 const ids = (v: FieldValue): string[] => (Array.isArray(v) ? v : typeof v === 'string' && v ? [v] : []);
 const labelOf = (def: OpDef, ctx: OpCtx) => (typeof def.label === 'function' ? def.label(ctx) : def.label);
 const confirmOf = (def: OpDef, ctx: OpCtx) => (typeof def.confirm === 'function' ? def.confirm(ctx) : def.confirm ?? null);
+// 제품 화면: 화면 계약에서 찾은 탭, 어느 화면도 부르지 않는 조치는 「제품 화면에 없는 조치」(메뉴 힌트를 화면처럼 보이지 않는다)
 const refOf = (def: OpDef, v: Values, ctx: OpCtx) => ({
-  menu: typeof def.menu === 'function' ? def.menu(ctx) : def.menu,
+  menu: tabOf(def, ctx) === null ? NO_TAB : typeof def.menu === 'function' ? def.menu(ctx) : def.menu,
   api: typeof def.api === 'function' ? def.api(ctx) : def.api,
   via: typeof def.via === 'function' ? def.via(v, ctx) : def.via,
 });
@@ -351,7 +352,7 @@ const resolveActor = (w: World, target: string | null, actor: string | null | un
 const isDanger = (def: OpDef, ctx: OpCtx) => confirmOf(def, ctx) === 'danger';
 
 /** 조작 버튼 줄. 대상에 낼 수 있는 조작을 버튼으로 낸다. 낼 조작이 없으면 null. */
-export function OpBar({ ont, target, ops, actor, compact, max = 2, moreLabel = '더 보기', onDone }: {
+export function OpBar({ ont, target, ops, actor, compact, max = 2, moreLabel = '더 보기', here, onDone }: {
   ont: Ontology;
   target: string | null;
   ops?: (OpDef | string)[];
@@ -359,6 +360,8 @@ export function OpBar({ ont, target, ops, actor, compact, max = 2, moreLabel = '
   compact?: boolean;
   max?: number;
   moreLabel?: string;
+  /** 지금 보는 제품 화면(메뉴): 그 화면의 조작을 먼저 보인다 */
+  here?: string | null;
   onDone?: (r: RunResult) => void;
 }) {
   const w = ont.world;
@@ -396,10 +399,20 @@ export function OpBar({ ont, target, ops, actor, compact, max = 2, moreLabel = '
     ? ops.map((x) => (typeof x === 'string' ? opById(x) : x)).filter((d): d is OpDef => !!d && applies(d, ctxFor(w, d, target, who)))
     : target ? opsFor(w, target, who) : [];
   if (!defs.length) return op.layer ? <>{op.layer}</> : null;
-  const head = compact ? defs.slice(0, max) : defs;
-  const rest = compact ? defs.slice(max) : [];
+  const cOf = (d: OpDef) => (d.types.includes('*') ? { ...ctx, target: null } : ctx);
+  // 제품 화면(탭)별로 묶는다: 지금 화면 먼저, 제품 화면에 없는 조치는 맨 뒤에 따로
+  const groups = opGroups(defs, cOf, here);
+  const ordered = groups.flatMap((g) => g.defs);
+  const head = compact ? ordered.slice(0, max) : ordered;
+  const rest = compact ? ordered.slice(max) : [];
+  const titled = (list: OpDef[], cls: string, headCls: string) => groups.flatMap((g) => {
+    const xs = g.defs.filter((d) => list.includes(d));
+    if (!xs.length) return [];
+    const title = groups.length > 1 && g.title ? [<span key={`head:${g.menu ?? g.title}`} className={headCls} title={g.menu ?? undefined}>{g.title}</span>] : [];
+    return [...title, ...xs.map((d) => button(d, cls))];
+  });
   const button = (d: OpDef, cls: string) => {
-    const c = d.types.includes('*') ? { ...ctx, target: null } : ctx;
+    const c = cOf(d);
     const why = d.disabled?.(c) ?? null;
     return (
       <span key={d.id} className="mg-op-wrap">
@@ -410,7 +423,7 @@ export function OpBar({ ont, target, ops, actor, compact, max = 2, moreLabel = '
   };
   return (
     <span className={`mg-bar ${compact ? 'compact' : ''}`} onClick={stop} onDoubleClick={stop}>
-      {head.map((d) => button(d, compact ? 'mg-op' : 'btn small mg-op'))}
+      {compact ? head.map((d) => button(d, 'mg-op')) : titled(head, 'btn small mg-op', 'mg-group-head')}
       {rest.length > 0 && (
         <button
           type="button" className="mg-op mg-more" aria-haspopup="menu" aria-expanded={!!menu}
@@ -423,7 +436,7 @@ export function OpBar({ ont, target, ops, actor, compact, max = 2, moreLabel = '
           ref={menuEl} className="mg-menu" role="menu" onMouseDown={stop} onClick={stop}
           style={place ? { left: place.left, top: place.top, maxHeight: place.maxHeight, overflowY: place.maxHeight ? 'auto' : undefined } : { left: menu.x, top: menu.bottom + 4, visibility: 'hidden' }}
         >
-          {rest.map((d) => button(d, 'mg-menu-item'))}
+          {titled(rest, 'mg-menu-item', 'mg-menu-head')}
         </div>,
         document.body,
       )}

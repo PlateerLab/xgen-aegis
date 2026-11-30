@@ -270,18 +270,37 @@ function screenMenus(screens) {
   // 어느 줄인지 계약이 말하지 않으므로, 그 종류의 대표 화면에서만 줄 조작으로 묶고 다른 화면에서는 화면 조작으로 둔다
   const norm = (p) => `${p}`.replace(/\$?\{[^}]*\}|:\w+/g, '{}').replace(/\/+$/, '');
   const sharedBy = new Map();
-  screens.filter((x) => x.scope === 'admin' && x.menu).forEach((x) => new Set(x.apis.filter((a) => a.method !== 'GET').map((a) => `${a.method} ${norm(a.path)}`)).forEach((k) => sharedBy.set(k, (sharedBy.get(k) ?? 0) + 1)));
-  for (const sc of screens.filter((x) => x.scope === 'admin' && x.menu)) {
+  // 조작을 뽑는 화면: 관리 탭 전부와, 데이터가 이어져 메뉴에 실린 사용자 화면(Agent 제작 > Agent 목록 등. 공유 · 앱 공개처럼 주인이 거기서 한다)
+  const acting = screens.filter((x) => x.menu && (x.scope === 'admin' || byMenu.has(x.menu.join(' > '))));
+  acting.forEach((x) => new Set(x.apis.filter((a) => a.method !== 'GET' && a.action !== 'read').map((a) => `${a.method} ${norm(a.path)}`)).forEach((k) => sharedBy.set(k, (sharedBy.get(k) ?? 0) + 1)));
+  for (const sc of acting) {
     const m = byMenu.get(sc.menu.join(' > '));
     const seenKey = new Set((m.actions ?? []).map((a) => `${a.method} ${a.path}`));
     const labels = new Set((m.actions ?? []).map((a) => a.label));
-    for (const a of sc.apis.filter((x) => x.method !== 'GET')) {
+    // 쓰기 메서드라도 계약이 읽기라고 적은 요소(미리보기 조회 등)는 조작이 아니다
+    for (const a of sc.apis.filter((x) => x.method !== 'GET' && x.action !== 'read')) {
       const key = `${a.method} ${a.path}`;
       if (seenKey.has(key)) continue;
       seenKey.add(key);
       const hasParam = segs(a.path).some(param);
       let types = hasParam ? (m.types ?? []).filter((t) => makes(t).some((k) => kin(a.path, raw.urls[k]))) : [];
-      if (types.length && (sharedBy.get(`${a.method} ${norm(a.path)}`) ?? 0) > 1) types = types.filter((t) => (m.primary ?? []).includes(t));
+      // 줄 조작의 대상: 그 단추가 놓인 보기(또는 그 보기를 여는 요소의 보기)에서 우리가 읽은 목록 GET 가운데 조작 경로와 가장 가까운 목록의 줄이다.
+      // 가깝다: 목록 경로가 조작 경로의 앞부분 그대로(…/sandboxes → …/sandboxes/pods/{pod}) 인 것 중 가장 긴 것, 없으면 앞부분이 가장 많이 같은 것(경로 변수는 같은 마디로 보지 않는다).
+      // 같은 탭의 옆 목록(보관본 · 서버) 단추가 다른 종류의 줄에 붙지 않게. 대상이 없으면 그 화면의 화면 조작으로 남는다. 보기를 모르는 옛 화면 목록은 그대로
+      if (types.length && a.views?.length) {
+        const read = sc.apis.filter((x) => x.method === 'GET' && (x.views ?? []).some((v) => a.views.includes(v)) && Object.values(raw.urls).some((u) => hit(x.path, u)));
+        const same = (p, q) => { const x = segs(p), y = segs(q); let n = 0; while (n < Math.min(x.length, y.length) && x[n] === y[n] && !param(x[n])) n++; return n; };
+        const under = read.filter((g) => same(g.path, a.path) === segs(g.path).length);
+        const pool = under.length ? under : read;
+        const best = Math.max(0, ...pool.map((g) => same(g.path, a.path)));
+        const near = pool.filter((g) => same(g.path, a.path) === best);
+        const madeBy = (g) => types.filter((t) => makes(t).some((k) => hit(g.path, raw.urls[k]))).join(',');
+        // 앞부분 그대로인 목록이 없고, 가장 가까운 목록이 여럿인데 서로 다른 종류를 보이면 어느 줄인지 정할 수 없다(화면 조작으로)
+        types = !under.length && new Set(near.map(madeBy)).size > 1 ? [] : types.filter((t) => makes(t).some((k) => near.some((g) => hit(g.path, raw.urls[k]))));
+      } else if (types.length && (sharedBy.get(`${a.method} ${norm(a.path)}`) ?? 0) > 1) {
+        // 보기를 모르는 화면: 여러 화면이 같이 쓰는 API 는 그 화면의 대표 종류에만 줄 조작으로
+        types = types.filter((t) => (m.primary ?? []).includes(t));
+      }
       // 뿌리 원본(에이전트 목록처럼 여러 종류를 함께 생기게 하는 원본) 때문에 여러 종류에 걸리면: 종류의 API 이름이 조작 이름 · 경로에 든 종류로 좁히고,
       // 없으면 그 경로의 원본이 가장 많이 만드는 종류 하나
       if (types.length > 1) {

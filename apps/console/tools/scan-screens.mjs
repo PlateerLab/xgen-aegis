@@ -62,14 +62,24 @@ for (const f of files.filter((x) => /^features\/[^/]+\/contracts\/screen\.contra
   // 화면 주소: 계약 머리 주석에 적힌 것(「(/admin?view=…)」), 없으면 기능 id
   const route = /\((\/(?:admin|main)\?view=[\w-]+)\)/.exec(src)?.[1] ?? `/${feature.startsWith('main-') ? 'main' : 'admin'}?view=${c.featureId ?? feature}`;
   const els = walk(c, (o) => 'uiId' in o);
+  // 요소가 놓인 보기(view: 탭 · 표 · 상세 창)와, 그 보기를 여는 요소의 보기(revealBy 가 가리키는 요소). 줄 조작이 어느 목록의 줄에 붙는지 build-live 가 이것으로 가른다
+  const viewOf = new Map(els.filter((e) => typeof e.view === 'string').map((e) => [e.uiId, e.view]));
+  const openers = new Map();
+  els.filter((e) => typeof e.view === 'string' && Array.isArray(e.revealBy)).forEach((e) => e.revealBy.forEach((u) => {
+    const v = viewOf.get(u);
+    if (v && v !== e.view) openers.set(e.view, new Set([...(openers.get(e.view) ?? []), v]));
+  }));
+  const reach = (v) => (typeof v === 'string' ? [v, ...(openers.get(v) ?? [])] : []);
   const apis = new Map();
   els.filter((e) => e.api && typeof e.api.path === 'string').forEach((e) => {
     const k = `${e.api.method ?? 'GET'} ${e.api.path}`;
-    const one = { method: e.api.method ?? 'GET', path: e.api.path, operation: e.api.operation ?? null, action: e.action ?? null, name: e.name ?? null, role: e.role ?? null };
+    const views = [...new Set([...(apis.get(k)?.views ?? []), ...reach(e.view)])];
+    const one = { method: e.api.method ?? 'GET', path: e.api.path, operation: e.api.operation ?? null, action: e.action ?? null, name: e.name ?? null, role: e.role ?? null, views };
     // 같은 GET 을 고르는 칸(필터 · 검색)과 읽기 요소(새로고침 · 표)가 함께 부르면 읽기 요소의 역할로 둔다: 고르는 칸만 부르는 GET 이 아니라 그 화면의 목록이다.
     // 쓰기 흐름 속 조회(고른 사용자 이름 불러오기 등)는 목록이 아니다
     const listRead = one.method === 'GET' && !PICK_ROLES.has(String(one.role ?? '')) && one.action !== 'write';
     if (!apis.has(k) || (listRead && PICK_ROLES.has(String(apis.get(k).role ?? '')))) apis.set(k, one);
+    else apis.get(k).views = views;
   });
   // 메뉴 위치: 요소들이 가장 많이 쓰는 권한 자원 중 분류표에 있는 것
   const n = new Map();

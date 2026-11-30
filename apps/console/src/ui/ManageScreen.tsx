@@ -182,7 +182,7 @@ export function ManageScreen({ ont, req, onClose, onSelect, onDetail, onDone }: 
                     <td className={`num ${gapsOf.get(o.id) ? '' : 'muted'}`}>{gapsOf.get(o.id) ?? 0}</td>
                     <td className="ms-act" onClick={(e) => e.stopPropagation()}>
                       {auto ? <OpButton key={`${req.id}:${auto}`} ont={ont} op={auto} target={o.id} preset={req.preset} className="mg-op ms-auto" auto ask onDone={onDone} /> : null}
-                      <OpBar ont={ont} target={o.id} compact max={0} moreLabel="조작" onDone={onDone} />
+                      <OpBar ont={ont} target={o.id} compact max={0} moreLabel="조작" here={req.menu} onDone={onDone} />
                     </td>
                   </tr>
                 );

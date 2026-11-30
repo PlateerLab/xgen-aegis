@@ -8,7 +8,7 @@ import { ask, examples, searchObjects, type Answer, type AnswerRow } from '../mo
 import { agentGaps } from '../model/lineage';
 import type { Ontology } from '../useOntology';
 import { DecideBar, OpButton, opLabel } from './ManageKit';
-import { fieldsOf, initialValues, opById, opsFor, optionsFor, ownerOf, presetFor, type RunResult, type Values } from '../model/manage';
+import { fieldsOf, initialValues, opById, opGroups, opsFor, optionsFor, ownerOf, presetFor, type OpDef, type RunResult, type Values } from '../model/manage';
 import { useManage } from '../custom';
 import type { ScreenOpen } from './ManageScreen';
 import './chat.css';
@@ -721,9 +721,18 @@ ${more}` : rule.text) : g.answer;
               {m.engine && <div className="chat-engine">{m.engine}</div>}
               {m.ops && w.has(m.ops.target) && (
                 <div className="chat-ops">
-                  {m.ops.ids.map((id) => (
-                    <OpButton key={id} ont={ont} op={id} target={m.ops!.target} className="chat-op" auto={m.ops!.auto === id && !autoUsed.has(m.id)} onAuto={() => autoUsed.add(m.id)} onDone={afterOp} />
-                  ))}
+                  {(() => {
+                    // 제품 화면(탭)별로 묶어 보인다. 제품 화면에 없는 조치는 맨 뒤에 따로
+                    const t = w.get(m.ops!.target) ?? null;
+                    const defs = m.ops!.ids.map(opById).filter((d): d is OpDef => !!d);
+                    const groups = opGroups(defs, (d) => ({ w, target: d.types.includes('*') ? null : t, actor: null }));
+                    return groups.flatMap((g) => [
+                      ...(groups.length > 1 && g.title ? [<div key={`head:${g.menu ?? g.title}`} className="chat-ops-head" title={g.menu ?? undefined}>{g.title}</div>] : []),
+                      ...g.defs.map((d) => (
+                        <OpButton key={d.id} ont={ont} op={d.id} target={m.ops!.target} className="chat-op" auto={m.ops!.auto === d.id && !autoUsed.has(m.id)} onAuto={() => autoUsed.add(m.id)} onDone={afterOp} />
+                      )),
+                    ]);
+                  })()}
                 </div>
               )}
               {m.examples && (

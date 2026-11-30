@@ -54,12 +54,14 @@ try {
         }));
       } catch { return []; }
     };
-    const ops = M.opsFor(w, o.id).map((d) => ({ op: d.id, label: typeof d.label === 'function' ? d.label(ctx) : d.label, fields: fieldsFor(d, ctx) }));
+    // 조작의 제품 화면(탭): 그 API 를 부르는 관리 화면 메뉴, 없으면 「제품 화면에 없는 조치」(화면 계약을 모르면 싣지 않는다)
+    const tabFor = (d, c) => { const t = M.tabOf(d, c); return t === undefined ? {} : { tab: t ?? M.NO_TAB }; };
+    const ops = M.opsFor(w, o.id).map((d) => ({ op: d.id, label: typeof d.label === 'function' ? d.label(ctx) : d.label, ...tabFor(d, ctx), fields: fieldsFor(d, ctx) }));
     // 바로 가기 조작(대상 없이 여는 「새 정책」 등. 화면은 이 항목으로 채워 연다)
     for (const d of (M.SHORTCUTS[o.type] ?? []).map(M.opById).filter(Boolean)) {
       if (ops.some((x) => x.op === d.id)) continue;
       const c = { w, target: null, actor: ctx.actor };
-      ops.push({ op: d.id, label: typeof d.label === 'function' ? d.label(c) : d.label, shortcut: true, fields: fieldsFor(d, c) });
+      ops.push({ op: d.id, label: typeof d.label === 'function' ? d.label(c) : d.label, shortcut: true, ...tabFor(d, c), fields: fieldsFor(d, c) });
     }
     // 통제 공백 수: 화면과 같은 기준(에이전트는 구성 포함)
     const gaps = o.type === 'Agent' ? L.agentGaps(w, findings, o.id).length : findings.filter((f) => f.affected.includes(o.id) || f.anchor === o.id).length;

@@ -53,6 +53,7 @@ body.resizing canvas { pointer-events: none; }
 .chat-fold { font-size: 16px; line-height: 1; }
 /* 대화 안의 조치 단추 */
 .chat-ops { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chat-ops-head { flex-basis: 100%; margin-top: 2px; font-size: 11px; font-weight: 700; color: var(--gray-500); }
 .chat-op { border: 1px solid #bac8ff; background: #f5f7ff; color: #3b5bdb; border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
 .chat-op:hover:not(:disabled) { background: #e7ecff; }
 .chat-op:disabled { color: var(--gray-400); border-color: var(--gray-200); background: #fff; cursor: not-allowed; }

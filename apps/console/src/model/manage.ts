@@ -91,6 +91,9 @@ export interface OpDef {
   via: Via | ((v: Values, ctx: OpCtx) => Via);
   /** 온톨로지를 바꾸지 않고 기록만 남는 조작(키 재발급 · 반입 요청). */
   recordOnly?: boolean;
+  /** 이 조작의 API 를 실제로 부르는 제품 관리 화면(탭) 메뉴. 화면 계약에서 찾는다(registerContractOps).
+   *  null 은 제품 화면에 없는 조치(어느 화면도 부르지 않는 API · 제품에 없는 조치), undefined 는 화면 계약을 모름(제품 예시 데이터) */
+  tab?: string | null | ((ctx: OpCtx) => string);
 }
 
 // ── 메뉴 · 공통 값 ──
@@ -157,6 +160,9 @@ const num = (v: unknown): number => (typeof v === 'number' ? v : typeof v === 's
 const isCount = (n: number) => Number.isInteger(n) && n >= 0;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const optionsOf = (type: string, key: string): Record<string, string> => OT[type]?.props.find((p) => p.key === key)?.options ?? {};
+/** 자원 종류 → 제품 화면(Agent 자원 관리)의 「비활성 자원 정리」 경로 마디 */
+const ORPHAN_PATH: Record<string, string> = { 'rk-session': 'agents', 'rk-sandbox': 'sandboxes', 'rk-workspace': 'workspaces' };
+
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 /** 받침에 따라 조사를 고른다(한글이 아니면 둘 다 적는다). */
 const josa = (word: string, a: string, b: string) => {
@@ -1380,7 +1386,7 @@ export const OPS: OpDef[] = [
       return `${tgt(c).title}의 파일을 삭제합니다.${held ? ` 보류 파일 ${held.toLocaleString('ko-KR')}개가 있습니다.` : ''}`;
     },
     build: (_v, c) => ({ ops: [set(tgt(c).id, 'usedMB', 0), set(tgt(c).id, 'files', 0), set(tgt(c).id, 'heldFiles', 0)], summary: `사용량 ${fmtMB(tgt(c).props.usedMB)} → 0 MB · 파일 ${Number(tgt(c).props.files ?? 0).toLocaleString('ko-KR')}개 삭제` }),
-    action: 'resource.purge', menu: MENU.RES, api: 'DELETE /api/agentflow/geny-resources/workspaces/{workflow_id}', via: 'admin',
+    action: 'resource.purge', menu: MENU.RES, api: 'POST /api/agentflow/geny-resources/workspaces/purge/stream?workflow_id={workflow_id}', via: 'admin',
   },
   {
     id: 'res.orphans.purge', area: 'resource', types: ['ResourceKind'], label: '비활성 자원 정리', confirm: 'danger', when: (c) => Number(c.target?.props.orphanCount) > 0,
@@ -1390,7 +1396,9 @@ export const OPS: OpDef[] = [
       const n = Number(o.props.orphanCount);
       return { ops: [...(typeof o.props.count === 'number' ? [set(o.id, 'count', Math.max(0, o.props.count - n))] : []), set(o.id, 'orphanCount', 0)], summary: `주인 없는 건수 ${n.toLocaleString('ko-KR')}건 → 0건` };
     },
-    action: 'resource.purge', menu: MENU.RES, api: 'POST /api/agentflow/geny-resources/{agents·sandboxes·workspaces}/orphans/purge/stream', via: 'admin',
+    action: 'resource.purge', menu: MENU.RES, via: 'admin',
+    // 자원 종류마다 제품 화면(Agent 자원 관리)의 「비활성 자원 정리」 단추가 부르는 경로
+    api: (c) => (c.target && ORPHAN_PATH[c.target.id] ? [ORPHAN_PATH[c.target.id]] : Object.values(ORPHAN_PATH)).map((x) => `POST /api/agentflow/geny-resources/${x}/orphans/purge/stream`).join(' · '),
   },
   choose('runner.mode', 'resource', 'Sandbox', 'mode', '운영 방식 변경', { menu: MENU.SB, api: '환경 변수 SANDBOX_ROLE', via: 'deploy' }, {
     build: (v, c) => {
@@ -1857,24 +1865,43 @@ export function registerContractOps(menus: { menu: string; types?: string[]; pri
       }
     });
   }
-  // 손 조작이 이미 부르는 API(메서드 + 경로, 경로 변수 이름은 보지 않음) → 그 조작이 다루는 종류
-  const apiKey = (x: string) => x.trim().replace(/\$?\{[^}]*\}|:\w+/g, '{}').replace(/\/+$/, '');
+  // 손 조작이 이미 부르는 API(메서드 + 경로, 경로 변수 이름 · 쿼리 · 덧말은 보지 않음) → 그 조작이 다루는 종류.
+  // 한 조작이 API 를 여럿 부르면 「 · 」 로 이어 적는다
+  const apiKey = (x: string) => x.trim().replace(/\([^)]*\)/g, '').replace(/\?.*$/, '').replace(/\$?\{[^}]*\}|:\w+/g, '{}').replace(/\/+$/, '');
   const covered = new Map<string, Set<string>>();
   // 대상에 따라 API 가 정해지는 손 조작(설정 키마다 경로가 다른 「값 변경」 등)은 속성 값을 자리표시({속성})로 둔 대상으로 펼쳐 본다
   const placeholder = (type: string) => ({ id: '{id}', type, title: '{title}', props: new Proxy({}, { get: (_, k) => (typeof k === 'string' ? `{${k}}` : undefined) }) }) as unknown as Obj;
-  OPS.filter((d) => d.area !== 'screen').forEach((d) => {
-    d.types.forEach((t) => {
-      let api: string | undefined;
-      try {
-        api = typeof d.api === 'string' ? d.api : d.api({ w: null as unknown as World, target: placeholder(t), actor: null });
-      } catch {
-        api = undefined;
+  const apisOf = (d: OpDef, t: string): string[] => {
+    let api: string | undefined;
+    try {
+      api = typeof d.api === 'string' ? d.api : d.api({ w: null as unknown as World, target: placeholder(t), actor: null });
+    } catch {
+      api = undefined;
+    }
+    return typeof api === 'string' ? api.split(' · ').filter((x) => /^[A-Z]+ \//.test(x.trim())).map(apiKey) : [];
+  };
+  const hand = OPS.filter((d) => d.area !== 'screen');
+  hand.forEach((d) => d.types.forEach((t) => apisOf(d, t).forEach((k) => covered.set(k, new Set([...(covered.get(k) ?? []), t])))));
+  // 손 조작의 제품 화면(탭): 그 API 를 화면 계약의 어느 관리 화면이 부르는가. 여러 화면이면 메뉴 힌트와 같은 화면 → 그 종류의 대표 화면 → 처음 화면.
+  // 대상마다 화면이 다른 조작(설정 키마다 자기 화면)은 대상의 화면이 탭이다. 어느 화면도 부르지 않으면 제품 화면에 없는 조치(null)
+  if (menus.length) {
+    const screensOf = new Map<string, typeof menus>();
+    menus.forEach((m) => (m.actions ?? []).forEach((a) => {
+      const k = apiKey(`${a.method} ${a.path}`);
+      if (!(screensOf.get(k) ?? []).includes(m)) screensOf.set(k, [...(screensOf.get(k) ?? []), m]);
+    }));
+    hand.forEach((d) => {
+      const ts = d.types.filter((t) => t !== '*');
+      const hits = [...new Set((ts.length ? ts : ['*']).flatMap((t) => apisOf(d, t)).flatMap((k) => screensOf.get(k) ?? []))];
+      if (!hits.length) d.tab = null;
+      else if (typeof d.menu === 'function') d.tab = d.menu;
+      else {
+        const pick = hits.find((m) => m.menu === d.menu) ?? hits.find((m) => ts.some((t) => m.primary?.includes(t))) ?? hits[0];
+        d.tab = pick.menu;
+        d.menu = pick.menu;
       }
-      if (typeof api !== 'string' || !/^[A-Z]+ \//.test(api)) return;
-      const k = apiKey(api);
-      covered.set(k, new Set([...(covered.get(k) ?? []), t]));
     });
-  });
+  }
   for (const m of menus) {
     for (let a of m.actions ?? []) {
       if (OPS.some((d) => d.id === a.id)) continue;
@@ -1905,12 +1932,34 @@ export function registerContractOps(menus: { menu: string; types?: string[]; pri
             summary: `${a.label}${shown} · ${a.method} ${fillPath(a.path, o ?? null)} (모의, 제품에 보내지 않음)`,
           };
         },
-        menu: m.menu, api: `${a.method} ${a.path}`, via: 'admin', recordOnly: !changes,
+        menu: m.menu, tab: m.menu, api: `${a.method} ${a.path}`, via: 'admin', recordOnly: !changes,
       };
       OPS.push(def);
       OP_BY_ID.set(def.id, def);
     }
   }
+}
+
+/** 조작의 제품 화면(탭). null 은 제품 화면에 없는 조치, undefined 는 화면 계약을 모름(제품 예시 데이터). */
+export function tabOf(d: OpDef, ctx: OpCtx): string | null | undefined {
+  return typeof d.tab === 'function' ? d.tab(ctx) : d.tab;
+}
+
+export const NO_TAB = '제품 화면에 없는 조치';
+
+/** 조작을 제품 화면(탭)별로 묶는다: 지금 보는 화면(here) 먼저, 그다음 제품 메뉴 순서, 제품 화면에 없는 조치는 맨 뒤(섞지 않는다).
+ *  title 은 화면 이름(메뉴의 마지막 마디), menu 는 메뉴 전체. 화면 계약을 모르면 묶지 않고 한 묶음 */
+export function opGroups(defs: OpDef[], ctxOf: (d: OpDef) => OpCtx, here?: string | null): { title: string; menu: string | null; defs: OpDef[] }[] {
+  const order = new Map(LIVE_MENUS.map((m, i) => [m.menu, i]));
+  const by = new Map<string, { title: string; menu: string | null; defs: OpDef[] }>();
+  for (const d of defs) {
+    const t = tabOf(d, ctxOf(d));
+    const k = t === undefined ? '' : t === null ? '\0none' : t;
+    if (!by.has(k)) by.set(k, { title: t === undefined ? '' : t === null ? NO_TAB : pageOf(t), menu: t ?? null, defs: [] });
+    by.get(k)!.defs.push(d);
+  }
+  const rank = (k: string) => (k === '\0none' ? 1e9 : k === '' ? -2 : k === here ? -1 : order.get(k) ?? 1e8);
+  return [...by.entries()].sort((a, b) => rank(a[0]) - rank(b[0])).map(([, g]) => g);
 }
 
 /** 그 Object 에 낼 조작(대상 타입 일치 + 조건). */
