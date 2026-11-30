@@ -1,7 +1,7 @@
 // 관리 조작 공용 부품: 조작 버튼 · 입력 창 · 확인 창 · 결재 판정 줄 · 변경 목록 · 결재함.
 // 전부 저장소(useManage)를 쓰고, 부르는 쪽은 온톨로지와 대상만 넘긴다. 변경은 브라우저에만 저장된다.
 
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { downloadChanges, readChangesFile, useManage } from '../custom';
 import {
@@ -364,13 +364,32 @@ export function OpBar({ ont, target, ops, actor, compact, max = 2, moreLabel = '
   const w = ont.world;
   const who = resolveActor(w, target, actor);
   const op = useOp(ont, target, who, onDone);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  // 더 보기 메뉴: 연 단추의 자리(top · bottom · left). 메뉴 자리는 그린 뒤 실제 크기를 재서 정한다
+  const [menu, setMenu] = useState<{ x: number; top: number; bottom: number } | null>(null);
+  const [place, setPlace] = useState<{ left: number; top: number; maxHeight?: number } | null>(null);
+  const menuEl = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
+    // 메뉴 안을 굴리는 것은 닫지 않는다(조작이 많으면 메뉴가 스크롤된다)
+    const scrolled = (e: Event) => { if (!menuEl.current?.contains(e.target as Node)) setMenu(null); };
     window.addEventListener('mousedown', close);
-    window.addEventListener('scroll', close, true);
-    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('scroll', close, true); };
+    window.addEventListener('scroll', scrolled, true);
+    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('scroll', scrolled, true); };
+  }, [menu]);
+  // 단추 아래에 들어가면 아래, 아니면 위, 둘 다 모자라면 넓은 쪽에 붙이고 그 높이 안에서 스크롤(화면 밖으로 잘리지 않게)
+  useLayoutEffect(() => {
+    if (!menu || !menuEl.current) { setPlace(null); return; }
+    const m = 8, gap = 4;
+    const h = menuEl.current.scrollHeight;
+    const wd = menuEl.current.offsetWidth;
+    const below = window.innerHeight - menu.bottom - gap - m;
+    const above = menu.top - gap - m;
+    const left = Math.max(m, Math.min(menu.x, window.innerWidth - wd - m));
+    if (h <= below) setPlace({ left, top: menu.bottom + gap });
+    else if (h <= above) setPlace({ left, top: menu.top - gap - h });
+    else if (below >= above) setPlace({ left, top: menu.bottom + gap, maxHeight: below });
+    else setPlace({ left, top: m, maxHeight: above });
   }, [menu]);
   const ctx: OpCtx = { w, target: target ? w.get(target) ?? null : null, actor: who };
   const defs = ops
@@ -396,11 +415,14 @@ export function OpBar({ ont, target, ops, actor, compact, max = 2, moreLabel = '
         <button
           type="button" className="mg-op mg-more" aria-haspopup="menu" aria-expanded={!!menu}
           onMouseDown={stop}
-          onClick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setMenu(menu ? null : { x: Math.max(8, Math.min(r.left, window.innerWidth - 200)), y: r.bottom + 4 }); }}
+          onClick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setMenu(menu ? null : { x: r.left, top: r.top, bottom: r.bottom }); }}
         >{moreLabel}</button>
       )}
       {menu && createPortal(
-        <div className="mg-menu" role="menu" style={{ left: menu.x, top: Math.min(menu.y, window.innerHeight - rest.length * 32 - 16) }} onMouseDown={stop} onClick={stop}>
+        <div
+          ref={menuEl} className="mg-menu" role="menu" onMouseDown={stop} onClick={stop}
+          style={place ? { left: place.left, top: place.top, maxHeight: place.maxHeight, overflowY: place.maxHeight ? 'auto' : undefined } : { left: menu.x, top: menu.bottom + 4, visibility: 'hidden' }}
+        >
           {rest.map((d) => button(d, 'mg-menu-item'))}
         </div>,
         document.body,
