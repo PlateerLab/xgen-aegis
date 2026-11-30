@@ -438,14 +438,32 @@ with sync_playwright() as p:
         b.close()
         sys.exit(1)
 
+    # 앞 판(읽은 경로 · 실패한 읽기 · 사용량 통계를 이어 쓴다)
+    try:
+        prev = json.loads((OUT / "raw.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        prev = {}
+    # 실패한 읽기는 한동안 다시 부르지 않는다: 부를 때마다 제품 오류 로그에 한 줄씩 남는다. 그동안 그 원본의 상태는 실패 그대로(미연결).
+    # 요청이 틀린 것(4xx: 없는 경로 · 빠진 인자)은 하루, 서버 오류(5xx)는 1시간. 인증 · 호출 한도(401 · 403 · 408 · 429)는 일시적이라 막지 않는다
+    bad_for = lambda st: 3600 if st >= 500 else 86400  # noqa: E731
+    bad_paths = {p: v for p, v in (prev.get("badPaths") or {}).items() if time.time() - v.get("at", 0) < bad_for(v.get("status", 500))}
+
+    def bad(path, st):
+        if isinstance(st, int) and st >= 400 and st not in (401, 403, 408, 429):
+            bad_paths[path.split("?")[0]] = {"status": st, "at": time.time()}
+
     for i, (k, u) in enumerate(FIXED.items()):
         if i == 0:
             status[k], body = st0, body0
+        elif k not in PAGED and u.split("?")[0] in bad_paths:
+            urls.setdefault(k, u.split("?")[0])
+            status[k], body = bad_paths[u.split("?")[0]]["status"], None
         elif k in PAGED:
             urls.setdefault(k, urlparse(u).path)
             status[k], body = paged(u, PAGED[k])
         else:
             status[k], body = fetch(u, k)
+            bad(u, status[k])
         data[k] = trimmed(k, body) if body is not None and k in TRIM else body
     # 비밀값은 값을 버리고 있는지만 남긴다: 설정, 배포 키
     if data.get("config"):
@@ -466,18 +484,25 @@ with sync_playwright() as p:
             break
         off += 200
     status["approvalLog"], data["approvalLog"] = st, {"rows": rows, "total": total if total is not None else len(rows)}
-    # 제품 관리 화면 목록(따로 옮기는 어댑터가 없는 화면). 이미 읽는 경로는 건너뛴다
+    # 제품 관리 화면 목록(따로 옮기는 어댑터가 없는 화면). 이미 읽는 경로는 건너뛴다.
+    # 후보를 차례로 부르면 필수 인자가 없는 후보(422) · 없는 경로(404)가 주기마다 제품 오류 로그에 한 줄씩 남는다:
+    # 앞 판에 읽힌 경로를 먼저 부르고, 실패한 후보는 하루 동안 다시 부르지 않는다(위 bad_paths)
     for sc in screen_lists(set(urls.values())):
         k = f"screen:{sc['id']}"
         if sc.get("quiet"):
             status[k] = "quiet"
             continue
-        # 목록 후보를 차례로(필수 인자가 있어 422 · 없어진 경로 404 면 다음 후보)
-        for path in sc["paths"]:
+        good = (prev.get("urls") or {}).get(k) if (prev.get("status") or {}).get(k) == 200 else None
+        body = None
+        for path in sorted(sc["paths"], key=lambda p: p != good):
             urls.pop(k, None)
+            if path in bad_paths:
+                urls[k], status[k] = path, bad_paths[path]["status"]
+                continue
             status[k], body = fetch(path + ("&" if "?" in path else "?") + f"page=1&page_size={SCREEN_ROWS}&limit={SCREEN_ROWS}", k)
             if body is not None:
                 break
+            bad(path, status[k])
         if body is not None:
             try:
                 data[k] = {"title": sc["title"], "menu": sc["menu"], "writes": sc["writes"], **trim_screen(body)}
@@ -526,10 +551,6 @@ with sync_playwright() as p:
     status["tokenPolicyMembers"] = next((c for c in codes if c != 200), 200)
     # 사용량 통계(90일 집계)는 1시간에 한 번만 다시 읽는다. 그 사이에는 앞 판의 값을 그대로 옮긴다(10분 주기마다 집계 조회를 반복하지 않는다)
     USAGE_KEYS = ("executionStats", "failureStats", "tokenUsage")
-    try:
-        prev = json.loads((OUT / "raw.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        prev = {}
     usage_at = prev.get("usageReadAt") or 0
     reuse = time.time() - usage_at < 3600 and all(k in (prev.get("data") or {}) for k in USAGE_KEYS)
     # 실행 통계(90일): 요약 · 일별 · 실행 상위(서버 상한 50개) · 상태 · 실행 방식. 워크플로 이름은 버리고 식별자만 남긴다
@@ -723,7 +744,7 @@ with sync_playwright() as p:
 me = next((u.get("id") for u in (data.get("users") or {}).get("users", []) if str(u.get("email") or "").lower() == EMAIL.lower()), None)
 collector = {"user_id": me, "loginAlertRules": INSTALL.get("loginAlertRules") or [], "loggedInAt": logged_in_at}
 raw = {"readAt": time.strftime("%Y-%m-%dT%H:%M:%S+09:00"), "usageReadAt": usage_at, "base": BASE, "install": INSTALL.get("name"), "collector": collector,
-       "status": status, "urls": urls, "data": data}
+       "status": status, "urls": urls, "badPaths": bad_paths, "data": data}
 (OUT / "raw.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
 for k, s in status.items():
     print(f"{k:20s} {s}")
