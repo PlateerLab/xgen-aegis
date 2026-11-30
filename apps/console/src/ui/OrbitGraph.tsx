@@ -4,7 +4,7 @@
 // 이동하는 빛, 시점이다. 항목에 올리면 공전이 느려지고, 고르면 그 항목이 앞 가운데로 오도록 시점이 이동한다.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Group } from '../model/schema';
+import { OT, type Group } from '../model/schema';
 import { GROUP_LABEL, type VLink, type VNode } from './graphData';
 import './orbit.css';
 
@@ -96,7 +96,8 @@ function glow(color: string): HTMLCanvasElement {
   return c;
 }
 
-interface Body { n: VNode; ring: number; a: number; r: number; y: number; base: P3; size: number }
+// hist: 쌓이는 기록(스키마 history: 활동 기록). 평소에는 그리지 않고 강조 범위(고른 항목 · 이웃 · 대화의 답)에 들 때만 그린다
+interface Body { n: VNode; ring: number; a: number; r: number; y: number; base: P3; size: number; hist: boolean }
 
 export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, onSelect, flash = null }: OrbitProps) {
   // 시점 · 확대 · 공전 위치: 새 데이터로 장면을 다시 만들어도 이어 간다(처음 한 번만 멀리서 다가온다)
@@ -131,14 +132,16 @@ export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, 
       const k = (i + 0.5) / core.length;
       const phi = Math.acos(1 - 2 * k);
       const th = Math.PI * (1 + Math.sqrt(5)) * i;
-      bodies.push({ n, ring: -1, a: 0, r: 0, y: 0, base: [CORE_R * Math.cos(th) * Math.sin(phi), CORE_R * Math.cos(phi), CORE_R * Math.sin(th) * Math.sin(phi)], size: 2.6 + Math.min(2.4, n.degree * 0.05) });
+      bodies.push({ n, ring: -1, a: 0, r: 0, y: 0, base: [CORE_R * Math.cos(th) * Math.sin(phi), CORE_R * Math.cos(phi), CORE_R * Math.sin(th) * Math.sin(phi)], size: 2.6 + Math.min(2.4, n.degree * 0.05), hist: false });
     });
     RINGS.forEach((ring, ri) => {
-      const xs = by.get(ring.g) ?? [];
-      xs.forEach((n, i) => {
-        const a = (i / Math.max(1, xs.length)) * Math.PI * 2;
-        bodies.push({ n, ring: ri, a, r: ring.r + (hash(n.id) - 0.5) * 2 * ring.band, y: (hash(n.id + 'y') - 0.5) * ring.band, base: [0, 0, 0], size: n.agent ? 3.6 : 2.1 + Math.min(1.8, n.degree * 0.12) });
-      });
+      const all = by.get(ring.g) ?? [];
+      // 쌓이는 기록은 따로 고리 전체에 고르게 놓는다(다른 항목의 자리 간격은 기록이 없을 때와 같다)
+      const hist = (n: VNode) => !!OT[n.type]?.history;
+      [all.filter((n) => !hist(n)), all.filter(hist)].forEach((xs, h) => xs.forEach((n, i) => {
+        const a = ((i + h * 0.5) / Math.max(1, xs.length)) * Math.PI * 2;
+        bodies.push({ n, ring: ri, a, r: ring.r + (hash(n.id) - 0.5) * 2 * ring.band, y: (hash(n.id + 'y') - 0.5) * ring.band, base: [0, 0, 0], size: n.agent ? 3.6 : 2.1 + Math.min(1.8, n.degree * 0.12), hist: h === 1 });
+      }));
     });
     const index = new Map(bodies.map((b, i) => [b.n.id, i]));
     // 통제 공백이 많이 걸린 항목 몇 개만 고리가 뛴다(전부 뛰면 화면이 붉게 덮인다)
@@ -150,7 +153,7 @@ export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, 
     const stars = Array.from({ length: 320 }, (_, i) => { const u = hash('s' + i), v = hash('t' + i); const th = u * Math.PI * 2, ph = Math.acos(2 * v - 1); return { p: [1500 * Math.sin(ph) * Math.cos(th), 1500 * Math.cos(ph), 1500 * Math.sin(ph) * Math.sin(th)] as P3, tw: hash('w' + i) * 6.28, s: 0.5 + hash('z' + i) * 1.2 }; });
     const dust = RINGS.flatMap((ring, ri) => Array.from({ length: 46 }, (_, i) => ({ ring: ri, a: hash(`d${ri}-${i}`) * Math.PI * 2, r: ring.r + (hash(`e${ri}-${i}`) - 0.5) * 2.4 * ring.band, y: (hash(`f${ri}-${i}`) - 0.5) * ring.band * 1.4 })));
     // 평소에 깔리는 옅은 연결선은 표본만 그린다(전부 그리면 선 긋는 일이 프레임의 대부분을 차지한다). 실제 연결은 올리거나 고르면 전부 보인다
-    const plain = edges.map((e, i) => (e.l.quiet || e.l.group === 'gap' ? -1 : i)).filter((i) => i >= 0);
+    const plain = edges.map((e, i) => (e.l.quiet || e.l.group === 'gap' || bodies[e.s].hist || bodies[e.t].hist ? -1 : i)).filter((i) => i >= 0);
     const webStep = Math.max(1, Math.ceil(plain.length / WEB_MAX));
     const web = plain.filter((_, i) => i % webStep === 0);
     return { bodies, index, edges, near, stars, dust, hot, web };
@@ -168,10 +171,12 @@ export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, 
     let speed = 1;
     // 연결선을 따라 이동하는 빛: 어느 연결에서 언제 출발했는지만 기억한다
     const pulses: { e: number; t0: number; dur: number }[] = [];
-    const flow = scene.edges.map((e, i) => (e.l.quiet ? -1 : i)).filter((i) => i >= 0);
+    const flow = scene.edges.map((e, i) => (e.l.quiet || scene.bodies[e.s].hist || scene.bodies[e.t].hist ? -1 : i)).filter((i) => i >= 0);
     let spawn = 0;
     const wx = new Float32Array(scene.bodies.length), wz = new Float32Array(scene.bodies.length);
     const sx = new Float32Array(scene.bodies.length), sy = new Float32Array(scene.bodies.length), sz = new Float32Array(scene.bodies.length), sk = new Float32Array(scene.bodies.length);
+    // 이번 장에 그린 항목(가린 기록은 올리거나 누를 수 없다)
+    const drawn = new Uint8Array(scene.bodies.length);
     let hover = -1;
     let drag: { x: number; y: number; moved: boolean } | null = null;
 
@@ -247,9 +252,24 @@ export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, 
       });
       ctx.globalAlpha = 1;
 
+      // 강조 범위: 올린 항목 · 고른 항목과 그 이웃, 관리 질문 · 검색 결과
+      const lead = hover >= 0 ? hover : selIdx;
+      let active: Set<number> | null = null;
+      const withFocus = !!fc && (lead < 0 || lead === selIdx);
+      if (lead >= 0) {
+        active = new Set([lead]);
+        (scene.near.get(lead) ?? []).forEach((ei) => { active!.add(scene.edges[ei].s); active!.add(scene.edges[ei].t); });
+        if (withFocus) fc!.forEach((id) => { const i = scene.index.get(id); if (i !== undefined) active!.add(i); });
+      } else if (fc) {
+        active = new Set();
+        fc.forEach((id) => { const i = scene.index.get(id); if (i !== undefined) active!.add(i); });
+      }
+
       // 자리 계산
       const coreSpin = t * (Math.PI * 2 / 32);
       scene.bodies.forEach((b, i) => {
+        // 가린 기록(강조 범위 밖)은 자리도 셈하지 않는다
+        if (b.hist && i !== lead && !active?.has(i)) { sz[i] = -1e9; return; }
         const p = b.ring < 0 ? rotY(b.base, coreSpin) : ringPoint(b.ring, b.a + t * (Math.PI * 2 / RINGS[b.ring].period), b.r, b.y);
         wx[i] = p[0]; wz[i] = p[2];
         const [x, y, z, k] = project(p);
@@ -292,19 +312,6 @@ export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, 
         let d = Math.atan2(wx[selIdx], -wz[selIdx]) - cam.yaw;
         d = Math.atan2(Math.sin(d), Math.cos(d));
         cam.yaw += d * Math.min(1, dt / 380);
-      }
-
-      // 강조 범위: 올린 항목 · 고른 항목과 그 이웃, 관리 질문 · 검색 결과
-      const lead = hover >= 0 ? hover : selIdx;
-      let active: Set<number> | null = null;
-      const withFocus = !!fc && (lead < 0 || lead === selIdx);
-      if (lead >= 0) {
-        active = new Set([lead]);
-        (scene.near.get(lead) ?? []).forEach((ei) => { active!.add(scene.edges[ei].s); active!.add(scene.edges[ei].t); });
-        if (withFocus) fc!.forEach((id) => { const i = scene.index.get(id); if (i !== undefined) active!.add(i); });
-      } else if (fc) {
-        active = new Set();
-        fc.forEach((id) => { const i = scene.index.get(id); if (i !== undefined) active!.add(i); });
       }
 
       // 연결선: 평소에는 아주 옅게 한 번에, 강조 범위는 색을 넣어 따로
@@ -381,6 +388,8 @@ export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, 
       const pulse = 0.5 + 0.5 * Math.sin(now / 520);
       order.forEach((i) => {
         const b = scene.bodies[i];
+        drawn[i] = b.hist && i !== lead && !active?.has(i) ? 0 : 1;
+        if (!drawn[i]) return;
         const on = !active || active.has(i);
         const r = Math.max(0.8, b.size * sk[i] * (i === lead ? 1.6 : 1));
         const col = COLOR[b.n.group];
@@ -486,6 +495,7 @@ export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, 
       const x = ev.clientX - r.left, y = ev.clientY - r.top;
       let best = -1, bd = 1e9;
       for (let i = 0; i < scene.bodies.length; i++) {
+        if (!drawn[i]) continue;
         const d = Math.hypot(sx[i] - x, sy[i] - y);
         const lim = Math.max(9, scene.bodies[i].size * sk[i] * 2.2);
         if (d < lim && d < bd) { bd = d; best = i; }
