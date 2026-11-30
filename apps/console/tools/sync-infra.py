@@ -324,10 +324,10 @@ def ssh_bundle(hsecs, ksecs):
 
 # ---------------------------------------------------------------- argocd 길
 
-def collect_argocd(cred, out_dir):
+def collect_argocd(cred, state_dir):
     """ArgoCD 앱이 관리하는 자원의 live manifest + 그 앱의 파드. 길이 막히면 None."""
     route = meta["routes"]["argocd"] = {"base": ARGOCD, "ok": False}
-    sess = out_dir / "argocd-session.json"
+    sess = state_dir / "argocd-session.json"
     apps = None
     try:
         tok = json.loads(sess.read_text(encoding="utf-8")).get("token")
@@ -407,10 +407,10 @@ PRODUCT_GETS = {
 }
 
 
-def collect_product(cred, out_dir):
+def collect_product(cred, state_dir):
     route = meta["routes"]["product"] = {"base": PRODUCT, "ok": False}
     # 데이터 동기화가 브라우저 세션으로 읽어 둔 판(2시간 안)이 있으면 로그인하지 않고 그것을 쓴다
-    saved = out_dir / "product-infra.json"
+    saved = state_dir / "product-infra.json"
     try:
         if saved.exists() and time.time() - saved.stat().st_mtime < 7200:
             got = json.loads(saved.read_text(encoding="utf-8"))
@@ -987,13 +987,18 @@ def main():
     paths = install.args()
     out_dir = Path(paths[0]) if paths else install.home() / ".live-raw"
     out_dir.mkdir(parents=True, exist_ok=True)
+    # 상태 파일(ArgoCD 세션 · 데이터 동기화가 세션으로 읽어 둔 제품 판 · PostgreSQL 판)은 설치의 원본 폴더에서 읽고 쓴다.
+    # 주기는 새 판을 임시 폴더에 받아 확인한 뒤 바꿔 끼우므로, 출력 폴더에서 찾으면 세션 · 제품 판을 못 찾아 매번 다시 로그인하고 서버 · GPU 가 빠진다
+    state = install.home() / ".live-raw"
+    if not state.is_dir():
+        state = out_dir
     t0 = time.time()
     cred = creds()
     # --no-ssh: 주기 실행에서는 SSH 로그인을 반복하지 않고 ArgoCD · 제품 API 만 쓴다
     k8s = None if "--no-ssh" in sys.argv else collect_ssh(cred)
     if k8s is None:
-        k8s = collect_argocd(cred, out_dir)
-    product = collect_product(cred, out_dir)
+        k8s = collect_argocd(cred, state)
+    product = collect_product(cred, state)
     if k8s is None:
         k8s = {"route": "none", "objs": [], "serverVersion": None, "secrets": None, "top": None, "host": None}
         missing("cluster", "all Kubernetes objects", "neither ssh nor argocd route worked")
@@ -1039,7 +1044,7 @@ def main():
         for what in (f"namespace {PLATFORM_NS} (PostgreSQL, MinIO, Qdrant, Valkey, Fuseki): workloads, services, PVCs, NetworkPolicies",
                      "namespaces kube-system, istio-system, argocd and any other namespace without an ArgoCD app"):
             missing("workloads", what, "not managed by an ArgoCD app; needs kubectl")
-    if not (Path(out_dir) / "pg.json").is_file():
+    if not (state / "pg.json").is_file():
         missing("modelServing", "modelConfigRef.pg (LLM model config rows from PostgreSQL)", "pg.json was not present when this ran; the product catalog ids are filled instead")
 
     routes = [r for r in ("ssh", "argocd", "product") if (meta["routes"].get(r) or {}).get("ok")]
