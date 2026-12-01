@@ -4,9 +4,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Tone } from '../model/describe';
 import { agentGaps, agentsFor, modelOf } from '../model/lineage';
-import { REGISTER_BY_TYPE, opById, opsFor, presetFor, requestsOf, type OpDef } from '../model/manage';
+import { createOpFor, opsFor, presetFor, requestsOf, type OpDef } from '../model/manage';
 import { KIND_LABEL, SEVERITY_LABEL, type Finding } from '../model/rules';
-import { OT, fmtTokens, fmtValue } from '../model/schema';
+import { LT, OT, fmtTokens, fmtValue } from '../model/schema';
 import { personQuota } from '../model/tokenJudge';
 import { RESULT_LABEL, exceptionsOf, judgeUser, modelAccess, type JudgeResult } from '../model/toolJudge';
 import type { Obj, World } from '../model/world';
@@ -59,7 +59,8 @@ function gapsOf(w: World, touch: Touch, personId: string): Finding[] {
 
 // ── 자산 ──
 
-const SHARED_TYPES: [string, string, string][] = [['db', 'DB 연결', 'DbConnection'], ['kb', '지식 컬렉션', 'Collection'], ['store', '파일 저장소', 'FileStore'], ['mcp', 'MCP 서버', 'McpServer'], ['api', 'API 도구', 'ApiTool'], ['ssh', 'SSH 서버', 'SshServer']];
+/** 사용자가 소유 · 공유받는 자산 종류: 스키마의 자산 분류 가운데 소유 Link 가 닿는 종류(스키마 순서). [키, 이름, 종류] */
+const SHARED_TYPES: [string, string, string][] = LT.owns.to.filter((t) => OT[t]?.group === 'asset').map((t) => [t, OT[t].label, t]);
 
 /** 사용자의 자산을 종류별로 모은 것. 목록의 자산 수와 보드의 자산 카드가 이 하나를 쓴다. */
 interface AssetSets {
@@ -106,18 +107,11 @@ interface AssetRow {
   gaps: number;
   /** 줄을 누르면 상세에 열리는 항목(없으면 id). 외부 노출 경로는 경로를 연다 */
   open?: string;
-  /** 먼저 낼 조작 id */
-  first?: string[];
-  /** 이 조작만 낸다 */
-  only?: string[];
+  /** 이 항목의 상태 속성을 바꾸는 조작을 먼저 낸다(배포 단계 · 공유처럼 줄에 보이는 값) */
+  first?: boolean;
 }
 interface AssetKind { key: string; label: string; rows: AssetRow[]; /** 이 종류의 자산을 새로 등록하는 조작 id */ register?: string }
 
-const AGENT_FIRST = ['agent.share.add', 'agent.suspend', 'agent.resume'];
-const EXPOSE_OPS: Record<string, string[]> = {
-  Agent: ['agent.expose.stop', 'agent.key.rotate', 'tool.deploy.allow'],
-  AgentApp: ['app.api.set', 'app.share.set', 'app.key.rotate'],
-};
 const isOriginal = (a: Obj) => !a.props.variant || a.props.variant === 'original';
 // 요약 칩의 통제 공백 수는 줄의 통제 공백 열에 따로 보인다
 const GAP_CHIP = /^공백 \d/;
@@ -141,7 +135,7 @@ function assetKinds(ont: Ontology, touch: Touch, userId: string): AssetKind[] {
       sub: [owner ? `소유자 ${owner.title}` : '', model ? `모델 ${String(model.props.modelId || model.title)}` : '모델 없음', typeof runs === 'number' ? `90일 실행 ${cnt(runs)}회` : ''].filter(Boolean).join(' · '),
       chips: relation ? [...mark, ...(stage ? [stage] : [])] : [...(stage ? [stage] : []), ...mark, ...rest.slice(0, 1)],
       gaps: agentGaps(w, findings, a.id).length,
-      first: AGENT_FIRST,
+      first: true,
     };
   };
   const plainRow = (o: Obj, shared = false): AssetRow => ({
@@ -152,7 +146,7 @@ function assetKinds(ont: Ontology, touch: Touch, userId: string): AssetKind[] {
   const mine = s.agents.map((a) => ({ row: agentRow(a, ''), copy: isOriginal(a) ? 0 : 1 })).sort((a, b) => a.copy - b.copy || byGaps(a.row, b.row)).map((x) => x.row);
   const exposures = s.exposures.map(({ route: e, target: t }): AssetRow => ({
     // 경로의 만료 · 요청 한도는 그 경로를 쓰는 에이전트 전체에 걸리는 설치 전체 값이다
-    key: `${e.id}|${t.id}`, id: t.id, title: `${e.title} · ${t.title}`, sub: sub(e), chips: [{ text: '설치 전체 값', tone: 'muted' }], gaps: gapCount(e.id), only: EXPOSE_OPS[t.type], open: e.id,
+    key: `${e.id}|${t.id}`, id: t.id, title: `${e.title} · ${t.title}`, sub: sub(e), chips: [{ text: '설치 전체 값', tone: 'muted' }], gaps: gapCount(e.id), open: e.id,
   })).sort(byGaps);
 
   return [
@@ -161,7 +155,7 @@ function assetKinds(ont: Ontology, touch: Touch, userId: string): AssetKind[] {
     { key: 'app', label: '앱', rows: s.apps.map((x) => plainRow(x)).sort(byGaps) },
     { key: 'exposure', label: '외부 노출 경로', rows: exposures },
     ...SHARED_TYPES.map(([key, label, type], i) => ({
-      key, label, register: REGISTER_BY_TYPE[type],
+      key, label, register: createOpFor(type)?.id,
       rows: [...s.shared[i].own.map((x) => plainRow(x)), ...s.shared[i].given.map((x) => plainRow(x, true))].sort(byGaps),
     })),
     { key: 'job', label: '예약 작업', rows: s.jobs.map((x) => plainRow(x)).sort(byGaps) },
@@ -193,9 +187,10 @@ function AssetLine({ ont, row, actor, state, on, onSelect }: { ont: Ontology; ro
   const w = ont.world;
   const ops = useMemo(() => {
     const all = opsFor(w, row.id, actor);
-    const pick = (ids: string[]) => ids.map((k) => all.find((d) => d.id === k)).filter((d): d is OpDef => !!d);
-    if (row.only) return pick(row.only);
-    return row.first ? [...pick(row.first), ...all.filter((d) => !row.first!.includes(d.id))] : all;
+    // 줄에 보이는 상태 속성(그 항목이 가진 값)을 바꾸는 조작 먼저
+    const o = w.get(row.id);
+    const own = (d: OpDef) => Number(!!d.sets && !!o && d.sets in o.props);
+    return row.first ? [...all].sort((a, b) => own(b) - own(a)) : all;
   }, [w, row, actor]);
   return (
     <tr className={`clickable ${on ? 'row-on' : ''}`} data-row={row.key} onClick={() => onSelect(row.open ?? row.id)}>
@@ -299,14 +294,15 @@ function RightsCard({ ont, touch, user, selected, onSelect }: { ont: Ontology; t
   const r = useMemo(() => rights(ont, touch, user.id), [ont, touch, user.id]);
   const [allTools, setAllTools] = useState(false);
   const [allModels, setAllModels] = useState(false);
-  const quotaOp = opById('quota.create');
-  const grantOp = opById('tool.exception.grant');
+  const quotaOp = createOpFor('TokenQuotaPolicy');
+  const grantOp = createOpFor('ToolException');
+  const roleOp = createOpFor('Role');
   const row = (id: string) => ({ className: `clickable ${selected === id ? 'row-on' : ''}`, onClick: () => onSelect(id) });
   return (
     <section className="desk-card" data-card="rights">
       <div className="desk-card-head"><h3>권한</h3></div>
 
-      <div className="desk-sub">역할 <span className="desk-n">{cnt(r.roles.length)}</span><span className="desk-sub-act"><OpButton ont={ont} op="role.create" actor={user.id} /></span></div>
+      <div className="desk-sub">역할 <span className="desk-n">{cnt(r.roles.length)}</span>{roleOp ? <span className="desk-sub-act"><OpButton ont={ont} op={roleOp} actor={user.id} /></span> : null}</div>
       {r.roles.length ? (
         <table className="table desk-table">
           <thead><tr><th>역할</th><th style={{ width: '40%' }}>적용 방식</th></tr></thead>

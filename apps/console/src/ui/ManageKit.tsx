@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent,
 import { createPortal } from 'react-dom';
 import { downloadChanges, readChangesFile, useManage } from '../custom';
 import {
-  NO_TAB, actionOf, applies, describeChange, fieldsOf, gateOf, initialValues, isApplied, opById, opGroups, opsFor, optionsFor, ownerOf, requestInfo, staleOf, tabOf,
+  NO_TAB, actionOf, applies, describeChange, disabledOf, fieldsOf, gateOf, initialValues, isApplied, menuOf, opById, opGroups, opsFor, optionsFor, ownerOf, requestInfo, staleOf, tabOf,
   type ChangeSet, type ChangeState, type Decision, type Field, type FieldValue, type Gate, type OpCtx, type OpDef, type RunResult, type Values, type Via,
 } from '../model/manage';
 import { OT, fmtValue } from '../model/schema';
@@ -17,9 +17,9 @@ const stop = (e: MouseEvent) => e.stopPropagation();
 const ids = (v: FieldValue): string[] => (Array.isArray(v) ? v : typeof v === 'string' && v ? [v] : []);
 const labelOf = (def: OpDef, ctx: OpCtx) => (typeof def.label === 'function' ? def.label(ctx) : def.label);
 const confirmOf = (def: OpDef, ctx: OpCtx) => (typeof def.confirm === 'function' ? def.confirm(ctx) : def.confirm ?? null);
-// 제품 화면: 화면 계약에서 찾은 탭, 어느 화면도 부르지 않는 조치는 「제품 화면에 없는 조치」(메뉴 힌트를 화면처럼 보이지 않는다)
+// 제품 화면: 화면 계약에서 찾은 탭, 어느 화면도 부르지 않는 조치는 「제품 화면에 없는 조치」, 그 밖은 그 종류의 대표 화면(화면 계약)
 const refOf = (def: OpDef, v: Values, ctx: OpCtx) => ({
-  menu: tabOf(def, ctx) === null ? NO_TAB : typeof def.menu === 'function' ? def.menu(ctx) : def.menu,
+  menu: tabOf(def, ctx) === null ? (def.offContract ? `${NO_TAB} · API 가 화면 계약에 없음` : NO_TAB) : menuOf(def, ctx),
   api: typeof def.api === 'function' ? def.api(ctx) : def.api,
   via: typeof def.via === 'function' ? def.via(v, ctx) : def.via,
 });
@@ -87,7 +87,7 @@ export function ConfirmDialog({ title, body, confirmLabel, tone = 'plain', onCon
 // ── 한 줄 표시 ──
 
 const GATE_TEXT: Record<Exclude<Gate['kind'], 'none' | 'required'>, string> = {
-  missing: '결재 행위 없음 · 바로 적용', off: '결재 필수 꺼짐 · 바로 적용', exempt: '슈퍼유저 결재 면제 · 바로 적용',
+  missing: '결재 행위 없음 · 바로 적용', off: '결재 필수 꺼짐 · 바로 적용', exempt: '슈퍼유저 결재 면제 · 바로 적용', unknown: '결재 대상 확인 안 됨 · 바로 적용',
 };
 
 /** 결재 판정 한 줄. */
@@ -95,11 +95,13 @@ export function GateNote({ gate, w }: { gate: Gate; w: World }) {
   if (gate.kind === 'none') return null;
   const text = gate.kind !== 'required' ? GATE_TEXT[gate.kind]
     : gate.blocked ? '결재 필수 · 결재선 미지정 · 기본 결재선 지정 후 요청'
-    : `결재 필수 · 결재 대기 문서 생성 · ${gate.line ? w.get(gate.line)?.title ?? gate.line : '소유자 결재'}`;
+    : `결재 필수 · 결재 대기 문서 생성 · ${gate.line ? w.get(gate.line)?.title ?? gate.line : '소유자 결재'}${gate.exemptUnknown ? ' · 슈퍼유저 면제 여부 확인 안 됨' : ''}`;
+  // 결재 대상을 정하지 못하면 후보 행위 이름을 보인다(결재가 없다고 하지 않는다)
+  const who = gate.kind === 'unknown' ? gate.candidates.map((k) => w.action(k)?.title ?? k).join(' · ') : w.action(gate.action)?.title ?? gate.action;
   return (
     <div className={`mg-line mg-gate mg-gate-${gate.kind}`} data-mg="gate">
       <span className="mg-key">결재</span>
-      <span className="mg-line-main"><span className="muted">{w.action(gate.action)?.title ?? gate.action}</span> <span>{text}</span></span>
+      <span className="mg-line-main">{who ? <span className="muted">{who}</span> : null} <span>{text}</span></span>
       {gate.kind === 'missing' ? <span className="chip kind-product">제품 보강 필요</span> : null}
     </div>
   );
@@ -398,7 +400,9 @@ export function OpBar({ ont, target, ops, actor, compact, max = 2, moreLabel = '
   const defs = ops
     ? ops.map((x) => (typeof x === 'string' ? opById(x) : x)).filter((d): d is OpDef => !!d && applies(d, ctxFor(w, d, target, who)))
     : target ? opsFor(w, target, who) : [];
-  if (!defs.length) return op.layer ? <>{op.layer}</> : null;
+  // 이 설치에 없는 조작(id 로 넘겼는데 조작 표 · 화면 계약에 없는 것)은 버리지 않고 없다고 보인다
+  const lost = (ops ?? []).filter((x): x is string => typeof x === 'string' && !opById(x));
+  if (!defs.length && !lost.length) return op.layer ? <>{op.layer}</> : null;
   const cOf = (d: OpDef) => (d.types.includes('*') ? { ...ctx, target: null } : ctx);
   // 제품 화면(탭)별로 묶는다: 지금 화면 먼저, 제품 화면에 없는 조치는 맨 뒤에 따로
   const groups = opGroups(defs, cOf, here);
@@ -413,7 +417,7 @@ export function OpBar({ ont, target, ops, actor, compact, max = 2, moreLabel = '
   });
   const button = (d: OpDef, cls: string) => {
     const c = cOf(d);
-    const why = d.disabled?.(c) ?? null;
+    const why = disabledOf(d, c);
     return (
       <span key={d.id} className="mg-op-wrap">
         <button type="button" className={`${cls} ${isDanger(d, c) ? 'mg-danger' : ''}`} data-op={d.id} disabled={!!why} title={why ?? undefined} onClick={(e) => { e.stopPropagation(); setMenu(null); op.start(d); }}>{labelOf(d, c)}</button>
@@ -424,6 +428,7 @@ export function OpBar({ ont, target, ops, actor, compact, max = 2, moreLabel = '
   return (
     <span className={`mg-bar ${compact ? 'compact' : ''}`} onClick={stop} onDoubleClick={stop}>
       {compact ? head.map((d) => button(d, 'mg-op')) : titled(head, 'btn small mg-op', 'mg-group-head')}
+      {lost.length ? <span className="muted sm" data-mg="lost" title={lost.join(', ')}>이 설치에 없는 조작 {lost.length}개</span> : null}
       {rest.length > 0 && (
         <button
           type="button" className="mg-op mg-more" aria-haspopup="menu" aria-expanded={!!menu}
@@ -468,7 +473,7 @@ export function OpButton({ ont, op, target = null, actor, preset, label, classNa
   const who = resolveActor(w, target, actor);
   const runner = useOp(ont, target, who, onDone, preset);
   const ctx = def ? ctxFor(w, def, target, who) : null;
-  const why = def && ctx ? def.disabled?.(ctx) ?? null : null;
+  const why = def && ctx ? disabledOf(def, ctx) : null;
   const usable = !!def && !!ctx && applies(def, ctx) && !why;
   useEffect(() => {
     if (auto && usable && def) { onAuto?.(); runner.start(def, ask); }

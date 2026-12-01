@@ -5,8 +5,8 @@ import type { Obj, World } from '../model/world';
 import type { PropDef } from '../model/schema';
 import { useManage } from '../custom';
 import {
-  PRODUCT_ONLY, SHORTCUTS, actionOf, deskHash, gateOf, initialValues, isApplied, opById, opsFor, ownerOf, presetFor, propRef, requestInfo, touched,
-  type ChangeSet, type OpCtx, type OpDef,
+  actionOf, deskHash, gateOf, initialValues, isApplied, opsFor, ownerOf, presetFor, productOnlyFor, requestInfo, shortcutsFor, touched,
+  type ChangeSet, type OpCtx,
 } from '../model/manage';
 import { KIND_LABEL, SEVERITY_LABEL, type Finding } from '../model/rules';
 import type { Ontology } from '../useOntology';
@@ -51,7 +51,8 @@ function Sec({ k, title, open: def = false, children }: { k: string; title: Reac
 }
 const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
 // 통제 공백을 설치 전체 기준으로 세는 타입(그 통제 하나가 여러 Geny 에 닿는다)
-const WIDE_GAP_TYPES = ['ApprovalAction', 'ControlPolicy', 'Setting', 'ToolException', 'ApprovalLine', 'TokenQuotaPolicy', 'TokenDepth', 'AuthKey', 'ResourceKind'];
+// 통제(스키마 분류 「통제」)와 자원 분류(자원 종류)는 한 Geny 가 아니라 설치 전체에 걸린다: 그 공백은 전체 Geny 의 것
+const wideGaps = (type: string) => OT[type]?.group === 'control' || ancestors(type).some((a) => a.id === 'ResourceCatalog');
 
 /** 이 변경 묶음이 그 Object 를 건드리는가: 대상이거나, 바꾼 속성 · Link · 추가 · 삭제의 한쪽이거나, 그 묶음의 결재 문서가 달린 곳인 경우. */
 function touches(c: ChangeSet, id: string): boolean {
@@ -114,7 +115,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
   const toDesk = o.type === 'Person' && actor !== id;
   const SEV = { high: 0, mid: 1, low: 2 } as const;
   const mine: Finding[] = itemGaps(w, findings, id).slice().sort((a, b) => SEV[a.severity] - SEV[b.severity]);
-  const gapHead = o.type === 'Agent' ? '통제 공백(구성 포함)' : o.type === 'Person' ? '관련 통제 공백' : WIDE_GAP_TYPES.includes(o.type) ? '통제 공백(전체 Geny)' : '통제 공백';
+  const gapHead = o.type === 'Agent' ? '통제 공백(구성 포함)' : o.type === 'Person' ? '관련 통제 공백' : wideGaps(o.type) ? '통제 공백(전체 Geny)' : '통제 공백';
   const outs = w.outLinks(id);
   const ins = w.inLinks(id);
   const groups = new Map<string, { dir: 'out' | 'in'; ids: string[] }>();
@@ -353,18 +354,17 @@ function ManageBox({ ont, o, actor, changes, onSelect, onClose }: { ont: Ontolog
   const who = actor === undefined ? ownerOf(w, o.id) : actor;
   const maker = actor ?? null;
   const defs = info ? [] : opsFor(w, o.id, who);
-  const shortcuts = (SHORTCUTS[o.type] ?? []).map(opById).filter((d): d is OpDef => !!d);
-  // 걸리는 결재 대상 행위(중복 제거): 조작 버튼, 결재가 걸리는 속성 입력, 바로 가기 순
+  const shortcuts = shortcutsFor(o.type);
+  // 걸리는 결재 대상 행위(중복 제거): 조작 버튼, 바로 가기 순. 결재 대상을 정하지 못한 조작은 후보와 함께 「확인 안 됨」으로
   const gates = new Map<string, string | null>();
   const ctx: OpCtx = { w, target: o, actor: who };
   defs.forEach((d) => { const k = actionOf(d, initialValues(d, ctx), ctx); if (k && !gates.has(k)) gates.set(k, who); });
-  OT[o.type].props.forEach((p) => { const k = p.readonly ? undefined : propRef(o.type, p.key, o).action; if (k && !gates.has(k)) gates.set(k, who); });
   shortcuts.forEach((d) => {
     const c: OpCtx = { w, target: null, actor: maker };
     const k = actionOf(d, initialValues(d, c, presetFor(d, o)), c);
     if (k && !gates.has(k)) gates.set(k, maker);
   });
-  const productOnly = o.type === 'ResourceKind' ? PRODUCT_ONLY[String(o.props.key)] ?? [] : [];
+  const productOnly = productOnlyFor(o);
   if (!info && !defs.length && !shortcuts.length && !gates.size && !changes.length && !productOnly.length) return null;
   const recent = [...changes].reverse();
   const link = (x: Obj | undefined, none: string) => (x ? <button className="link-btn" onClick={() => onSelect(x.id)}>{x.title}</button> : none);
@@ -399,6 +399,13 @@ function ManageBox({ ont, o, actor, changes, onSelect, onClose }: { ont: Ontolog
       {[...gates].map(([key, by]) => {
         const a = w.action(key);
         const g = gateOf(w, key, by);
+        if (g.kind === 'unknown') return (
+          <div key={key} className="chain">
+            <span className="muted">결재 대상 행위 ·</span>
+            <span className="chip chip-warn">결재 대상 확인 안 됨</span>
+            {g.candidates.length ? <span className="muted sm">후보 {g.candidates.map((k) => w.action(k)?.title ?? k).join(' · ')}</span> : null}
+          </div>
+        );
         return (
           <div key={key} className="chain">
             <span className="muted">결재 대상 행위 ·</span>
@@ -834,7 +841,10 @@ function JudgeBox({ ont, agentId, onSelect }: { ont: Ontology; agentId: string; 
     ...w.out(agentId, 'callsTool').filter((t) => t.type === 'ToolBundle'),
     ...w.in(agentId, 'exceptionOn').flatMap((x) => w.out(x.id, 'opens')),
   ].map((b) => [b.id, b])).values()];
-  if (!bundles.length || !w.setting('TOOL_PERMISSION')) return null;
+  // 도구 권한 판정 스위치: 모든 도구 묶음을 설정하는(configures) 설정. 설치에 없으면 판정을 내지 않는다
+  const all = w.ofType('ToolBundle').map((b) => b.id);
+  const sw = w.ofType('Setting').find((s) => { const to = new Set(w.out(s.id, 'configures').map((x) => x.id)); return all.length > 0 && all.every((b) => to.has(b)); });
+  if (!bundles.length || !sw) return null;
   // 배포 API 로 열린 에이전트는 배포 호출(주인 신원 · 배포 허용 범위)로도 판정한다
   const deployed = w.get(agentId)?.props.stage === 'deployed' && w.in(agentId, 'exposes').some((e) => e.props.path === 'agent_api');
   // 색은 문제가 있는 결과에만 쓴다

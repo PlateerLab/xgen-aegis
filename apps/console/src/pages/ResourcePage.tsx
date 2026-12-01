@@ -2,8 +2,8 @@
 // 숫자는 모두 world · findings 에서 계산한다(상세에서 값을 바꾸거나 관리 조작을 하면 다시 계산된다).
 
 import { useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react';
-import { LT, OT, fmtMB, fmtSetting, fmtTokens, fmtValue, usagePct, usageState, type UsageState } from '../model/schema';
-import { FIN_CONTROLS, REGISTER_BY_TYPE, settingRef, type RunResult, type Via } from '../model/manage';
+import { LT, OT, ancestors, fmtMB, fmtSetting, fmtTokens, fmtValue, usagePct, usageState, type UsageState } from '../model/schema';
+import { createOpFor, finControls, opFor, presetFor, resPolicyKind, settingRef, type OpDef, type RunResult, type Via } from '../model/manage';
 import { kindInstances } from '../model/lineage';
 import { KEY_RULES, KIND_LABEL, MODEL_RULES, RESOURCE_RULES, SEVERITY_LABEL, TOKEN_RULES, type Finding } from '../model/rules';
 import { coverage, membersOf } from '../model/tokenJudge';
@@ -60,8 +60,9 @@ const BUCKETS: Bucket[] = ['resource', 'token', 'model', 'key'];
 const BUCKET_LABEL: Record<Bucket, string> = { resource: '자원', token: '토큰', model: '모델', key: '인증 키' };
 // 행위 · 설정이 기준인 규칙은 그 행위 · 설정이 닿는 자원 종류 · 뎁스로 묶음을 정한다
 const VIA_TARGET_RULES = ['approval-missing', 'approval-off', 'control-missing', 'fail-open'];
-const TOKEN_KINDS = ['quota', 'turn'];
-const MODEL_KINDS = ['model', 'llmkey', 'llmcli'];
+// 자원 종류의 묶음: 관리 대상이 사용량 통제(토큰 한도 정책 · 뎁스)인 종류는 토큰, 계열이 모델인 종류는 모델(데이터의 자원 종류 속성)
+const isTokenKind = (k: Obj) => ancestors(String(k.props.instanceType ?? '')).some((a) => a.id === 'UsageControl');
+const isModelKind = (k: Obj) => k.props.family === 'model' && !isTokenKind(k);
 
 function bucketOf(w: World, f: Finding): Bucket | null {
   if (TOKEN_RULES.includes(f.rule)) return 'token';
@@ -70,9 +71,9 @@ function bucketOf(w: World, f: Finding): Bucket | null {
   if (KEY_RULES.includes(f.rule)) return 'key';
   if (!f.anchor || !VIA_TARGET_RULES.includes(f.rule)) return null;
   const reach = [...w.in(f.anchor, 'gatedBy'), ...w.out(f.anchor, 'configures')];
-  const kinds = reach.filter((x) => x.type === 'ResourceKind').map((x) => String(x.props.key));
-  if (reach.some((x) => x.type === 'TokenDepth') || kinds.some((k) => TOKEN_KINDS.includes(k))) return 'token';
-  if (kinds.some((k) => MODEL_KINDS.includes(k))) return 'model';
+  const kinds = reach.filter((x) => x.type === 'ResourceKind');
+  if (reach.some((x) => x.type === 'TokenDepth') || kinds.some(isTokenKind)) return 'token';
+  if (kinds.some(isModelKind)) return 'model';
   return kinds.length ? 'resource' : null;
 }
 
@@ -84,7 +85,8 @@ function summarize(w: World, findings: Finding[]) {
   const states: Record<UsageState, number> = { over: 0, near: 0, ok: 0, unlimited: 0, unknown: 0 };
   metered.forEach((o) => { states[usageState(o)] += 1; });
   // 그래프에 올리지 않은 작업 중 Geny 의 자원은 자원 종류에 적힌 건수로 더한다(그래프 안은 위에서 실시간으로 센다)
-  const outside = (key: string) => w.ofType('ResourceKind').filter((k) => k.props.key === 'sandbox' || k.props.key === 'workspace').reduce((n, k) => n + (num(k.props[key]) ?? 0), 0);
+  // 한도 · 사용량을 가진 종류(관리 대상 타입에 한도 속성이 있는 자원 종류)
+  const outside = (key: string) => w.ofType('ResourceKind').filter((k) => OT[String(k.props.instanceType ?? '')]?.props.some((p) => p.key === 'quotaMB')).reduce((n, k) => n + (num(k.props[key]) ?? 0), 0);
   states.over += outside('overOut'); states.near += outside('nearOut'); states.unlimited += outside('unlimitedOut'); states.unknown += outside('unmeasuredOut');
   const policies = w.ofType('TokenQuotaPolicy');
   const cov = coverage(w);
@@ -244,6 +246,8 @@ function tokenDepths(w: World, gaps: Gaps): DepthRow[] {
 function TokenCard({ ont, gaps, selected, onPick, onMade }: { ont: Ontology; gaps: Gaps; selected: string | null; onPick: Pick; onMade: Made }) {
   const w = ont.world;
   const depths = useMemo(() => tokenDepths(w, gaps), [w, gaps]);
+  // 토큰 한도 정책을 새로 만드는 조작(조작 id 가 아니라 만드는 종류로 찾는다)
+  const quotaOp = createOpFor('TokenQuotaPolicy');
   // 처음에는 접어 둔다(뎁스 일곱 줄이 계층으로 한눈에 보이게)
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (id: string) => { const n = new Set(open); if (n.has(id)) n.delete(id); else n.add(id); setOpen(n); };
@@ -254,7 +258,7 @@ function TokenCard({ ont, gaps, selected, onPick, onMade }: { ont: Ontology; gap
         <span className="res-head-actions">
           <button className="btn-text" onClick={() => setOpen(new Set(depths.map((d) => d.o.id)))}>모두 펼치기</button>
           <button className="btn-text" onClick={() => setOpen(new Set())}>모두 접기</button>
-          {depths.length > 0 && <OpButton ont={ont} op="quota.create" label="새 정책" className="btn small primary" onDone={onMade} />}
+          {depths.length > 0 && quotaOp && <OpButton ont={ont} op={quotaOp} label="새 정책" className="btn small primary" onDone={onMade} />}
         </span>
       </div>
       {depths.length === 0 ? <div className="muted res-empty">해당 항목이 없습니다.</div> : (
@@ -294,7 +298,7 @@ function TokenCard({ ont, gaps, selected, onPick, onMade }: { ont: Ontology; gap
                           <>
                             <div className="res-sub-head">
                               <span className="res-sub-title">정책</span>
-                              {priority > 0 ? <OpButton ont={ont} op="quota.create" label="정책 추가" preset={{ targetType: String(d.o.props.key) }} onDone={onMade} /> : null}
+                              {priority > 0 && quotaOp ? <OpButton ont={ont} op={quotaOp} label="정책 추가" preset={presetFor(quotaOp, d.o)} onDone={onMade} /> : null}
                             </div>
                             <PolicyTable ont={ont} rows={d.policies} selected={selected} onPick={onPick} />
                           </>
@@ -359,7 +363,7 @@ function PolicyTable({ ont, rows, selected, onPick }: { ont: Ontology; rows: Pol
                   {r.active ? '활성' : <span className="muted">{o.props.origin === 'recommended' ? '권고 · 미등록' : '꺼짐'}</span>}
                   {r.dup ? <span className="chip chip-warn">중복</span> : null}
                 </td>
-                <td className="res-ops"><OpBar ont={ont} target={o.id} ops={['quota.toggle', 'quota.edit']} compact max={2} /></td>
+                <td className="res-ops"><OpBar ont={ont} target={o.id} compact max={2} /></td>
               </tr>
             );
           })}
@@ -399,6 +403,7 @@ const MODEL_SORTS: [ModelSort, string][] = [['gaps', '통제 공백 많은 순']
 function ModelCard({ ont, gaps, selected, onPick, onCenter, onMade }: { ont: Ontology; gaps: Gaps; selected: string | null; onPick: Pick; onCenter: (id: string) => void; onMade: Made }) {
   const w = ont.world;
   const [sort, setSort] = useState<ModelSort>('gaps');
+  const modelOp = createOpFor('LlmModel');
   const [open, setOpen] = useState<Set<string>>(new Set());
   const rows = useMemo(() => {
     const list = w.ofType('LlmModel').map((o) => ({
@@ -423,7 +428,7 @@ function ModelCard({ ont, gaps, selected, onPick, onCenter, onMade }: { ont: Ont
           <select className="res-select" aria-label="정렬" value={sort} onChange={(e) => setSort(e.target.value as ModelSort)}>
             {MODEL_SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
-          <OpButton ont={ont} op="asset.register.model" label="모델 등록" className="btn small primary" onDone={onMade} />
+          {modelOp ? <OpButton ont={ont} op={modelOp} label="모델 등록" className="btn small primary" onDone={onMade} /> : null}
         </div>
       </div>
       {rows.length === 0 ? <div className="muted res-empty">등록된 모델이 없습니다.</div> : (
@@ -449,7 +454,7 @@ function ModelCard({ ont, gaps, selected, onPick, onCenter, onMade }: { ont: Ont
                     <td className="res-name">{policies.length ? policies.map((p) => <div key={p.id}>{p.title} · {fmtTokens(p.props.tokenLimit)} 토큰</div>) : <span className="muted">없음</span>}</td>
                     <td className="res-num">{tokens === null ? '-' : fmtTokens(tokens)}</td>
                     <td className="res-ops">
-                      <OpBar ont={ont} target={o.id} ops={['model.roleScope', 'model.toggle']} compact max={2} />
+                      <OpBar ont={ont} target={o.id} compact max={2} />
                       <button className="btn-text" onClick={stop(() => onCenter(o.id))}>중심 이동</button>
                     </td>
                   </tr>
@@ -490,7 +495,7 @@ function kindRows(w: World, gaps: Gaps): KindRow[] {
   w.objects.forEach((o) => { const l = byType.get(o.type); if (l) l.push(o); else byType.set(o.type, [o]); });
   return w.ofType('ResourceKind').map((o) => {
     const type = typeof o.props.instanceType === 'string' ? o.props.instanceType : '';
-    const objs = o.props.key === 'workerpod' ? kindInstances(w, o) : type ? byType.get(type) ?? [] : null;
+    const objs = kindInstances(w, o);
     // 한도 · 사용량을 가진 타입만 초과 · 임박을 센다
     const metered = !!OT[type]?.props.some((p) => p.key === 'quotaMB');
     const insts = objs && objs.length && INSTANCE_TYPES.includes(type)
@@ -567,7 +572,7 @@ function InstanceCard({ ont, kinds, kind, onKind, box, selected, onPick }: { ont
                       <td className="res-num">{x.state ? fmtValue(x.o.type, 'quotaMB', x.o.props.quotaMB) : '-'}</td>
                       <td className="res-num">{pct === null ? '-' : `${cnt(pct)}%`}</td>
                       <td>{x.state === 'over' ? <span className="chip chip-bad">초과</span> : x.state === 'near' ? <span className="chip chip-warn">임박</span> : x.state ? <span className={x.state === 'unknown' ? 'muted' : ''}>{STATE_LABEL[x.state]}</span> : '-'}</td>
-                      <td className="res-ops"><OpBar ont={ont} target={x.o.id} ops={['res.quota']} compact max={1} /></td>
+                      <td className="res-ops"><OpBar ont={ont} target={x.o.id} ops={[opFor(x.o.type, 'update', { sets: 'quotaMB' })].filter((d) => !!d) as OpDef[]} compact max={1} /></td>
                     </>
                   ) : <td>{x.o.props.readOnly === true ? '읽기 전용' : <span className="muted">-</span>}</td>}
                 </tr>
@@ -586,7 +591,7 @@ function ResourceCard({ ont, all, selected, onPick, onMade, onShow }: { ont: Ont
   const [family, setFamily] = useState('all');
   const rows = family === 'all' ? all : all.filter((r) => r.o.props.family === family);
   // 설치 기본 한도 · 사용자 최대를 정하는 자원 종류(기본 한도 변경의 대상)
-  const limitKind = all.find((r) => r.o.props.key === 'reslimit')?.o.id ?? null;
+  const limitKind = resPolicyKind(ont.world)?.id ?? null;
   return (
     <section className="card">
       <div className="card-head">
@@ -596,7 +601,7 @@ function ResourceCard({ ont, all, selected, onPick, onMade, onShow }: { ont: Ont
             <option value="all">전체 계열 {cnt(all.length)}종</option>
             {Object.entries(families).map(([k, label]) => <option key={k} value={k}>{label} {cnt(all.filter((r) => r.o.props.family === k).length)}종</option>)}
           </select>
-          <OpButton ont={ont} op="res.policy" target={limitKind} label="기본 한도 변경" className="btn small primary" />
+          {limitKind ? <OpBar ont={ont} target={limitKind} compact max={1} /> : null}
         </div>
       </div>
       {rows.length === 0 ? <div className="muted res-empty">해당 항목이 없습니다.</div> : (
@@ -618,7 +623,8 @@ function ResourceCard({ ont, all, selected, onPick, onMade, onShow }: { ont: Ont
                 const orphans = num(o.props.orphanCount) ?? 0;
                 const outOver = num(o.props.overOut) ?? 0;
                 const outNear = num(o.props.nearOut) ?? 0;
-                const registerOp = typeof o.props.instanceType === 'string' && o.props.key !== 'model' ? REGISTER_BY_TYPE[o.props.instanceType] : undefined;
+                // 모델 계열은 모델 탭에서 등록한다
+                const registerOp = typeof o.props.instanceType === 'string' && !isModelKind(o) ? createOpFor(o.props.instanceType)?.id : undefined;
                 return (
                   <tr key={o.id} data-id={o.id} className={`clickable ${selected === o.id ? 'row-on' : ''}`} onClick={(e) => onPick(o.id, e.currentTarget)}>
                     <td className="res-name"><b>{o.title}</b></td>
@@ -650,7 +656,7 @@ function ResourceCard({ ont, all, selected, onPick, onMade, onShow }: { ont: Ont
                       {registerOp || orphans > 0 ? (
                         <span className="mg-bar compact">
                           {registerOp ? <OpButton ont={ont} op={registerOp} label="등록" className="mg-op" onDone={onMade} /> : null}
-                          {orphans > 0 ? <OpBar ont={ont} target={o.id} ops={['res.orphans.purge']} compact max={1} /> : null}
+                          {orphans > 0 ? <OpBar ont={ont} target={o.id} compact max={1} /> : null}
                         </span>
                       ) : null}
                     </td>
@@ -713,15 +719,13 @@ function KeyCard({ ont, gaps, selected, onPick }: { ont: Ontology; gaps: Gaps; s
 
 // ── 금융권 요구 ──
 
-interface FinRow { o: Obj; action: boolean; via: Via; gaps: number }
+interface FinRow { key: string; o?: Obj; action: boolean; via: Via; gaps: number }
 const VIA_LABEL: Record<Via, string> = { admin: '관리 화면', deploy: '배포 값', none: '제품 보강 필요' };
 
-/** 금융권 강화에 쓰는 운영 설정과 결재 대상 행위(데이터에 있는 것만). 통제 공백 많은 순, 같으면 표의 순서. */
+/** 금융권 강화에 쓰는 운영 설정과 결재 대상 행위. 이 설치에 없는 것도 빼지 않고 「이 설치에 없음」 으로 둔다. 통제 공백 많은 순, 같으면 표의 순서. */
 function finRows(w: World, gaps: Gaps): FinRow[] {
-  const settings = FIN_CONTROLS.settings.map((k) => w.setting(k)).filter((o): o is Obj => !!o).map((o) => ({ o, action: false, via: settingRef(o).via }));
-  const actions = FIN_CONTROLS.actions.map((k) => w.action(k)).filter((o): o is Obj => !!o).map((o) => ({ o, action: true, via: (o.props.exists === false ? 'none' : 'admin') as Via }));
-  return [...settings, ...actions]
-    .map((r, i) => ({ ...r, i, gaps: gaps.touch.get(r.o.id)?.length ?? 0 }))
+  return finControls(w)
+    .map((r, i) => ({ key: r.key, action: r.action, o: r.obj, i, via: (!r.obj || r.obj.props.exists === false ? 'none' : r.action ? 'admin' : settingRef(r.obj).via) as Via, gaps: r.obj ? gaps.touch.get(r.obj.id)?.length ?? 0 : 0 }))
     .sort((a, b) => b.gaps - a.gaps || a.i - b.i);
 }
 
@@ -738,7 +742,7 @@ function FinCard({ ont, gaps, selected, onPick }: { ont: Ontology; gaps: Gaps; s
           <table className="table res-table" data-res="fin">
             <thead><tr><th>통제</th><th className="res-num">통제 공백</th><th>종류</th><th>적용 상태</th><th>변경 방법</th><th className="res-ops" /></tr></thead>
             <tbody>
-              {rows.map(({ o, action, via, gaps: n }) => (
+              {rows.map(({ key, o, action, via, gaps: n }) => (o ? (
                 <tr key={o.id} data-id={o.id} className={`clickable ${selected === o.id ? 'row-on' : ''}`} onClick={(e) => onPick(o.id, e.currentTarget)}>
                   <td className="res-name"><b>{o.title}</b></td>
                   <td className="res-num"><GapCount n={n} /></td>
@@ -747,7 +751,16 @@ function FinCard({ ont, gaps, selected, onPick }: { ont: Ontology; gaps: Gaps; s
                   <td className={via === 'admin' ? 'muted' : ''}>{VIA_LABEL[via]}</td>
                   <td className="res-ops"><OpBar ont={ont} target={o.id} compact max={1} /></td>
                 </tr>
-              ))}
+              ) : (
+                <tr key={key} data-id={key}>
+                  <td className="res-name"><b className="mono">{key}</b></td>
+                  <td className="res-num" />
+                  <td>{action ? OT.ApprovalAction.label : OT.Setting.label}</td>
+                  <td className="muted">이 설치에 없음</td>
+                  <td>{VIA_LABEL.none}</td>
+                  <td className="res-ops" />
+                </tr>
+              )))}
             </tbody>
           </table>
         </div>
