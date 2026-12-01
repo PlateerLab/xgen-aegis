@@ -57,32 +57,8 @@ const HIGH_ACTIONS = ['agent.deploy', 'agent.redeploy', 'db.share', 'db.write', 
 const LOW_ACTIONS = ['collection.create', 'filestore.upload', 'filestore.embed'];
 /** 제품에 없는 결재 행위 가운데 등급이 보통인 것(그 밖은 높음). */
 const MID_MISSING_ACTIONS = ['resource.purge', 'package.install', 'tool.register', 'agent.store_publish', 'model.change', 'config.change', 'agent.self_change', 'app.create', 'teams.invite', 'agent.freeze', 'agent.duplicate'];
-/** 제품에 없는 통제 설정: 설정 키별 등급과 제품에 추가한 뒤 둘 값. */
-const CONTROL_MISSING: Record<string, { severity: Severity; closed: string }> = {
-  SANDBOX_WORKER_SECRET_REF: { severity: 'high', closed: 'secret_ref' },
-  SANDBOX_PACKAGE_ALLOWLIST: { severity: 'mid', closed: 'allowlist' },
-  XGEN_SHARED_DEFINITION_WRITE_ONLY: { severity: 'mid', closed: 'true' },
-  SHARE_PUBLIC_AUDIENCE: { severity: 'high', closed: 'blocked' },
-  AGENT_USAGE_SCOPE: { severity: 'mid', closed: 'department_personal' },
-  CONVERSATION_MODEL_SWITCH: { severity: 'mid', closed: 'catalog_locked' },
-  TOKEN_QUOTA_INSTALL_TOTAL: { severity: 'mid', closed: 'on' },
-  TOKEN_QUOTA_PER_AGENT: { severity: 'high', closed: 'on' },
-  TOKEN_QUOTA_AUDIT_VIEW: { severity: 'mid', closed: 'on' },
-  EXECUTION_MAX_TOKENS: { severity: 'mid', closed: 'limited' },
-  EXECUTION_MAX_COST: { severity: 'low', closed: 'limited' },
-  AGENT_OUTPUT_UPLOAD_APPROVAL: { severity: 'low', closed: 'follow_filestore' },
-};
-/** 한 턴의 토큰 · 비용 한도 설정: 숫자 값이고 0 은 무제한이다. */
-const TURN_LIMIT_KEYS = ['EXECUTION_MAX_TOKENS', 'EXECUTION_MAX_COST'];
-/** 통제 설정의 닫힌 값: 제품에 있어도 이 값이 아니면 통제가 적용되지 않는다. */
-const CLOSED_VALUE: Record<string, string> = {
-  ...Object.fromEntries(Object.entries(CONTROL_MISSING).map(([key, c]) => [key, c.closed])),
-  TOOL_STORE_RECALL: 'recall', RSI_TURN_RECORDING: 'owner_turns', RESOURCE_LIMIT_ADMIN: 'on', RESOURCE_ADMIN_AUDIT: 'on', RESOURCE_ADMIN_VIEW: 'on',
-};
 /** 코드에서 잠근 묶음(역할 설정이나 워크플로 예외로 열 수 없다). */
 const CODE_LOCKED = ['pgmcp'];
-/** 모델 호출을 CLI 로 실행하는 제공사(실행당 비용 상한의 대상). */
-const CLI_PROVIDERS = ['claude_code', 'codex'];
 const RES_MENU = 'Agent 운영 > Agent 자원 관리';
 const TQ_MENU = 'Agent 운영 > 사용자 토큰 대시보드 > 정책 설정';
 /** 배포 API 가 배포 단위 허용 범위 없이 쓰면 안 되는 바깥 묶음. */
@@ -141,15 +117,17 @@ export function controlState(w: World, key: string): ControlState | null {
   const s = w.setting(key);
   if (!s) return null;
   if (s.props.exists === false) return 'missing';
+  // 통제 값은 그 설정의 사실이 적는다(closedValue · closedWhen). 통제 값을 모르는 설정은 판정하지 않는다
   const value = String(s.props.value ?? '').trim();
-  if (key === 'TOOL_PERMISSION_CEILING') return value ? 'closed' : 'open';
-  if (TURN_LIMIT_KEYS.includes(key)) return settingNum(s) === 0 ? 'open' : 'closed';
-  return value === CLOSED_VALUE[key] ? 'closed' : 'open';
+  if (s.props.closedWhen === 'set') return value ? 'closed' : 'open';
+  if (s.props.closedWhen === 'nonzero') return settingNum(s) === 0 ? 'open' : 'closed';
+  if (typeof s.props.closedValue !== 'string') return null;
+  return value === s.props.closedValue ? 'closed' : 'open';
 }
 /** 열린 통제 설정의 분류 · 조치 · 위치: 제품에 없으면 제품 보강, 제품에 있으면 닫힌 값으로 변경한다. */
 const controlFix = (s: Obj, state: ControlState, productFix: string, settingFix?: string): Pick<Finding, 'kind' | 'fix' | 'where'> => {
   if (state === 'missing') return { kind: 'product', fix: productFix, where: '제품 보강' };
-  const closed = fmtSetting(CLOSED_VALUE[String(s.props.key)], String(s.props.key));
+  const closed = fmtSetting(s.props.closedValue, String(s.props.key));
   return { kind: 'setting', fix: settingFix ?? `${s.title} 값을 「${closed}」${euro(closed)} 변경합니다.`, where: String(s.props.menu ?? '') };
 };
 /** 외부에서 열 수 있는 앱(API 가 열렸거나 공유 범위가 있음). */
@@ -1392,15 +1370,16 @@ export const RULES: Rule[] = [
     id: 'control-missing', title: '제품에 없거나 적용되지 않는 통제 설정', category: 'budget',
     when: '통제를 정하는 운영 설정이 제품에 없거나 통제를 적용하는 값이 아니고 그 설정이 닿는 대상이 있는 경우(비밀값 전달 · 패키지 허용 목록 · 공유 범위 · 에이전트 용도 구분 · 모델 변경 제한 · 토큰 한도 단위 · 실행 예산 · 결과물 저장 결재)',
     // 제품에 추가한 한 턴 한도의 값(0 은 무제한)은 규칙 turn-budget 이 본다
-    run: (w) => w.ofType('Setting').filter((s) => s.props.failOpen !== true && CONTROL_MISSING[String(s.props.key)] && w.out(s.id, 'configures').length > 0).flatMap((s) => {
+    // 대상: 없을 때의 심각도를 사실이 적은 통제 설정(severity)
+    run: (w) => w.ofType('Setting').filter((s) => s.props.failOpen !== true && typeof s.props.severity === 'string' && w.out(s.id, 'configures').length > 0).flatMap((s) => {
       const key = String(s.props.key);
       const state = controlState(w, key);
-      if (!state || state === 'closed' || (state === 'open' && TURN_LIMIT_KEYS.includes(key))) return [];
+      if (!state || state === 'closed' || (state === 'open' && s.props.closedWhen === 'nonzero')) return [];
       const targets = w.out(s.id, 'configures');
-      const closed = fmtSetting(CONTROL_MISSING[key].closed, key);
+      const closed = fmtSetting(s.props.closedValue, key);
       const value = fmtSetting(s.props.value, key);
       return [{
-        id: `control-missing:${s.id}`, rule: 'control-missing', title: state === 'missing' ? `${s.title} 없음` : `${s.title}: ${value}`, severity: CONTROL_MISSING[key].severity, category: ((s.props.area as Category) ?? 'isolation'),
+        id: `control-missing:${s.id}`, rule: 'control-missing', title: state === 'missing' ? `${s.title} 없음` : `${s.title}: ${value}`, severity: s.props.severity as Severity, category: ((s.props.area as Category) ?? 'isolation'),
         affected: ids([...targets, ...kindAgents(w, targets.filter((x) => x.type === 'ResourceKind'))]), anchor: s.id,
         detail: state === 'missing' ? String(s.props.behavior ?? '') : `설정은 제품에 있지만 값이 「${value}」${josa(value, '이어서', '여서')} 통제가 적용되지 않습니다.`,
         ...controlFix(s, state, `설정을 제품에 추가하고 「${closed}」${euro(closed)} 둡니다.`),
@@ -1481,24 +1460,28 @@ export const RULES: Rule[] = [
   },
   {
     id: 'turn-budget', title: '실행 한 번의 토큰 · 비용 한도', category: 'budget',
-    when: '설정 CLAUDE_CODE_MAX_BUDGET_USD = 0 이고 CLI 제공사(claude_code · codex) 모델을 쓰는 Geny 가 있는 경우, 또는 설정 EXECUTION_MAX_TOKENS · EXECUTION_MAX_COST 가 제품에 있고 값이 0 인 경우',
+    when: '제공사 분류의 실행당 비용 상한 설정(…_MAX_BUDGET_USD)이 0 이고 그 제공사 모델을 쓰는 Geny 가 있는 경우, 또는 0 이 무제한인 한 턴 한도 설정이 제품에 있고 값이 0 인 경우',
     run: (w) => {
       const out: Finding[] = [];
-      const s = w.setting('CLAUDE_CODE_MAX_BUDGET_USD');
-      const models = s && settingNum(s) === 0 ? w.ofType('LlmModel').filter((m) => CLI_PROVIDERS.includes(String(m.props.provider ?? '').toLowerCase()) && modelUsers(w, m).length > 0) : [];
-      if (s && models.length) out.push({
-        id: 'turn-budget:cli', rule: 'turn-budget', title: 'Claude Code 실행당 비용 상한 없음', severity: 'low', kind: 'setting', category: 'budget',
-        affected: ids([...models, ...models.flatMap((m) => modelUsers(w, m))]), anchor: s.id,
-        detail: '실행 한 번이 쓰는 비용에 상한이 없습니다.',
-        fix: '실행당 비용 상한을 설정합니다.',
-        where: '환경 설정 > LLM (Claude Code)',
-      });
-      // 한 턴 한도: 제품에 없는 동안은 규칙 control-missing 이 보고, 제품에 추가한 뒤에는 값 0(무제한)을 여기서 본다
-      TURN_LIMIT_KEYS.forEach((key) => {
-        const t = w.setting(key);
-        if (!t || controlState(w, key) !== 'open') return;
+      // 실행당 비용 상한: 설정이 속한 설치 분류가 곧 제공사다(설정 카탈로그의 분류)
+      w.ofType('Setting').filter((s) => /_MAX_BUDGET_USD$/.test(String(s.props.key)) && s.props.exists !== false && settingNum(s) === 0 && s.props.category).forEach((s) => {
+        const cat = String(s.props.category).toLowerCase();
+        const models = w.ofType('LlmModel').filter((m) => String(m.props.provider ?? '').toLowerCase() === cat && modelUsers(w, m).length > 0);
+        if (!models.length) return;
         out.push({
-          id: `turn-budget:${key === 'EXECUTION_MAX_TOKENS' ? 'tokens' : 'cost'}`, rule: 'turn-budget', title: `${t.title}: ${fmtSetting(t.props.value, key)}`, severity: CONTROL_MISSING[key].severity, kind: 'setting', category: 'budget',
+          id: `turn-budget:${s.props.key}`, rule: 'turn-budget', title: `${s.title}: ${fmtSetting(s.props.value, String(s.props.key))}`, severity: 'low', kind: 'setting', category: 'budget',
+          affected: ids([...models, ...models.flatMap((m) => modelUsers(w, m))]), anchor: s.id,
+          detail: '실행 한 번이 쓰는 비용에 상한이 없습니다.',
+          fix: `${s.title}${josa(s.title, '을', '를')} 0 보다 크게 설정합니다.`,
+          where: String(s.props.menu ?? ''),
+        });
+      });
+      // 한 턴 한도(0 이 무제한): 제품에 없는 동안은 규칙 control-missing 이 보고, 제품에 추가한 뒤에는 값 0 을 여기서 본다
+      w.ofType('Setting').filter((t) => t.props.closedWhen === 'nonzero').forEach((t) => {
+        const key = String(t.props.key);
+        if (controlState(w, key) !== 'open') return;
+        out.push({
+          id: `turn-budget:${key}`, rule: 'turn-budget', title: `${t.title}: ${fmtSetting(t.props.value, key)}`, severity: (t.props.severity as Severity) ?? 'mid', kind: 'setting', category: 'budget',
           affected: ids(w.out(t.id, 'configures')), anchor: t.id,
           detail: `${t.title} 값이 0(무제한)이어서 실행 중인 턴이 이 한도로 중단되지 않습니다.`,
           fix: `${t.title}${josa(t.title, '을', '를')} 1 이상으로 설정합니다.`,
@@ -1777,14 +1760,18 @@ export interface Unjudged {
   title: string;
   /** 규칙이 본 미연결 항목 */
   unread: string[];
+  /** 규칙이 찾았는데 이 설치에 없는 설정 · 결재 행위 키(「setting:KEY」 · 「action:KEY」) */
+  missing?: string[];
 }
 
 export function judge(w: World): { findings: Finding[]; unjudged: Unjudged[] } {
   const findings: Finding[] = [];
   const unjudged: Unjudged[] = [];
   RULES.forEach((r) => {
-    const { result, unread } = w.track(() => r.run(w));
-    if (unread.length) unjudged.push({ rule: r.id, title: r.title, unread });
+    const { result, unread, missing } = w.track(() => r.run(w));
+    // 미연결 항목을 봤거나, 찾는 설정 · 행위가 이 설치에 없어 아무 공백도 내지 못했으면 판정하지 못한 것이다(없다고 통과로 보지 않는다)
+    if (unread.length) unjudged.push({ rule: r.id, title: r.title, unread, ...(missing.length ? { missing } : {}) });
+    else if (!result.length && missing.length) unjudged.push({ rule: r.id, title: r.title, unread: [], missing });
     else findings.push(...result);
   });
   findings.sort((a, b) => SEV[a.severity] - SEV[b.severity] || ORDER[a.kind] - ORDER[b.kind]);

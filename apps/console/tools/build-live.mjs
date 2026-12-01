@@ -19,6 +19,10 @@ const C = await server.ssrLoadModule('/src/model/checks.ts');
 const S = await server.ssrLoadModule('/src/model/schema.ts');
 
 const raw = JSON.parse(readFileSync(rawPath, 'utf8'));
+// 운영 정책(설치 파일의 policy: 한도 임박 기준 · 슈퍼유저 비율 · 결재 대기 일수). 없으면 기본값. 판정과 화면이 같은 값을 쓴다
+const installPath = process.env.AEGIS_INSTALL ?? resolve(HOME, 'install.json');
+const policy = existsSync(installPath) ? (JSON.parse(readFileSync(installPath, 'utf8')).policy ?? undefined) : undefined;
+S.setPolicy(policy);
 // 읽지 못한 원본(응답 코드)과 일부러 읽지 않은 원본('quiet': 읽기만 해도 제품에 기록이 남는 경로)
 const bad = Object.entries(raw.status).filter(([, s]) => s !== 200 && s !== 'quiet');
 const quiet = Object.entries(raw.status).filter(([, s]) => s === 'quiet').map(([k]) => k);
@@ -392,10 +396,10 @@ function screenMenus(screens) {
   return out;
 }
 // 미연결: 이번 판에 읽지 못한 원본 · 일부러 읽지 않은 원본과, 그래서 판정하지 못한 규칙
-const unread = { failed: Object.fromEntries(bad), quiet, rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread })) };
+const unread = { failed: Object.fromEntries(bad), quiet, rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread, ...(u.missing?.length ? { missing: u.missing } : {}) })) };
 // 설치 구조: 이 판이 읽은 프론트 판(가지 · 커밋, 어디서 정했는지)과 설치의 권한 자원 수, 이 설치에 없어 뺀 화면
 const structure = { front: screensDoc?.ref ?? null, head: screensDoc?.head ?? null, frontFrom: screensDoc?.refFrom ?? null, rights: envRes.size, notHere: notHere.map((x) => x.title) };
-const snap = { readAt: raw.readAt, checkedAt: raw.readAt, source: c.source, basis: c.basis, desc: c.desc, objects: c.objects, links: c.links, menus, structure, types: c.types ?? [], unread, changes };
+const snap = { readAt: raw.readAt, checkedAt: raw.readAt, source: c.source, basis: c.basis, desc: c.desc, objects: c.objects, links: c.links, menus, structure, types: c.types ?? [], unread, ...(policy ? { policy } : {}), changes };
 if (same) snap.readAt = prev.readAt; // 데이터가 같으면 「바뀐 시각」은 그대로, 「확인한 시각」만 새로
 // 정합성 검사: 오류가 있으면 올리지 않는다
 const checked = C.runChecks(new W.World(c.objects, c.links));

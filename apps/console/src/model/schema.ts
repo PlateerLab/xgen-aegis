@@ -436,6 +436,19 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'behavior', label: '동작', type: 'string' },
       { key: 'area', label: '분야', type: 'enum', options: { approval: '결재', tool: '도구 권한', content: '내용 통제', isolation: '격리 · 전송', evidence: '기록', budget: '사용량 · 한도' } },
       { key: 'category', label: '설정 분류', type: 'string', readonly: true, source: 'config/persistent categories' },
+      { key: 'desc', label: '설명', type: 'string', readonly: true, source: 'config/persistent description' },
+      { key: 'defaultValue', label: '기본값', type: 'string', readonly: true, source: 'config/persistent default_value' },
+      { key: 'optionValues', label: '선택지', type: 'list', readonly: true, source: 'config/persistent options' },
+      { key: 'optionLabels', label: '선택지 이름', type: 'list', readonly: true, source: 'config/persistent options' },
+      { key: 'secret', label: '비밀값', type: 'bool', readonly: true, desc: '값 대신 있는지만 압니다' },
+      { key: 'unit', label: '단위', type: 'string', readonly: true },
+      { key: 'zero', label: '0 의 뜻', type: 'string', readonly: true },
+      { key: 'readFrom', label: '읽은 곳', type: 'enum', readonly: true, options: { catalog: '설정 카탈로그', api: '관리 API', deploy: '배포 값', code: '제품 코드' } },
+      { key: 'codeDefault', label: '코드 기본값', type: 'string', readonly: true, desc: '제품 코드의 기본값. 설치 값을 읽지 못하면 이 값으로 판정하지 않습니다' },
+      { key: 'deployValue', label: '배포 기본값', type: 'string', readonly: true, desc: '설치가 알려 준 배포 기본값(「배포 값으로 되돌리기」가 쓰는 값)' },
+      { key: 'closedValue', label: '통제 값', type: 'string', readonly: true, desc: '이 값이어야 통제가 적용됩니다(제품 코드 사실)' },
+      { key: 'closedWhen', label: '통제 조건', type: 'enum', readonly: true, options: { set: '값이 있으면 적용', nonzero: '0 이 아니면 적용' } },
+      { key: 'severity', label: '없을 때 심각도', type: 'enum', readonly: true, options: { high: '높음', mid: '보통', low: '낮음' } },
     ],
   },
   {
@@ -785,6 +798,8 @@ export const ABSTRACT_TYPES: AbstractType[] = [
       { key: 'id', label: '식별자', type: 'string', required: true, desc: '데이터 안에서 유일' },
       { key: 'title', label: '이름', type: 'string', required: true },
       { key: 'unread', label: '미연결', type: 'bool', desc: '이 항목의 원본을 이번 판에 읽지 못해(또는 읽으면 제품에 기록이 남아 읽지 않아) 값을 모릅니다. 규칙은 이 항목으로 공백을 열거나 닫지 않습니다' },
+      { key: 'basis', label: '근거 판', type: 'string', readonly: true, desc: '제품 코드에서 확인한 사실이면 그 코드의 판(가지 · 커밋)' },
+      { key: 'unverified', label: '판 확인 안 됨', type: 'bool', readonly: true, desc: '제품 코드에서 확인한 사실인데 이 설치가 돌리는 제품 판이 그 근거 판과 다르거나 알 수 없습니다. 규칙은 이 항목으로 공백을 열거나 닫지 않습니다' },
     ],
     links: ['gap'],
   },
@@ -1040,12 +1055,14 @@ export function propLabel(typeId: string, key: string) {
   return OT[typeId]?.props.find((p) => p.key === key)?.label ?? key;
 }
 
-/** 한도 임박 기준(%). 제품의 NEAR_LIMIT_PCT 와 같은 값(xgen-workflow agent_resource_limits.py:41). */
-export const NEAR_PCT = 85;
-/** 자원 한도 정책의 배포 기본값(MB, agent_resource_limits.py:36-47). 설정 키 → 값. 관리 API 를 읽지 못한 경우와 「배포 설정 값 복원」이 같은 값을 쓴다 */
-export const DEPLOY_LIMIT_MB: Record<string, number> = {
-  AGENT_RESOURCE_WORKSPACE_DEFAULT_MB: 10240, AGENT_RESOURCE_WORKSPACE_MAX_MB: 102400, AGENT_RESOURCE_SANDBOX_DEFAULT_MB: 20480, AGENT_RESOURCE_SANDBOX_MAX_MB: 61440,
-};
+/** 운영 정책(설치 파일의 policy 칸, 없으면 이 기본값). caseFromSnapshot 이 그 설치의 값으로 바꾼다 */
+export const POLICY = { nearPct: 85, superuserShare: 20, superuserMin: 5, approvalWaitDays: 30 };
+/** 한도 임박 기준(%): 운영 정책 값. 제품이 한도 상태를 알려 주면 그 상태가 먼저다(usageState) */
+export let NEAR_PCT = POLICY.nearPct;
+export function setPolicy(p: Partial<typeof POLICY> | undefined): void {
+  Object.entries(p ?? {}).forEach(([k, v]) => { if (k in POLICY && typeof v === 'number' && Number.isFinite(v)) (POLICY as Record<string, number>)[k] = v; });
+  NEAR_PCT = POLICY.nearPct;
+}
 
 export type UsageState = 'over' | 'near' | 'ok' | 'unlimited' | 'unknown';
 
@@ -1061,6 +1078,9 @@ export function usagePct(o: { props: Record<string, unknown> }): number | null {
 
 /** 샌드박스 · 작업 공간의 한도 상태. */
 export function usageState(o: { props: Record<string, unknown> }): UsageState {
+  // 제품이 계산한 한도 상태가 있으면 그것(제품의 임박 기준을 따른다)
+  const st = o.props.limitState;
+  if (st === 'over' || st === 'near' || st === 'ok' || st === 'unlimited') return st;
   if (o.props.quotaMB === 0) return 'unlimited';
   if (num(o.props.usedMB) === null) return 'unknown';
   const pct = usagePct(o);
@@ -1082,71 +1102,40 @@ export function fmtTokens(n: unknown): string {
   return Number.isFinite(v) ? v.toLocaleString('ko-KR') : '-';
 }
 
-const SETTING_COMMON: Record<string, string> = {
-  '': '비어 있음', true: '켜짐', false: '꺼짐', off: '꺼짐', on: '켜짐', observe: '기록만', enforce: '막기', auto: '가능한 경우', require: '필수', allowlist: '허용 목록',
-  pass: '결재 없이 통과', block: '막음', live_original: '원본으로 실행', continue: '턴 계속', stop: '턴 멈춤', owner_full: '주인 권한 · 전체 도구', guest_rules: '게스트 규칙',
-  agent: '에이전트 단위', agent_user: '에이전트 × 사용자 단위', none: '없음', required: '필수',
-  allow: '막지 않고 진행', ssh: '상한 밖: SSH 서버 접속', narrowest: '가장 좁은 묶음으로 판정', unjudged: '판정 없이 실행', all: '모두 허용', read_only: '읽기만 허용', hold: '확인 전까지 막음',
-  global: '모든 역할', scoped: '감독 범위 안', publication: '승인된 발행본으로 실행', all_turns: '모든 턴 녹화', owner_turns: '주인 턴만 녹화', recall: '설치 사본 회수', deny_internal: '회사 DB · 플랫폼 내부 차단',
-  refuse_start: '기동 거부', env_value: '파드 명세에 값으로', secret_ref: 'Secret 참조', deploy_default: '배포 설정 값으로 진행', skip: '보관 건너뜀', alert_hold: '알림 · 파드 교체 보류',
-  allowed: '허용', blocked: '차단', department_personal: '부서용 · 개인형 구분', catalog_locked: '정의의 모델로 고정', shared_key: '공용 키로 진행', limited: '한도 설정',
-  bypass: '결재 없이 저장', follow_filestore: '파일 저장소 결재를 따름',
-};
-
-// 설정 키마다 다른 값 표기. 값 목록이 정해진 키는 표, 숫자 값인 키는 단위를 붙이는 함수.
-const SETTING_ENUM: Record<string, Record<string, string>> = {
-  AI_CHAT_QUOTA_SCOPE: { guest: '게스트만', all: '모든 사용자', off: '적용 안 함' },
-  SANDBOX_ROLE: { legacy: '공용 파드', control: '사용자별 워커 파드', worker: '워커' },
-  SANDBOX_INTERNAL_TOKEN: { empty: '빈 값', set: '설정됨', unknown: '확인 안 됨' },
-  PIP_INDEX_URL: { public: '공용 저장소', mirror: '사내 미러', unknown: '확인 안 됨' },
-  XGEN_SHARED_DEFINITION_WRITE_ONLY: { true: '조회 제한', false: '조회 가능' },
-  SANDBOX_SHELL_CONFINE: { off: '꺼짐', auto: '가능한 경우', require: '필수', unknown: '확인 안 됨' },
-  SHARE_POLICY: { INDEPENDENT: '배포와 무관하게 공유', DEPLOY_GATED: '배포 승인 후 공유' },
-  SHARE_PERMISSION_MODE: { READ_ONLY: '읽기만', READ_WRITE_ALLOWED: '읽기 · 쓰기 허용' },
-  SHARE_ON_UNDEPLOY: { SUSPEND: '공유 중지 후 재배포 시 복원', REVOKE: '공유 설정 삭제', RETAIN: '기존 공유 유지' },
-  XGEN_SANDBOX_BACKEND: { '': '기존 샌드박스(값 없음)', sandbox: '기존 샌드박스(파드)', vm: '에이전트 컴퓨터(VM)' },
-  XGEN_VM_FALLBACK: { '': '기존 샌드박스로 넘김(값 없음)', on: '기존 샌드박스로 넘김', off: '넘기지 않음' },
-  XGEN_VM_NETWORK: { '': 'proxy(값 없음)', proxy: 'proxy · 웹만, 허용 목록 적용', nat: 'nat · 모든 공인 주소', none: 'none · 바깥과 통신하지 않음' },
-  XGEN_VM_EGRESS_MODE: { '': '정책 없음(네트워크 설정만 적용)', block: '차단 · 플랫폼 주소만', allowlist: '부분 허용', open: '전체 허용' },
-  XGEN_VM_APP_SERVING: { '': '작업 중인 앱(값 없음)', workspace: '작업 중인 앱', release: '배포 버전(에이전트의 컴퓨터)', dedicated: '배포 버전(앱 서빙 컴퓨터)' },
-  REFRESH_ROTATION_MODE: { off: '회전 안 함', browser: '브라우저 로그인만 회전', enforce: '모든 클라이언트 회전' },
-  SANDBOX_EGRESS_POLICY: { '': '차단 없음', deny_internal: '회사 DB · 플랫폼 내부 차단', allowlist: '허용 목록' },
-  AGENT_FREEZE_ENABLED: { true: '켜짐', false: '꺼짐' },
-};
-const SETTING_NUMBER: Record<string, (n: number) => string> = {
-  GENY_TURN_IDLE_TIMEOUT_S: (n) => `${n.toLocaleString('ko-KR')}초`,
-  GENY_TURN_MAX_WALL_S: (n) => `${n.toLocaleString('ko-KR')}초`,
-  INACTIVITY_TIMEOUT_MIN: (n) => (n === 0 ? '꺼짐' : `${n.toLocaleString('ko-KR')}분`),
-  CLAUDE_CODE_MAX_BUDGET_USD: (n) => (n === 0 ? '상한 없음' : `${n.toLocaleString('ko-KR')} USD`),
-  EXECUTION_MAX_TOKENS: (n) => (n === 0 ? '0(무제한)' : n.toLocaleString('ko-KR')),
-  EXECUTION_MAX_COST: (n) => (n === 0 ? '0(무제한)' : n.toLocaleString('ko-KR')),
-  XGEN_APP_LLM_RPM: (n) => `분당 ${n.toLocaleString('ko-KR')}회`,
-  GENY_AGENT_BUILDER_DAILY_LIMIT: (n) => `하루 ${n.toLocaleString('ko-KR')}개`,
-  KNOWLEDGE_TTL_MAX_DAYS: (n) => `${n.toLocaleString('ko-KR')}일`,
-  FILESTORE_TTL_MAX_DAYS: (n) => `${n.toLocaleString('ko-KR')}일`,
-  XGEN_CLOUD_GC_VERSION_DAYS: (n) => `${n.toLocaleString('ko-KR')}일`,
-  LLM_CLI_RUNS_RETENTION_DAYS: (n) => `${n.toLocaleString('ko-KR')}일`,
-  MCP_CALL_LOG_RETENTION_DAYS: (n) => `${n.toLocaleString('ko-KR')}일`,
-  CLAUDE_CODE_MAX_CONCURRENT_PER_POD: (n) => (n === 0 ? '0(제한 없음)' : `${n.toLocaleString('ko-KR')}건`),
-  XGEN_VM_ALWAYS_ON_MAX_PER_USER: (n) => (n === 0 ? '꺼짐' : `${n.toLocaleString('ko-KR')}대`),
-  SANDBOX_APP_IDLE_TTL_S: (n) => (n === 0 ? '0(유휴에도 종료 안 함)' : `${n.toLocaleString('ko-KR')}초`),
-  SANDBOX_WORK_CACHE_MAX_GB: (n) => `${n.toLocaleString('ko-KR')} GB`,
-};
-const isResourceMB = (key: string) => /^AGENT_RESOURCE_.+_MB$/.test(key);
+// 운영 설정 값의 이름표 · 단위: 설치의 설정 카탈로그(선택지 · 이름표)와 제품 사실이 적은 선택지 · 단위를 설정 키마다 모은다.
+// 키마다 손으로 적은 표는 두지 않는다(caseFromSnapshot 이 그 설치의 설정으로 등록한다)
+interface SettingMeta { options: Record<string, string>; unit?: string; zero?: string }
+const SETTING_META = new Map<string, SettingMeta>();
+export function registerSettings(objects: { type: string; props: Record<string, unknown> }[]): void {
+  SETTING_META.clear();
+  objects.forEach((o) => {
+    const key = o.props.key;
+    if (o.type !== 'Setting' || typeof key !== 'string') return;
+    const vs = Array.isArray(o.props.optionValues) ? (o.props.optionValues as string[]) : [];
+    const ls = Array.isArray(o.props.optionLabels) ? (o.props.optionLabels as string[]) : [];
+    const options = Object.fromEntries(vs.map((v, i) => [v, ls[i] || v]));
+    SETTING_META.set(key, { options, unit: typeof o.props.unit === 'string' ? o.props.unit : undefined, zero: typeof o.props.zero === 'string' ? o.props.zero : undefined });
+  });
+}
+// 키 이름 끝의 단위(설정 이름 짓는 관례): 초 · 분 · 일 · GB · MB · USD
+const SUFFIX_UNIT: [RegExp, string][] = [[/_S$|_SEC(ONDS)?$/, '초'], [/_MIN(UTES)?$/, '분'], [/_DAYS?$/, '일'], [/_GB$/, ' GB'], [/_USD$/, ' USD'], [/_RPM$/, '회/분']];
+// 값 낱말 중 어느 설정에나 같은 뜻인 것
+const PLAIN: Record<string, string> = { '': '비어 있음', true: '켜짐', false: '꺼짐', on: '켜짐', off: '꺼짐', set: '설정됨', unknown: '확인 안 됨' };
+const isResourceMB = (key: string) => /_MB$/.test(key);
 
 /** 운영 설정 값의 화면 표기. key 를 넘기면 그 설정 키의 표기(단위 · 값 이름)를 먼저 본다. */
 export function fmtSetting(v: unknown, key?: string): string {
   const s = String(v ?? '');
-  if (key) {
-    const named = SETTING_ENUM[key]?.[s];
-    if (named) return named;
-    const n = s.trim() === '' ? NaN : Number(s);
-    if (Number.isFinite(n)) {
-      if (isResourceMB(key)) return n === 0 ? '제한 없음' : fmtMB(n);
-      if (SETTING_NUMBER[key]) return SETTING_NUMBER[key](n);
-    }
+  const meta = key ? SETTING_META.get(key) : undefined;
+  if (meta?.options[s]) return meta.options[s];
+  const n = s.trim() === '' ? NaN : Number(s);
+  if (key && Number.isFinite(n)) {
+    if (n === 0 && meta?.zero) return meta.zero;
+    if (isResourceMB(key)) return n === 0 ? '제한 없음' : fmtMB(n);
+    const unit = meta?.unit ?? SUFFIX_UNIT.find(([re]) => re.test(key))?.[1];
+    if (unit) return `${n.toLocaleString('ko-KR')}${unit}`;
   }
-  return SETTING_COMMON[s] ?? s;
+  return PLAIN[s] ?? s;
 }
 
 // 0 이 「제한 없음」을 뜻하는 용량 속성

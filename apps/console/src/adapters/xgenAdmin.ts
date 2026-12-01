@@ -5,15 +5,15 @@
 // 아이디는 원본의 키에서 만든다(사람 u-<id>, Geny wf-<workflow_id>, 결재 행위 act-<action_type>, Geny 별 자원 ws- · sbx- · snap- · mem-<workflow_id>, 토큰 한도 정책 tq-<id> …).
 // 그래서 다시 읽어도 같은 대상은 같은 아이디라, 두 번 읽은 결과를 비교하면 바뀐 것만 나온다(증분).
 
-import { ADMIN_SETTINGS, BUNDLE_EFFECTS, CODE_FACT_LINKS, GENY, PLATFORM_FACT_IDS, REC_MODEL_LIMIT, SETTING_TARGETS, gateLinks, workerPodLimit } from '../cases/geny';
+import { BUNDLE_EFFECTS, CODE_FACT_LINKS, DEPLOY_TEMPLATES, FACT_BASIS, GENY, PLATFORM_FACT_IDS, REC_MODEL_LIMIT, SETTING_TARGETS, fillDeploy, gateLinks } from '../cases/geny';
 import { buildBaseline, type OrgValues } from '../model/baseline';
 import { modelCapped } from '../model/rules';
-import { ACTION_TYPES, DEPLOY_LIMIT_MB, LT, NEAR_PCT, OT, fmtValue, registerTypes, type DynamicType } from '../model/schema';
+import { ACTION_TYPES, LT, NEAR_PCT, OT, fmtValue, registerSettings, registerTypes, setPolicy, type DynamicType } from '../model/schema';
 import { registerContractOps } from '../model/manage';
 import { World, type CaseData, type Link, type Menu, type Obj } from '../model/world';
 import { addActivity } from './activity';
 import { addInfra, brand, type InfraRaw } from './infra';
-import { addRights, addSettingGroups } from './rights';
+import { addRights, addSettingGroups, addSettings } from './rights';
 import { addIncidents } from './incidents';
 import { addScreenLists } from './screens';
 import { addUsage } from './usage';
@@ -29,6 +29,8 @@ export interface AdminRaw {
   infra?: InfraRaw;
   /** 원본 키별 응답 코드(200 · 404 · 'quiet' 읽지 않기로 한 경로 …) */
   status?: Record<string, number | string>;
+  /** 원본 키별로 읽은 경로 */
+  urls?: Record<string, string>;
   /** 그 설치가 돌리는 프론트 판의 화면 계약(tools/scan-screens.mjs). 관리 권한에 메뉴 이름 · 화면 유무를 붙인다 */
   screens?: J;
   /** 수집 계정: 그 계정의 로그인이 울리는 알림 규칙은 장애 알림에서 뺀다 */
@@ -133,13 +135,31 @@ const modelIdOf = (provider: string, modelId: string) => `llm-${provider}-${shor
 const depthOf = (objects: Obj[], target: unknown) => objects.find((x) => x.type === 'TokenDepth' && x.props.key === target)?.id;
 // 기본 도구 패밀리 스위치(GENY_TOOLS_<패밀리>_ENABLED, builtin_tools.py:61-101). 설정하지 않은 패밀리는 허용
 const TOOL_FAMILIES = ['web', 'parsing', 'ssh', 'workflow', 'filesystem', 'shell', 'audio', 'agent_builder'];
-// 설정 저장소에 키가 없는 경우의 제품 기본값(없는 키는 설정 Object 를 만들지 않는다)
-const SETTING_DEFAULT: Record<string, string> = { AI_CHAT_QUOTA_SCOPE: 'guest', CLAUDE_CODE_MAX_BUDGET_USD: '0', GENY_AGENT_BUILDER_DAILY_LIMIT: '20' };
-// 한도 정책 설정 키 → 관리 API 필드. 관리 API 를 읽지 못한 경우에만 배포 기본값(DEPLOY_LIMIT_MB)을 쓴다
-const LIMIT_FIELD: Record<string, string> = {
-  AGENT_RESOURCE_WORKSPACE_DEFAULT_MB: 'workspace_default_bytes', AGENT_RESOURCE_WORKSPACE_MAX_MB: 'workspace_max_bytes',
-  AGENT_RESOURCE_SANDBOX_DEFAULT_MB: 'sandbox_default_bytes', AGENT_RESOURCE_SANDBOX_MAX_MB: 'sandbox_max_bytes',
+// 자원 관리 API 의 한도 정책 칸(바이트) → 한도 설정 키 · 이름. 현재값은 policy, 배포 기본값은 policy.deployment 에서 읽는다(못 읽으면 미연결)
+const LIMIT_FIELD: Record<string, [string, string]> = {
+  AGENT_RESOURCE_WORKSPACE_DEFAULT_MB: ['workspace_default_bytes', '작업 공간 기본 한도'], AGENT_RESOURCE_WORKSPACE_MAX_MB: ['workspace_max_bytes', '작업 공간 사용자 최대'],
+  AGENT_RESOURCE_SANDBOX_DEFAULT_MB: ['sandbox_default_bytes', '샌드박스 기본 한도'], AGENT_RESOURCE_SANDBOX_MAX_MB: ['sandbox_max_bytes', '샌드박스 사용자 최대'],
 };
+/** 설정 키 → 새 설정 Object 의 아이디 */
+const settingIdOf = (key: string) => `set-${key.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+/** 설치가 돌리는 제품 판: 인프라 원본의 제품 이미지 경로(<레지스트리>/<제품>/<가지>/<저장소>:<태그>)에서 저장소마다 가지를 읽는다 */
+function productBranches(infra: J): Map<string, string> {
+  const out = new Map<string, string>();
+  ((infra?.argocd ?? []) as J[]).forEach((app) => ((app?.images ?? []) as string[]).forEach((img) => {
+    const m = /\/([^/:]+)\/([^/:]+):[^/]*$/.exec(String(img));
+    if (m && !out.has(m[2])) out.set(m[2], m[1]);
+  }));
+  return out;
+}
+/** 설치의 배포 값: 인프라 원본의 ConfigMap 데이터 · 워크로드 환경 변수(값으로 적힌 것) · 러너 설정. 키 → 값(여러 곳이 다르면 처음 본 값) */
+function deployValues(infra: J): Map<string, string> {
+  const out = new Map<string, string>();
+  const put = (k: unknown, v: unknown) => { if (typeof k === 'string' && v !== undefined && v !== null && typeof v !== 'object' && !out.has(k)) out.set(k, String(v)); };
+  Object.entries((infra?.sandbox?.config ?? {}) as Record<string, J>).forEach(([k, v]) => put(k, v));
+  ((infra?.config?.configMaps ?? []) as J[]).forEach((c) => Object.entries((c?.data ?? {}) as Record<string, J>).forEach(([k, v]) => { if (!/^<\d+ chars>$/.test(String(v))) put(k, v); }));
+  ((infra?.workloads ?? []) as J[]).forEach((w) => ((w?.containers ?? []) as J[]).forEach((c) => ((c?.env ?? []) as J[]).forEach((e) => put(e?.name, e?.value))));
+  return out;
+}
 
 export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const d = raw.data;
@@ -159,6 +179,36 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
 
   // 코드에서 확인한 동작 · 내장 도구 · 샌드박스 · 외부 노출 경로(이들끼리의 링크는 오브젝트를 다 만든 뒤 CODE_FACT_LINKS 로)
   GENY.objects.filter((x) => CODE_FACT_IDS.includes(x.id)).forEach((x) => o(x.id, x.type, x.title, { ...x.props }));
+  // 제품 판: 사실을 읽은 저장소마다 설치가 돌리는 가지가 사실의 근거 가지와 같아야 그 설치의 사실로 본다(모르면 확인 안 됨)
+  const branches = productBranches(raw.infra);
+  const factsVerified = Object.keys(FACT_BASIS.commits).every((repo) => branches.get(repo) === FACT_BASIS.branch);
+  const basis = `${FACT_BASIS.branch} · ${Object.entries(FACT_BASIS.commits).map(([r, c]) => `${r}@${c}`).join(' · ')}`;
+  objects.forEach((x) => { x.props.basis = basis; if (!factsVerified) x.props.unverified = true; });
+  // 설치의 배포 값(인프라 원본)과 관리 API 가 알려 주는 배포 값: 배포 값 사실과 사실 글 속 배포 값 자리를 이 값으로 채운다
+  const deploy = deployValues(raw.infra);
+  const policyMB = (b: unknown) => { const v = toMB(b); return v === undefined ? undefined : String(v); };
+  Object.entries(LIMIT_FIELD).forEach(([k, [f]]) => { const v = policyMB(d.genyLimits?.policy?.deployment?.[f]); if (v !== undefined) deploy.set(k, v); });
+  const idle = int(d.genySandboxes?.worker_idle_ttl_s);
+  if (idle !== undefined) deploy.set('SANDBOX_WORKER_IDLE_TTL_S', String(idle));
+  objects.filter((x) => x.type === 'Setting' && x.props.readFrom === 'code').forEach((x) => {
+    const v = deploy.get(String(x.props.key));
+    if (v !== undefined) Object.assign(x.props, { value: v, readFrom: 'deploy' });
+  });
+  Object.entries(DEPLOY_TEMPLATES).forEach(([id, props]) => {
+    const x = objects.find((y) => y.id === id);
+    if (x) Object.entries(props).forEach(([k, t]) => { x.props[k] = fillDeploy(t, deploy, factsVerified); });
+  });
+  // 운영 설정: 설치의 설정 카탈로그 전부(사실의 설정도 설치에 그 키가 있으면 설치 값으로). 메뉴는 그 설치에서 설정 카탈로그를 목록으로 보여 주는 화면
+  const sameApi = (a: unknown, b: unknown) => String(a ?? '').split('?')[0].replace(/\/+$/, '') === String(b ?? '').split('?')[0].replace(/\/+$/, '');
+  // 설정 카탈로그를 목록(region · table)으로 읽는 화면 가운데, 화면의 API 중 설정 카탈로그 API 비중이 가장 큰 화면(설정 전용 화면)
+  const cfgPath = String(raw.urls?.config ?? '').split('?')[0].replace(/\/+$/, '');
+  const share = (sc: J) => { const apis = (sc?.apis ?? []) as J[]; return apis.filter((a) => String(a?.path ?? '').startsWith(cfgPath)).length / Math.max(1, apis.length); };
+  const configScreen = !cfgPath ? undefined : ((raw.screens?.screens ?? []) as J[])
+    .filter((sc) => ((sc?.apis ?? []) as J[]).some((a) => a?.method === 'GET' && sameApi(a.path, cfgPath) && ['region', 'table'].includes(a.role)))
+    .sort((a, b) => share(b) - share(a))[0];
+  addSettings(d, { o, l, has: (id) => has.has(id), objects, menu: configScreen ? (configScreen.menu ?? []).join(' > ') : '', idOf: settingIdOf });
+  /** 설정 키로 운영 설정 아이디를 찾는다(없으면 그 키의 새 아이디: 링크는 양끝이 있을 때만 생긴다) */
+  const sid = (key: string) => objects.find((x) => x.type === 'Setting' && x.props.key === key)?.id ?? settingIdOf(key);
 
   // 역할
   const roles: J[] = d.roles?.roles ?? [];
@@ -210,44 +260,37 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const evalInUse = links.some((x) => x.type === 'routesTo' && links.some((y) => y.type === 'usesForm' && y.from === x.to && links.some((z) => z.type === 'evaluates' && z.from === y.to)));
   if (ev) objects.find((x) => x.id === 'eval-active')!.props.inApproval = evalInUse;
 
-  // 설정(관리 화면 값) · 통제 정책
-  // 원본을 읽지 못하면(src) 값을 기본값으로 채우지 않고 미연결로 둔다(꺼짐 · 없음으로 판정하지 않는다)
-  const S = (id: string, title: string, key: string, value: J, menu: string, src = 'config') => o(id, 'Setting', title, read(src)
-    ? { key, value: value === undefined || value === null ? '' : String(value), menu, exists: true }
-    : { key, value: '', menu, exists: true, unread: true });
-  S('set-share', '공유 정책', 'SHARE_POLICY', cfg.SHARE_POLICY, '환경 설정 > 전체 설정');
-  S('set-exempt', '슈퍼유저 결재 면제', 'APPROVAL_SUPERUSER_EXEMPT', String(!!d.approvalPolicies?.superuser_exempt), '결재 설정 > 결재 목록 설정', 'approvalPolicies');
-  S('set-toolperm', '도구 권한 판정', 'TOOL_PERMISSION', d.toolPermOverview?.settings?.enabled ? 'on' : 'off', '사용자 / 접근제어 > 도구 권한', 'toolPermOverview');
-  S('set-tpdefault', '기본 적용 방식', 'TOOL_PERMISSION_DEFAULT_MODE', d.toolPermOverview?.settings?.default_mode ?? 'observe', '사용자 / 접근제어 > 도구 권한', 'toolPermOverview');
-  S('set-maker', '에이전트 제작 권한 관리', 'AGENT_PERMISSION_MANAGEMENT', String(truthy(cfg.AGENT_PERMISSION_MANAGEMENT)), '환경 설정 > 전체 설정');
-  S('set-guard', '가드레일 제공자', 'GUARDER_PROVIDER', cfg.GUARDER_PROVIDER ?? 'none', '환경 설정 > 가드레일');
-  S('set-smtp', '메일 허용 도메인', 'SMTP_ALLOWED_DOMAINS', cfg.SMTP_ALLOWED_DOMAINS ?? '', '환경 설정 > 전체 설정');
-  // 자원 · 토큰 · 모델 설정. 한도 정책 4개는 자원 관리 API 의 정책 값(바이트 → MB), 나머지는 설정 저장소 값(설정을 읽지 못한 경우 만들지 않는다)
+  // 관리 API 가 알려 주는 설정 값(설정 카탈로그 밖): 결재 면제 · 도구 권한 판정 · 자원 한도 정책. 원본을 못 읽으면 값을 채우지 않고 미연결로 둔다
+  const S = (id: string, title: string, key: string, value: J, src: string, more: Obj['props'] = {}) => {
+    const known = read(src) && value !== undefined && value !== null;
+    const props = { key, value: known ? String(value) : '', exists: true, readFrom: 'api', ...more, ...(known ? {} : { unread: true }) };
+    const x = objects.find((y) => y.type === 'Setting' && y.props.key === key);
+    if (x) Object.assign(x.props, props); else o(id, 'Setting', title, props);
+  };
+  const ap = d.approvalPolicies;
+  S('set-exempt', '슈퍼유저 결재 면제', 'APPROVAL_SUPERUSER_EXEMPT', ap && 'superuser_exempt' in ap ? String(!!ap.superuser_exempt) : undefined, 'approvalPolicies');
+  const tps = d.toolPermOverview?.settings;
+  S('set-toolperm', '도구 권한 판정', 'TOOL_PERMISSION', tps && 'enabled' in tps ? (tps.enabled ? 'on' : 'off') : undefined, 'toolPermOverview');
+  S('set-tpdefault', '기본 적용 방식', 'TOOL_PERMISSION_DEFAULT_MODE', tps?.default_mode, 'toolPermOverview');
+  // 자원 한도 정책 4개: 현재값은 정책 값, 배포 기본값은 policy.deployment(「배포 값으로 되돌리기」가 쓴다)
   const limitPolicy: Record<string, J> = d.genyLimits?.policy ?? {};
-  // 음성 패밀리는 받아쓰기 주소가 있어야 도구로 노출된다(builtin_tools.py:222)
-  const toolFamilies = TOOL_FAMILIES.filter((f) => String(cfg[`GENY_TOOLS_${f.toUpperCase()}_ENABLED`] ?? 'true').toLowerCase() !== 'false' && (f !== 'audio' || String(cfg.GENY_STT_API_URL ?? '').trim() !== ''));
-  ADMIN_SETTINGS.forEach((x) => {
-    const lp = LIMIT_FIELD[x.key];
-    // 한도 정책 4개는 자원 관리 API(genyLimits) 값, 그 밖은 설정 저장소 값. 원본을 못 읽으면 미연결
-    if (lp) { const v = toMB(limitPolicy[lp]); S(x.id, x.title, x.key, v ?? DEPLOY_LIMIT_MB[x.key], x.menu, v !== undefined || !raw.status ? 'genyLimits' : '@unread'); return; }
-    const value = x.key === 'GENY_TOOLS_ENABLED' ? toolFamilies.join(',') : cfg[x.key] ?? SETTING_DEFAULT[x.key];
-    if (!read('config') || (value !== undefined && value !== null)) S(x.id, x.title, x.key, value, x.menu);
+  Object.entries(LIMIT_FIELD).forEach(([key, [f, title]]) => S(settingIdOf(key), title, key, policyMB(limitPolicy[f]), 'genyLimits', filled({ deployValue: deploy.get(key) })));
+  // 기본 도구 패밀리(코드 사실): 패밀리마다 켜고 끄는 설정이 설치에 있으면 그 값, 없으면 코드 기본값(켜짐). 제품 판을 확인하지 못하면 판단하지 않는다
+  const famKey = (f: string) => `GENY_TOOLS_${f.toUpperCase()}_ENABLED`;
+  const famOn = (f: string) => { const v = objects.find((x) => x.type === 'Setting' && x.props.key === famKey(f))?.props.value; return v === undefined ? true : String(v).toLowerCase() !== 'false'; };
+  const sttSet = String(objects.find((x) => x.type === 'Setting' && x.props.key === 'GENY_STT_API_URL')?.props.value ?? '').trim() !== '';
+  o('set-toolfamilies', 'Setting', '기본 도구 패밀리', {
+    key: 'GENY_TOOLS_ENABLED', value: TOOL_FAMILIES.filter((f) => famOn(f) && (f !== 'audio' || sttSet)).join(','), exists: true, readFrom: 'code', basis,
+    ...(factsVerified ? {} : { unverified: true }),
   });
-  // 러너 배포 값: 역할은 파드 재고로 읽는다. 내부 토큰 · 패키지 저장소는 값이 설정됐는지 알려 주는 API 가 없어 「확인 안 됨」으로 둔다
+  // 러너 배포 값: 역할은 파드 재고 응답(관리 API)이 먼저, 셸 격리 · 내부 토큰 · 패키지 저장소는 배포 값을 읽었으면 그 값
   const setProp = (id: string, key: string, value: Obj['props'][string]) => { const x = objects.find((y) => y.id === id); if (x) x.props[key] = value; };
   const runnerRole = String(d.genySandboxes?.role ?? '');
-  if (['legacy', 'control', 'worker'].includes(runnerRole)) { setProp('set-sbxrole', 'value', runnerRole); setProp('sbx', 'mode', runnerRole === 'legacy' ? 'legacy' : 'control'); }
-  setProp('set-sbxtoken', 'value', 'unknown');
-  setProp('set-pkgindex', 'value', 'unknown');
-  // 셸 격리도 배포 값이고 값을 알려 주는 관리 API 가 없다(코드 기본값은 auto)
-  setProp('set-confine', 'value', 'unknown');
-  setProp('sbx', 'confine', 'unknown');
-  // 워커 파드의 유휴 회수 시간은 파드 재고 응답의 값으로 적는다
-  const idleTtl = int(d.genySandboxes?.worker_idle_ttl_s);
-  const podKind = objects.find((x) => x.id === 'rk-workerpod');
-  if (idleTtl !== undefined && podKind) podKind.props.limit = workerPodLimit(idleTtl);
+  if (runnerRole) { S('set-sbxrole', '러너 역할', 'SANDBOX_ROLE', runnerRole, 'genySandboxes'); setProp('sbx', 'mode', runnerRole === 'legacy' ? 'legacy' : 'control'); }
+  const confine = objects.find((x) => x.type === 'Setting' && x.props.key === 'SANDBOX_SHELL_CONFINE');
+  setProp('sbx', 'confine', confine?.props.readFrom === 'deploy' ? String(confine.props.value) : 'unknown');
   const keepDays = int(d.genyWorkspaces?.retention_days);
-  if (keepDays !== undefined) setProp('set-gc', 'value', String(keepDays));
+  if (keepDays !== undefined) S('set-gc', '작업 공간 버전 보관', 'XGEN_CLOUD_GC_VERSION_DAYS', String(keepDays), 'genyWorkspaces');
   const piiOn = truthy(cfg.IS_AVAILABLE_PIIS);
   const points = [truthy(cfg.PII_BLOCK_CHAT_INPUT) && 'chat_input', truthy(cfg.PII_BLOCK_MODEL_INPUT) && 'model_input', truthy(cfg.PII_STRIP_CHAT_UPLOAD) && 'upload'].filter(Boolean) as string[];
   // 통제 정책 켜짐 · 꺼짐은 설정 저장소 값이다. 설정을 못 읽으면 미연결(꺼짐으로 보지 않는다)
@@ -257,10 +300,10 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   o('cp-forbid', 'ControlPolicy', `금칙어(규칙 ${(d.forbiddenWords ?? []).filter((x: J) => x.is_active).length}개)`, { policyType: 'forbidden', enabled: fwOn, points: fwOn && truthy(cfg.FORBIDDEN_WORDS_BLOCK_CHAT_INPUT) ? ['chat_input'] : [], failOpen: false, onGeny: true, exists: true, ...cfgUnread });
   const gp = String(cfg.GUARDER_PROVIDER ?? 'none');
   o('cp-guard', 'ControlPolicy', '가드레일', { policyType: 'guarder', enabled: gp !== 'none' && gp !== '', points: [], failOpen: truthy(cfg.GUARDER_FAIL_OPEN), onGeny: false, exists: true, ...cfgUnread });
-  l('configures', 'set-guard', 'cp-guard'); l('configures', 'set-tpdefault', 'set-toolperm');
-  l('configures', 'set-share', 'act-agent.share'); l('configures', 'set-exempt', 'act-agent.deploy'); l('configures', 'set-apfail', 'act-agent.deploy');
+  l('configures', sid('GUARDER_PROVIDER'), 'cp-guard'); l('configures', 'set-tpdefault', 'set-toolperm');
+  l('configures', sid('SHARE_POLICY'), 'act-agent.share'); l('configures', 'set-exempt', 'act-agent.deploy'); l('configures', 'set-apfail', 'act-agent.deploy');
   objects.filter((x) => x.type === 'ToolBundle').forEach((b) => l('configures', 'set-toolperm', b.id));
-  l('configures', 'set-smtp', 'tb-msg');
+  l('configures', sid('SMTP_ALLOWED_DOMAINS'), 'tb-msg');
 
   // Geny: 결재 · 공유 · 판정에 걸린 것(정의를 읽은 것)과, 소유자만 쓰는 작업 중 Geny 는 사용자 속성의 수로만 센다
   const defs: Record<string, J> = d.definitions ?? {};
@@ -296,7 +339,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
         l('owns', `u-${a.user_id}`, id);
         // 앱을 만드는 Geny 는 앱 도구를 쓰고 러너 샌드박스에서 실행된다(정의를 읽지 않아 다른 구성은 비운다)
         if (appCount.has(wid)) { l('callsTool', id, 'gt-app'); l('runsIn', id, 'sbx'); }
-        if (a.is_shared) { (a.share_roles ?? []).forEach((rn: string) => roleIdByName[rn] && l('sharedWith', id, roleIdByName[rn])); l('gatedBy', id, 'act-agent.share'); l('configures', 'set-sharerun', id); l('configures', 'set-defview', id); l('configures', 'set-shareperm', id); }
+        if (a.is_shared) { (a.share_roles ?? []).forEach((rn: string) => roleIdByName[rn] && l('sharedWith', id, roleIdByName[rn])); l('gatedBy', id, 'act-agent.share'); l('configures', 'set-sharerun', id); l('configures', 'set-defview', id); l('configures', sid('SHARE_PERMISSION_MODE'), id); }
       } else draft[`u-${a.user_id}`] = (draft[`u-${a.user_id}`] ?? 0) + 1;
       return;
     }
@@ -343,7 +386,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     // Geny 기본 도구(server_host.py:60-95 · user_pc.py:1-17): 셸 · 파일 쓰기, 시스템 패키지, 읽기, 도구 만들기, 예약 등록, 자기 설정 변경, 앱, 사용자 PC. 기억을 켰으면 기억 쓰기
     ['gt-fs', 'gt-pkg', 'gt-read', 'gt-forge', 'gt-job', 'gt-self', 'gt-app', 'gt-device'].forEach((t) => l('callsTool', id, t));
     // 기본 웹 도구(WebFetch · WebSearch)는 설정으로 끄지 않으면 켜져 있고 웹 묶음으로 판정된다(builtin_tools.py:61-76 · tool_permission_wrap.py:73)
-    if (String(cfg.GENY_TOOLS_WEB_ENABLED ?? 'true').toLowerCase() !== 'false') l('callsTool', id, 'tb-web');
+    if (factsVerified && famOn('web')) l('callsTool', id, 'tb-web');
     l('runsIn', id, 'sbx');
     if (truthy(gp.enable_memory)) { l('callsTool', id, 'gt-memory'); l('configures', 'set-memscope', id); }
     // 연결된 도구 노드 → 묶음 · 자원
@@ -375,7 +418,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     // 고정 여부 조회 실패(30초 판정)가 닿는 대상: 배포된 에이전트와 고정본(freeze.py:27,77-93)
     if (stage === 'deployed' || a.is_frozen) l('configures', 'set-frozenfail', id);
     if (engine === 'geny_rsi') ['set-rsi', 'set-rsirec', 'set-quotafail'].forEach((s) => l('configures', s, id));
-    if (a.is_shared) { l('gatedBy', id, 'act-agent.share'); l('configures', 'set-sharerun', id); l('configures', 'set-defview', id); l('configures', 'set-shareperm', id); }
+    if (a.is_shared) { l('gatedBy', id, 'act-agent.share'); l('configures', 'set-sharerun', id); l('configures', 'set-defview', id); l('configures', sid('SHARE_PERMISSION_MODE'), id); }
     l('appliesTo', 'cp-pii', id);
     if (fwOn) l('appliesTo', 'cp-forbid', id);
   });
@@ -396,25 +439,25 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     if (!agent) return;
     const row = limitRows.get(wid);
     const ws = o(`ws-${wid}`, 'Workspace', `${agent.title} 작업 공간`, filled({
-      quotaMB: toMB(row?.workspace_quota_bytes) ?? defaultMB('set-wsdefault'), custom: !!row?.workspace_custom,
+      quotaMB: toMB(row?.workspace_quota_bytes) ?? defaultMB(sid('AGENT_RESOURCE_WORKSPACE_DEFAULT_MB')), custom: !!row?.workspace_custom,
       usedMB: toMB(row?.workspace_bytes), files: int(row?.files), heldFiles: int(row?.held_files),
     }));
     l('storesIn', id, ws);
     // 샌드박스 사용량은 파드마다 있는 트리 가운데 가장 큰 것(한도는 트리 하나에 적용된다). 떠 있는 트리가 없으면 비운다
     const sb = o(`sbx-${wid}`, 'AgentSandbox', `${agent.title} 샌드박스`, filled({
-      quotaMB: toMB(row?.sandbox_quota_bytes) ?? defaultMB('set-sbxdefault'), custom: !!row?.sandbox_custom,
+      quotaMB: toMB(row?.sandbox_quota_bytes) ?? defaultMB(sid('AGENT_RESOURCE_SANDBOX_DEFAULT_MB')), custom: !!row?.sandbox_custom,
       usedMB: toMB(row?.sandbox_largest_bytes), pods: int(row?.pods),
     }));
     l('hasResource', id, sb);
     [ws, sb].forEach((r) => l('gatedBy', r, 'act-agent.resources'));
-    if (!row?.workspace_custom) l('configures', 'set-wsdefault', ws);
-    if (!row?.sandbox_custom) l('configures', 'set-sbxdefault', sb);
-    l('configures', 'set-encrypt', ws);
+    if (!row?.workspace_custom) l('configures', sid('AGENT_RESOURCE_WORKSPACE_DEFAULT_MB'), ws);
+    if (!row?.sandbox_custom) l('configures', sid('AGENT_RESOURCE_SANDBOX_DEFAULT_MB'), sb);
+    l('configures', sid('XGEN_STORAGE_ENCRYPTION_ENABLED'), ws);
     if (Number(row?.snapshot_bytes) > 0) {
       const snap = o(`snap-${wid}`, 'Snapshot', `${agent.title} 보관본`, filled({ sizeMB: toMB(row.snapshot_bytes), partitions: int(snapRows.get(wid)?.partitions), store: snapStore }));
       l('hasResource', id, snap);
       // 보관본 삭제는 결재 대상 행위(제품에 없음)이고, 보관 상한 · 암호화 설정이 닿는다
-      l('gatedBy', snap, 'act-res-purge'); l('configures', 'set-snapover', snap); l('configures', 'set-encrypt', snap);
+      l('gatedBy', snap, 'act-res-purge'); l('configures', 'set-snapover', snap); l('configures', sid('XGEN_STORAGE_ENCRYPTION_ENABLED'), snap);
     }
     // 기억은 에이전트 단위로 만들어진다(memory_vault.py:91-95). 고정본의 기억은 읽기 전용
     if (truthy(genyNode(wid)?.params?.enable_memory)) {
@@ -660,14 +703,16 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
 
   // 코드 사실끼리의 링크(오브젝트를 다 만든 뒤). 설정이 닿는 대상과 자원 종류의 결재 행위는 양끝이 있는 것만 이어진다
   CODE_FACT_LINKS.forEach((x) => l(x.type, x.from, x.to));
-  SETTING_TARGETS.forEach(([s, t]) => l('configures', s, t));
+  const fixtureKey = new Map(GENY.objects.filter((x) => x.type === 'Setting').map((x) => [x.id, String(x.props.key)]));
+  SETTING_TARGETS.forEach(([s, t]) => l('configures', has.has(s) ? s : sid(fixtureKey.get(s) ?? ''), t));
   gateLinks(objects).forEach((x) => l(x.type, x.from, x.to));
 
   // 제작 권한 관리가 꺼져 있으면 모든 역할이 에이전트를 만들 수 있다: 설정이 닿는 대상은 역할 전체다
   // (사용자 · 공유 · 한도와 이어진 역할만: 아무도 쓰지 않는 역할은 아래에서 뺀다)
-  if (has.has('set-maker') && !links.some((x) => x.type === 'configures' && x.from === 'set-maker')) {
+  const maker = sid('AGENT_PERMISSION_MANAGEMENT');
+  if (has.has(maker) && !links.some((x) => x.type === 'configures' && x.from === maker)) {
     const used = new Set(links.flatMap((x) => [x.from, x.to]));
-    objects.filter((x) => x.type === 'Role' && used.has(x.id)).forEach((x) => l('configures', 'set-maker', x.id));
+    objects.filter((x) => x.type === 'Role' && used.has(x.id)).forEach((x) => l('configures', maker, x.id));
   }
 
   // 연결이 하나도 없는 비활성 · 승인 대기 사용자는 그래프에서 뺀다(활성 사용자는 역할이 없어도 남기고 규칙 role-missing 이 따로 본다).
@@ -752,7 +797,9 @@ export interface LiveSnapshot {
   /** 실데이터에서 생긴 종류(제품 화면 목록 줄) */
   types?: DynamicType[];
   /** 미연결: 이번 판에 읽지 못한 원본(응답 코드), 일부러 읽지 않은 원본, 그래서 판정하지 못한 규칙 */
-  unread?: { failed: Record<string, number | string>; quiet: string[]; rules: { rule: string; title: string; objects: string[] }[] };
+  unread?: { failed: Record<string, number | string>; quiet: string[]; rules: { rule: string; title: string; objects: string[]; missing?: string[] }[] };
+  /** 운영 정책(설치 파일의 policy): 한도 임박 기준 · 슈퍼유저 비율 · 결재 대기 일수 */
+  policy?: Record<string, number>;
   changes: LiveChange[];
 }
 
@@ -800,12 +847,15 @@ export const isEmptyChange = (c: LiveChange) => !c.added.length && !c.removed.le
 export function caseFromSnapshot(s: LiveSnapshot): CaseData {
   // 데이터와 함께 온 종류와 화면 계약의 조작을 먼저 등록한다(새로 고침마다 불려도 같은 id 는 한 번만)
   registerTypes(s.types ?? []);
+  setPolicy(s.policy);
   // 이 화면 판이 모르는 종류(데이터가 화면 판보다 새 것)는 빼고 보인다: 화면을 다시 올리기 전까지 그 종류만 안 보이고 나머지는 그대로
   const known = s.objects.filter((x) => OT[x.type]);
   const ids = new Set(known.map((x) => x.id));
   const links = known.length === s.objects.length ? s.links : s.links.filter((x) => ids.has(x.from) && ids.has(x.to) && LT[x.type]);
   const menus = (s.menus ?? []).map((m) => ({ ...m, types: (m.types ?? []).filter((t) => OT[t]), ...(m.primary ? { primary: m.primary.filter((t) => OT[t]) } : {}) }));
   registerContractOps(menus);
+  // 운영 설정 값의 이름표 · 단위(설치의 선택지와 사실이 적은 뜻)
+  registerSettings(known);
   return {
     id: 'live', name: 'XGEN', short: 'XGEN', basis: s.basis, desc: s.desc,
     objects: known, links, baseline: buildBaseline(known, links, PUBLIC_ORG), menus, types: s.types ?? [], steps: {},

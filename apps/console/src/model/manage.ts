@@ -2,7 +2,7 @@
 // React 를 쓰지 않는 순수 모듈이다(화면과 검사 스크립트가 함께 쓴다). 실제 환경에는 아무것도 쓰지 않는다.
 // 기존 Object 는 아이디가 아니라 키(행위 키 · 설정 키 · 묶음 키 · 뎁스 키 · 자원 키)로 찾는다.
 
-import { DEPLOY_LIMIT_MB, LT, NEAR_PCT, OT, fmtMB, fmtSetting, fmtTokens, fmtValue, propLabel } from './schema';
+import { LT, NEAR_PCT, OT, fmtMB, fmtSetting, fmtTokens, fmtValue, propLabel } from './schema';
 import { applyOps, type Link, type Obj, type Op, type Val, type World } from './world';
 
 // ── 형 ──
@@ -212,7 +212,11 @@ export function gateOf(w: World, action: string | undefined, actor: string | nul
 const isResourceMB = (key: string) => /^AGENT_RESOURCE_.+_MB$/.test(key);
 const RES_KEYS = { wsDefault: 'AGENT_RESOURCE_WORKSPACE_DEFAULT_MB', wsMax: 'AGENT_RESOURCE_WORKSPACE_MAX_MB', sbxDefault: 'AGENT_RESOURCE_SANDBOX_DEFAULT_MB', sbxMax: 'AGENT_RESOURCE_SANDBOX_MAX_MB' } as const;
 /** 배포 설정의 기본 한도(MB). */
-const RES_DEPLOY = Object.fromEntries(Object.entries(RES_KEYS).map(([k, key]) => [k, DEPLOY_LIMIT_MB[key]])) as Record<keyof typeof RES_KEYS, number>;
+/** 설치가 알려 준 배포 기본 한도(한도 설정의 deployValue). 하나라도 모르면 null: 「배포 설정 값 복원」을 내지 않는다 */
+const resDeploy = (w: World): Record<keyof typeof RES_KEYS, number> | null => {
+  const out = Object.fromEntries(Object.entries(RES_KEYS).map(([k, key]) => [k, Number(w.setting(key)?.props.deployValue ?? NaN)]));
+  return Object.values(out).every((n) => Number.isFinite(n)) ? (out as Record<keyof typeof RES_KEYS, number>) : null;
+};
 
 const pairs = (keys: string[], values: string[]) => Object.fromEntries(keys.map((k) => [k, values]));
 
@@ -1357,9 +1361,9 @@ export const OPS: OpDef[] = [
   },
   {
     id: 'res.policy.reset', area: 'resource', types: ['ResourceKind', 'Setting'], label: '배포 설정 값 복원', when: isResPolicyTarget, confirm: 'plain',
-    disabled: (c) => (RES_FIELDS.every((k) => settingNumber(c.w, RES_KEYS[k]) === RES_DEPLOY[k]) ? '배포 설정 값과 같음' : null),
-    confirmText: () => `기본 한도를 배포 설정 값(작업 공간 ${fmtMB(RES_DEPLOY.wsDefault)} · 최대 ${fmtMB(RES_DEPLOY.wsMax)}, 샌드박스 ${fmtMB(RES_DEPLOY.sbxDefault)} · 최대 ${fmtMB(RES_DEPLOY.sbxMax)})으로 복원합니다.`,
-    build: (_v, c, newId) => resPolicyOps(c, RES_DEPLOY, newId),
+    disabled: (c) => { const dv = resDeploy(c.w); return !dv ? '설치의 배포 설정 값을 읽지 못함' : RES_FIELDS.every((k) => settingNumber(c.w, RES_KEYS[k]) === dv[k]) ? '배포 설정 값과 같음' : null; },
+    confirmText: (c) => { const dv = resDeploy(c.w)!; return `기본 한도를 배포 설정 값(작업 공간 ${fmtMB(dv.wsDefault)} · 최대 ${fmtMB(dv.wsMax)}, 샌드박스 ${fmtMB(dv.sbxDefault)} · 최대 ${fmtMB(dv.sbxMax)})으로 복원합니다.`; },
+    build: (_v, c, newId) => resPolicyOps(c, resDeploy(c.w)!, newId),
     action: 'resource.policy', menu: MENU.RES, api: 'PUT /api/agentflow/geny-resources/policy', via: 'admin',
   },
   {

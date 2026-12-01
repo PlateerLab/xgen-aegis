@@ -108,8 +108,10 @@ export class World {
   // 출발 · 도착 Object 별 링크 색인(links 순서 그대로). out · in 이 링크 전체를 매번 훑지 않게 한다.
   private readonly outIdx = new Map<string, Link[]>();
   private readonly inIdx = new Map<string, Link[]>();
-  /** 읽기 추적 중이면 규칙이 본 미연결 항목(props.unread) id 를 모은다 */
+  /** 읽기 추적 중이면 규칙이 본 미연결 항목(props.unread · 판 확인 안 됨) id 를 모은다 */
   private seen?: Set<string>;
+  /** 읽기 추적 중이면 규칙이 찾았는데 이 설치에 없는 설정 · 결재 행위 키를 모은다 */
+  private missed?: Set<string>;
 
   constructor(objects: Obj[], links: Link[]) {
     this.objects = objects;
@@ -124,19 +126,21 @@ export class World {
   }
 
   /** fn 을 돌리는 동안 본 미연결 항목 id. 규칙이 그 값을 보고 판정했는지 안다 */
-  track<T>(fn: () => T): { result: T; unread: string[] } {
-    const prev = this.seen;
+  track<T>(fn: () => T): { result: T; unread: string[]; missing: string[] } {
+    const prev = this.seen, prevMissed = this.missed;
     this.seen = new Set();
+    this.missed = new Set();
     try {
       const result = fn();
-      return { result, unread: [...this.seen] };
+      return { result, unread: [...this.seen], missing: [...this.missed] };
     } finally {
       this.seen = prev;
+      this.missed = prevMissed;
     }
   }
 
   private saw<T extends Obj | undefined>(o: T): T {
-    if (this.seen && o && o.props.unread === true) this.seen.add(o.id);
+    if (this.seen && o && (o.props.unread === true || o.props.unverified === true)) this.seen.add(o.id);
     return o;
   }
 
@@ -186,11 +190,15 @@ export class World {
 
   /** 설정 키로 운영 설정 오브젝트를 찾는다. */
   setting(key: string) {
-    return this.saw(this.objects.find((o) => o.type === 'Setting' && o.props.key === key));
+    const o = this.objects.find((x) => x.type === 'Setting' && x.props.key === key);
+    if (!o) this.missed?.add(`setting:${key}`);
+    return this.saw(o);
   }
 
   action(key: string) {
-    return this.saw(this.objects.find((o) => o.type === 'ApprovalAction' && o.props.key === key));
+    const o = this.objects.find((x) => x.type === 'ApprovalAction' && x.props.key === key);
+    if (!o) this.missed?.add(`action:${key}`);
+    return this.saw(o);
   }
 }
 

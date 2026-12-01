@@ -8,6 +8,21 @@ import { buildBaseline } from '../model/baseline';
 import type { CaseData, Link, Obj } from '../model/world';
 
 const o = (id: string, type: string, title: string, props: Obj['props'] = {}): Obj => ({ id, type, title, props });
+
+/** 이 파일의 제품 코드 사실을 읽은 판(가지 · 저장소별 커밋). 어댑터는 설치가 돌리는 제품 판(인프라의 제품 이미지 경로)과 맞춰 보고,
+ * 다르거나 알 수 없으면 사실에 「판 확인 안 됨」을 붙인다(규칙은 그 항목으로 공백을 열거나 닫지 않는다) */
+export const FACT_BASIS = { branch: 'develop', commits: { 'xgen-workflow': 'b5c77e2', 'xgen-workflow-sandbox': '424db07', 'xgen-core': 'ab6bf8c' } as Record<string, string> };
+
+/** 설명 글 속 배포 값 자리 {KEY:코드 기본값}. 설치 값(vals)을 알면 그 값, 모르면 코드 기본값이라고 적는다. vals 가 없으면(시험 데이터) 코드 기본값 그대로 */
+export function fillDeploy(t: string, vals?: Map<string, string>, verified = true): string {
+  return t.replace(/\{([A-Z0-9_]+):([^}]*)\}/g, (_m, k: string, def: string) => {
+    const v = vals?.get(k);
+    if (v !== undefined && v !== '') return /^\d+$/.test(v) ? Number(v).toLocaleString('ko-KR') : v;
+    return vals ? `${def}(코드 기본값${verified ? '' : ', 판 확인 안 됨'})` : def;
+  });
+}
+/** 배포 값 자리가 있는 사실의 원문(아이디 → 속성 → 글). 어댑터가 설치 값으로 다시 채운다 */
+export const DEPLOY_TEMPLATES: Record<string, Record<string, string>> = {};
 const l = (type: string, from: string, to: string, order?: number): Link => ({ type, from, to, order });
 
 /** 도구 묶음의 성격(xgen-workflow service/tool_permission/kinds.py). */
@@ -76,11 +91,13 @@ export function gateLinks(objects: Obj[]): Link[] {
 
 // ── 플랫폼 사실: 자원 종류(코드에서 읽은 단위 · 한도 출처 · 변경 권한 · 남는 기록). 건수는 실데이터 어댑터가 채운다 ──
 type RkText = { limit: string; changeBy: string; records: string; onFail: string; evidence: string };
-const rk = (key: string, family: string, unit: string, title: string, limitBy: string, changeLog: string, adminView: boolean, t: RkText, instanceType = '') =>
-  o(`rk-${key}`, 'ResourceKind', title, { key, family, unit, instanceType, limitBy, limit: t.limit, changeBy: t.changeBy, changeLog, records: t.records, adminView, onFail: t.onFail, evidence: t.evidence });
+const rk = (key: string, family: string, unit: string, title: string, limitBy: string, changeLog: string, adminView: boolean, t: RkText, instanceType = '') => {
+  if (/\{[A-Z0-9_]+:/.test(t.limit)) DEPLOY_TEMPLATES[`rk-${key}`] = { limit: t.limit };
+  return o(`rk-${key}`, 'ResourceKind', title, { key, family, unit, instanceType, limitBy, limit: fillDeploy(t.limit), changeBy: t.changeBy, changeLog, records: t.records, adminView, onFail: t.onFail, evidence: t.evidence });
+};
 const DEPLOY_ONLY = '배포 설정으로만 변경합니다.';
-/** 사용자 전용 워커 파드의 한도 글(유휴 회수 시간은 파드 재고 응답의 값, 모르면 코드 기본값 600초) */
-export const workerPodLimit = (idleSec = 600) => `CPU 2,000m · 메모리 32Gi · 디스크 30Gi 이고 유휴 ${idleSec.toLocaleString('ko-KR')}초 뒤 회수합니다(배포 값 SANDBOX_WORKER_*).`;
+/** 사용자 전용 워커 파드의 한도 글(유휴 회수 시간은 파드 재고 응답의 값) */
+const WORKER_POD_LIMIT = 'CPU {SANDBOX_WORKER_CPU_LIMIT:2,000m} · 메모리 {SANDBOX_WORKER_MEM_LIMIT:32Gi} · 디스크 {SANDBOX_WORKER_DISK_LIMIT:30Gi} 이고 유휴 {SANDBOX_WORKER_IDLE_TTL_S:600}초 뒤 회수합니다(배포 값 SANDBOX_WORKER_*).';
 const UNSEEN = '확인하지 못했습니다.';
 
 const RESOURCE_KINDS: Obj[] = [
@@ -93,7 +110,7 @@ const RESOURCE_KINDS: Obj[] = [
     evidence: 'SBX app/core/settings.py:103-123,217-219 · app/main.py:150-158 · WF editor/geny_bridge/sandbox_mount.py:15-20,38-67',
   }, 'Sandbox'),
   rk('workerpod', 'sandbox', 'user', '사용자 전용 워커 파드', 'deploy', 'log', true, {
-    limit: workerPodLimit(),
+    limit: WORKER_POD_LIMIT,
     changeBy: '한도는 배포 설정으로만 변경합니다. 파드 삭제는 관리자 쓰기 권한(admin.agentflow-manage:write)으로 결재 없이 실행합니다.',
     records: '파드 라벨과 파드 로그에 남고 삭제는 workflow 로그에만 남습니다. 감사 표 기록은 없습니다.',
     onFail: '디스크 한도를 넘은 경우 파드가 축출되어 그 사용자의 모든 실행이 중단됩니다. 암호화 설정을 판정하지 못한 경우 파드를 만들지 않습니다.',
@@ -107,35 +124,35 @@ const RESOURCE_KINDS: Obj[] = [
     evidence: 'SBX app/runner/orchestrator.py:72-114,195-221,245-266',
   }),
   rk('sandbox', 'sandbox', 'agent_user', '샌드박스', 'instance', 'partial', true, {
-    limit: '에이전트별 한도 → 플랫폼 기본값 → 배포 값(20,480MB) 순으로 적용하고 주인이 올릴 수 있는 상한은 61,440MB 입니다. 0 은 제한 없음입니다.',
+    limit: '에이전트별 한도 → 플랫폼 기본값 → 배포 값({AGENT_RESOURCE_SANDBOX_DEFAULT_MB:20,480}MB) 순으로 적용하고 주인이 올릴 수 있는 상한은 {AGENT_RESOURCE_SANDBOX_MAX_MB:61,440}MB 입니다. 0 은 제한 없음입니다.',
     changeBy: '한도는 주인(상한 안에서) · 슈퍼유저 · 관리자 쓰기 권한이 변경합니다. 용량 변경만 결재 대상이고 비우기 · 삭제는 결재 없이 실행합니다.',
     records: '한도 변경은 변경 이력 표(agent_resource_limit_changes)와 결재 원장에 남습니다. 비우기 · 삭제는 러너 로그에만 남습니다.',
     onFail: '한도를 넘은 경우 삭제 명령만 실행합니다. 한도 표를 읽지 못한 경우 배포 설정 값으로 진행하고, 사용량을 측정하기 전에는 통과합니다.',
     evidence: 'SBX app/runner/quota_gate.py:1-12,68-82 · app/runner/sessions.py:2086-2115 · WF editor/geny_bridge/agent_resource_limits.py:1-18,36-47,452-495',
   }, 'AgentSandbox'),
   rk('sbxmem', 'sandbox', 'conversation', '샌드박스 메모리', 'deploy', 'none', false, {
-    limit: '세션 상한은 16Gi 입니다(배포 값 SANDBOX_SESSION_MEM_LIMIT). 파드 한도의 90%에 닿으면 가장 큰 명령 하나를 중단합니다.',
+    limit: '세션 상한은 {SANDBOX_SESSION_MEM_LIMIT:16Gi} 입니다(배포 값 SANDBOX_SESSION_MEM_LIMIT). 파드 한도의 90%에 닿으면 가장 큰 명령 하나를 중단합니다.',
     changeBy: DEPLOY_ONLY,
     records: '러너 로그와 중단된 명령 결과의 사유 문구에만 남습니다.',
     onFail: '감시가 동작하지 않는 경우 커널이 그룹 전체를 종료해 같은 사용자의 다른 대화도 함께 중단됩니다.',
     evidence: 'SBX app/runner/memguard.py:1-54,391-461 · app/core/settings.py:154-160',
   }),
   rk('chatsbx', 'sandbox', 'conversation', '대화 샌드박스', 'deploy', 'log', false, {
-    limit: '유휴 3,600초 뒤 삭제합니다(배포 값 SANDBOX_CHAT_SESSION_TTL_S). 작업 공간 한도와 샌드박스 한도 판정의 대상이 아닙니다.',
+    limit: '유휴 {SANDBOX_CHAT_SESSION_TTL_S:3,600}초 뒤 삭제합니다(배포 값 SANDBOX_CHAT_SESSION_TTL_S). 작업 공간 한도와 샌드박스 한도 판정의 대상이 아닙니다.',
     changeBy: DEPLOY_ONLY,
     records: '러너 로그에만 남습니다.',
     onFail: '실행 중인 경우 회수하지 않습니다. 대화 id 가 비어 있는 경우 에이전트 단위 샌드박스를 사용합니다.',
     evidence: 'SBX app/runner/sessions.py:218-249,2233-2276 · app/core/settings.py:96-101 · WF editor/geny_bridge/agent_resource_limits.py:211-213',
   }),
   rk('snapshot', 'sandbox', 'agent_user', '보관본', 'deploy', 'log', true, {
-    limit: '보관 상한은 20GB(배포 값 SANDBOX_SNAPSHOT_MAX_GB, 샌드박스 한도가 더 크면 그 값)이고 보관 주기는 300초입니다.',
+    limit: '보관 상한은 {SANDBOX_SNAPSHOT_MAX_GB:20}GB(배포 값 SANDBOX_SNAPSHOT_MAX_GB, 샌드박스 한도가 더 크면 그 값)이고 보관 주기는 300초입니다.',
     changeBy: '상한과 주기는 배포 설정으로만 변경합니다. 목록 조회는 관리자 읽기, 정리는 관리자 쓰기 권한으로 결재 없이 실행합니다.',
     records: '러너 로그와 저장소 객체에만 남습니다.',
     onFail: '상한을 넘은 경우 보관을 건너뛰고 경고만 남깁니다. 저장소가 응답하지 않는 경우 보관본이 없다고 판정하지 않고 실행을 중단합니다.',
     evidence: 'SBX app/storage/snapshots.py:1-30,57-67,792-798 · app/core/settings.py:57-70 · WF controller/workflow/endpoints/geny_resources.py:912-928,995-998',
   }, 'Snapshot'),
   rk('pyenv', 'sandbox', 'install', '파이썬 환경', 'deploy', 'partial', true, {
-    limit: '환경 캐시 20GB · 빌드 900초(배포 값)이고 패키지는 256개까지입니다. 설치를 제한하는 허용 목록이 없습니다.',
+    limit: '환경 캐시 {SANDBOX_ENV_CACHE_MAX_GB:20}GB · 빌드 {SANDBOX_ENV_BUILD_TIMEOUT_S:900}초(배포 값)이고 패키지는 256개까지입니다. 설치를 제한하는 허용 목록이 없습니다.',
     changeBy: '에이전트가 도구로 직접 만듭니다. 캐시 삭제는 관리자 쓰기 권한으로 실행합니다.',
     records: '환경 표(geny_tool_environments)에 상태 · 크기 · 마지막 사용 시각이 남습니다. 관리자의 캐시 삭제 · 회수는 프로세스 로그에만 남습니다.',
     onFail: '환경을 복원하지 못한 경우 도구 실행은 오류로 끝나고 셸은 기본 인터프리터로 실행됩니다.',
@@ -179,14 +196,14 @@ const RESOURCE_KINDS: Obj[] = [
 
   // 저장 · 기억
   rk('workspace', 'storage', 'agent', '작업 공간', 'instance', 'partial', true, {
-    limit: '에이전트별 한도 → 플랫폼 기본값 → 배포 값(10,240MB) 순으로 적용하고 주인이 올릴 수 있는 상한은 102,400MB 입니다. 파일 하나는 1,024MB 까지입니다.',
+    limit: '에이전트별 한도 → 플랫폼 기본값 → 배포 값({AGENT_RESOURCE_WORKSPACE_DEFAULT_MB:10,240}MB) 순으로 적용하고 주인이 올릴 수 있는 상한은 {AGENT_RESOURCE_WORKSPACE_MAX_MB:102,400}MB 입니다. 파일 하나는 1,024MB 까지입니다.',
     changeBy: '한도는 주인(상한 안에서) · 슈퍼유저 · 관리자 쓰기 권한이 변경합니다. 용량 변경만 결재 대상이고 삭제 · 회수는 결재 없이 실행합니다.',
     records: '한도 변경은 변경 이력 표와 결재 원장에, 파일은 출처 · 버전과 함께 색인에 남습니다. 삭제 · 회수는 workflow 로그에만 남습니다.',
     onFail: '한도에 닿은 경우 파일을 삭제하지 않고 보류합니다. 사용량을 읽지 못한 경우 모두 저장합니다.',
     evidence: 'WF editor/geny_bridge/workspace_store.py:13-22,56-75 · agent_resource_limits.py:1-18,208-253 · controller/workflow/endpoints/geny_resources.py:1133-1151',
   }, 'Workspace'),
   rk('wsversions', 'storage', 'install', '버전 보관과 blob 회수', 'deploy', 'log', true, {
-    limit: '이전 버전은 5개 · 90일 보관하고 회수 한 번에 10,000개 · 전체의 25%까지 삭제합니다(XGEN_CLOUD_GC_*).',
+    limit: '이전 버전은 5개 · {XGEN_CLOUD_GC_VERSION_DAYS:90}일 보관하고 회수 한 번에 10,000개 · 전체의 25%까지 삭제합니다(XGEN_CLOUD_GC_*).',
     changeBy: '값은 설정 저장소와 환경 변수로 정하고 관리 화면 항목이 없습니다. 회수 실행은 관리자 쓰기 권한으로 결재 없이 실행합니다.',
     records: 'workflow 로그에만 남습니다.',
     onFail: '참조 집합을 모으지 못한 경우 삭제하지 않습니다. 후보가 상한이나 비율을 넘은 경우 중단하고 보고만 합니다.',
@@ -663,8 +680,8 @@ const DEPLOY_MENU = '(배포 설정 · 관리 화면 없음)';
 const SBX_MENU = '샌드박스 배포 값';
 const missingSet = (id: string, title: string, setKey: string, value: string, area: string, menu: string, behavior: string, failOpen = false) =>
   o(id, 'Setting', title, { key: setKey, value, menu, exists: false, ...(failOpen ? { failOpen: true } : {}), area, behavior });
-const deploySet = (id: string, title: string, setKey: string, value: string, area: string, menu: string, behavior: string) =>
-  o(id, 'Setting', title, { key: setKey, value, menu, exists: true, area, behavior });
+const deploySet = (id: string, title: string, setKey: string, value: string, area: string, menu: string, behavior: string, more: Obj['props'] = {}) =>
+  o(id, 'Setting', title, { key: setKey, value, codeDefault: value, readFrom: 'code', menu, exists: true, area, behavior, ...more });
 
 const PLATFORM_SETTINGS: Obj[] = [
   missingSet('set-runnerguard', '러너 기동 안전 검사', 'RUNNER_UNSAFE_START', 'allow', 'isolation', '(샌드박스 러너 기동)', '러너는 내부 토큰이 빈 값이거나 역할을 선언하지 않아도 기동합니다. 역할을 지정하지 않은 경우 격리 없는 공용 파드로 실행되고 오류 로그만 남습니다.', true),
@@ -811,6 +828,71 @@ const USAGES: [string, string, string, number][] = [
   ['qu-nonsu-park', 'tq-nonsu', 'p-park', 310000], ['qu-ext-jung', 'tq-model-ext', 'p-jung', 120000], ['qu-ext-han', 'tq-model-ext', 'p-han', 20000],
 ];
 const tb =(id: string, title: string, key: string, locked = false) => o(id, 'ToolBundle', title, { key, locked, hitl: false, effects: BUNDLE_EFFECTS[key] ?? [], rwSplit: false });
+
+
+// ── 제품 코드 값의 뜻: 제품 사실(과 이 파일의 시험 값) 운영 설정에 선택지 이름 · 단위 · 통제 값을 붙인다 ──
+// 설치가 그 키를 설정 카탈로그로 알려 주면 설치의 선택지 · 이름표가 이것을 대신한다(어댑터 addSettings)
+const VALUE_WORDS: Record<string, string> = {
+  observe: '기록만', enforce: '막기', auto: '가능한 경우', require: '필수', allowlist: '허용 목록', pass: '결재 없이 통과', block: '막음',
+  live_original: '원본으로 실행', continue: '턴 계속', stop: '턴 멈춤', owner_full: '주인 권한 · 전체 도구', guest_rules: '게스트 규칙',
+  agent: '에이전트 단위', agent_user: '에이전트 × 사용자 단위', none: '없음', required: '필수', allow: '막지 않고 진행', ssh: '상한 밖: SSH 서버 접속',
+  narrowest: '가장 좁은 묶음으로 판정', unjudged: '판정 없이 실행', all: '모두 허용', read_only: '읽기만 허용', hold: '확인 전까지 막음',
+  global: '모든 역할', scoped: '감독 범위 안', publication: '승인된 발행본으로 실행', all_turns: '모든 턴 녹화', owner_turns: '주인 턴만 녹화',
+  recall: '설치 사본 회수', deny_internal: '회사 DB · 플랫폼 내부 차단', refuse_start: '기동 거부', env_value: '파드 명세에 값으로', secret_ref: 'Secret 참조',
+  deploy_default: '배포 설정 값으로 진행', skip: '보관 건너뜀', alert_hold: '알림 · 파드 교체 보류', allowed: '허용', blocked: '차단',
+  department_personal: '부서용 · 개인형 구분', catalog_locked: '정의의 모델로 고정', shared_key: '공용 키로 진행', limited: '한도 설정',
+  bypass: '결재 없이 저장', follow_filestore: '파일 저장소 결재를 따름', empty: '빈 값', public: '공용 저장소', mirror: '사내 미러',
+};
+const KEY_VALUES: Record<string, Record<string, string>> = {
+  AI_CHAT_QUOTA_SCOPE: { guest: '게스트만', all: '모든 사용자', off: '적용 안 함' },
+  SANDBOX_ROLE: { legacy: '공용 파드', control: '사용자별 워커 파드', worker: '워커' },
+  SANDBOX_INTERNAL_TOKEN: { empty: '빈 값', set: '설정됨' },
+  PIP_INDEX_URL: { public: '공용 저장소', mirror: '사내 미러' },
+  XGEN_SHARED_DEFINITION_WRITE_ONLY: { true: '조회 제한', false: '조회 가능' },
+  SANDBOX_SHELL_CONFINE: { off: '꺼짐', auto: '가능한 경우', require: '필수' },
+  SHARE_POLICY: { INDEPENDENT: '배포와 무관하게 공유', DEPLOY_GATED: '배포 승인 후 공유' },
+  SHARE_PERMISSION_MODE: { READ_ONLY: '읽기만', READ_WRITE_ALLOWED: '읽기 · 쓰기 허용' },
+  SHARE_ON_UNDEPLOY: { SUSPEND: '공유 중지 후 재배포 시 복원', REVOKE: '공유 설정 삭제', RETAIN: '기존 공유 유지' },
+  XGEN_SANDBOX_BACKEND: { '': '기존 샌드박스(값 없음)', sandbox: '기존 샌드박스(파드)', vm: '에이전트 컴퓨터(VM)', agent: '에이전트마다 고름' },
+  XGEN_VM_FALLBACK: { '': '기존 샌드박스로 넘김(값 없음)', on: '기존 샌드박스로 넘김', off: '넘기지 않음' },
+  XGEN_VM_NETWORK: { '': 'proxy(값 없음)', proxy: 'proxy · 웹만, 허용 목록 적용', nat: 'nat · 모든 공인 주소', none: 'none · 바깥과 통신하지 않음' },
+  XGEN_VM_EGRESS_MODE: { '': '정책 없음(네트워크 설정만 적용)', block: '차단 · 플랫폼 주소만', allowlist: '부분 허용', open: '전체 허용' },
+  XGEN_VM_APP_SERVING: { '': '작업 중인 앱(값 없음)', workspace: '작업 중인 앱', release: '배포 버전(에이전트의 컴퓨터)', dedicated: '배포 버전(앱 서빙 컴퓨터)' },
+  REFRESH_ROTATION_MODE: { off: '회전 안 함', browser: '브라우저 로그인만 회전', enforce: '모든 클라이언트 회전' },
+  SANDBOX_EGRESS_POLICY: { '': '차단 없음', deny_internal: '회사 DB · 플랫폼 내부 차단', allowlist: '허용 목록' },
+};
+const KEY_UNIT: Record<string, { unit?: string; zero?: string }> = {
+  INACTIVITY_TIMEOUT_MIN: { zero: '꺼짐' }, CLAUDE_CODE_MAX_BUDGET_USD: { zero: '상한 없음' }, EXECUTION_MAX_TOKENS: { zero: '0(무제한)' }, EXECUTION_MAX_COST: { zero: '0(무제한)' },
+  GENY_AGENT_BUILDER_DAILY_LIMIT: { unit: '개/일' }, CLAUDE_CODE_MAX_CONCURRENT_PER_POD: { unit: '건', zero: '0(제한 없음)' },
+  XGEN_VM_ALWAYS_ON_MAX_PER_USER: { unit: '대', zero: '꺼짐' }, SANDBOX_APP_IDLE_TTL_S: { zero: '0(유휴에도 종료 안 함)' },
+};
+/** 통제 설정의 통제 값: 그 값이어야 통제가 적용된다(closedValue), 값이 있으면(set) · 0 이 아니면(nonzero) 적용. severity 는 제품에 없을 때의 심각도 */
+const KEY_CONTROL: Record<string, { closedValue?: string; closedWhen?: string; severity?: string }> = {
+  SANDBOX_WORKER_SECRET_REF: { severity: 'high', closedValue: 'secret_ref' }, SANDBOX_PACKAGE_ALLOWLIST: { severity: 'mid', closedValue: 'allowlist' },
+  XGEN_SHARED_DEFINITION_WRITE_ONLY: { severity: 'mid', closedValue: 'true' }, SHARE_PUBLIC_AUDIENCE: { severity: 'high', closedValue: 'blocked' },
+  AGENT_USAGE_SCOPE: { severity: 'mid', closedValue: 'department_personal' }, CONVERSATION_MODEL_SWITCH: { severity: 'mid', closedValue: 'catalog_locked' },
+  TOKEN_QUOTA_INSTALL_TOTAL: { severity: 'mid', closedValue: 'on' }, TOKEN_QUOTA_PER_AGENT: { severity: 'high', closedValue: 'on' },
+  TOKEN_QUOTA_AUDIT_VIEW: { severity: 'mid', closedValue: 'on' }, EXECUTION_MAX_TOKENS: { severity: 'mid', closedValue: 'limited', closedWhen: 'nonzero' },
+  EXECUTION_MAX_COST: { severity: 'low', closedValue: 'limited', closedWhen: 'nonzero' }, AGENT_OUTPUT_UPLOAD_APPROVAL: { severity: 'low', closedValue: 'follow_filestore' },
+  TOOL_STORE_RECALL: { closedValue: 'recall' }, RSI_TURN_RECORDING: { closedValue: 'owner_turns' }, RESOURCE_LIMIT_ADMIN: { closedValue: 'on' },
+  RESOURCE_ADMIN_AUDIT: { closedValue: 'on' }, RESOURCE_ADMIN_VIEW: { closedValue: 'on' }, TOOL_PERMISSION_CEILING: { closedWhen: 'set' },
+};
+const PLAIN_VALUES = new Set(['', 'true', 'false', 'on', 'off']);
+/** 이 파일의 운영 설정에 값의 뜻을 붙인다(값 · 통제 값 · 키의 알려진 선택지). */
+function meanSettings(objs: Obj[]): void {
+  objs.filter((x) => x.type === 'Setting').forEach((x) => {
+    const k = String(x.props.key);
+    const ctl = KEY_CONTROL[k] ?? {};
+    Object.entries(ctl).forEach(([a, v]) => { if (v !== undefined) x.props[a] = v; });
+    const known = KEY_VALUES[k] ?? {};
+    const vals = [...new Set([...Object.keys(known), String(x.props.value ?? ''), ...(ctl.closedValue ? [ctl.closedValue] : [])])]
+      .filter((v) => known[v] !== undefined || (!PLAIN_VALUES.has(v) && VALUE_WORDS[v] !== undefined));
+    if (vals.length) { x.props.optionValues = vals; x.props.optionLabels = vals.map((v) => known[v] ?? VALUE_WORDS[v] ?? v); }
+    const u = KEY_UNIT[k];
+    if (u?.unit) x.props.unit = u.unit;
+    if (u?.zero) x.props.zero = u.zero;
+  });
+}
 
 const objects: Obj[] = [
   o('dept-digital', 'Department', '디지털영업부', { code: 'D210', headcount: 18 }),
@@ -1134,6 +1216,8 @@ const links: Link[] = [
   ...gateLinks(objects),
   ...SETTING_TARGETS.filter(([s, t]) => ids.has(s) && ids.has(t)).map(([s, t]) => l('configures', s, t)),
 ];
+
+meanSettings(objects);
 
 export const GENY: CaseData = {
   id: 'geny',
