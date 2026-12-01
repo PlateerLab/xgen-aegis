@@ -8,7 +8,8 @@ one chat box, and the installation's own screens and actions (simulated, never s
   alerts, admin actions, errors, agent failures) become *activity* items, one per day, person, event and target, linked to
   the person who acted and what they acted on.
 - **Rules** (`src/model/rules*.ts`, `tokenJudge.ts`, `toolJudge.ts`): about a hundred governance rules over the graph.
-  A rule that would read an item whose source could not be read this time (*unread*) is not judged: it neither opens nor
+  A rule that would read an item whose source could not be read this time (*unread*), a product fact not confirmed for
+  this install's version (*unverified*), or a setting this install does not have, is not judged: it neither opens nor
   closes a gap, and the console lists it as not judged.
 - **Question engine** (`src/model/search.ts`): Korean questions over the graph, without a server.
 - **Management** (`src/model/manage.ts`): every write action in the screen contracts, applied to a local copy only.
@@ -17,8 +18,26 @@ one chat box, and the installation's own screens and actions (simulated, never s
 ## One install file
 
 Everything that differs between installations is in one file: product address, where the credentials are, jump host and
-node for the infrastructure route, ArgoCD, namespaces, company domains, paths never to read, and the alert rules the
-collector account's own login sets off. Start from [`install.example.json`](install.example.json).
+node for the infrastructure route, ArgoCD, namespaces, company domains, paths never to read, the alert rules the
+collector account's own login sets off, and the operator policy (`policy`: near-limit percent, superuser share, days an
+approval may wait). Start from [`install.example.json`](install.example.json).
+
+## Read from the install, not written in code
+
+- **Settings**: every key in the install's config catalog becomes a setting with the install's value, default, label,
+  description and options (option labels from the catalog, or from `value=meaning` in its description). A key the install
+  does not have is not invented.
+- **Deploy values** (runner and workload settings with no admin screen) are read from the install's ConfigMaps, container
+  environment and runner config, and fill the `{KEY:default}` slots in product facts.
+- **Screens, menus, permissions, actions** come from the screen contracts and permission taxonomy of the frontend branch
+  the install runs (read from its image path). A gap's fix location is the management screen of its item's type.
+- **Tool bundles** (which workflow nodes and Geny tool families fall in which bundle, which bundles code locks) come from
+  `service/tool_permission/kinds.py` at the workflow branch the install runs (`tools/scan-kinds.py`).
+- **Product facts** (what the product code does where the install cannot tell: fail-open behaviour, missing controls,
+  resource kinds, code defaults) carry the branch and commits they were read from. When the install runs another branch,
+  they are marked *unverified* and rules do not decide on them.
+- A rule that looks up a setting or approval action this install does not have, and so finds nothing, is reported as
+  *not judged* rather than passed.
 
 Credentials come from the environment first (`AEGIS_USER` / `AEGIS_PASSWORD`, `AEGIS_ARGOCD_USER` / `AEGIS_ARGOCD_PASSWORD`),
 else from the file the install file points at. They are never printed or stored.
@@ -44,7 +63,8 @@ in this repository.
 export AEGIS_HOME=/srv/aegis/my-install
 python tools/sync-xgen.py   $AEGIS_HOME/.live-raw            # admin APIs (GET only)
 python tools/sync-infra.py  $AEGIS_HOME/.live-raw --no-ssh   # infrastructure through ArgoCD and the product
-node   tools/scan-screens.mjs <xgen-frontend repo> origin/develop   # screens and actions from the screen contracts
+node   tools/scan-screens.mjs <xgen-frontend repo> origin/<branch>  # screens and actions from the screen contracts
+python tools/scan-kinds.py   <xgen-workflow repo> origin/<branch> $AEGIS_HOME/.live-raw/kinds.json   # tool bundle definitions
 node   tools/build-live.mjs                                  # normalize, mask names, check, diff → public/data/live.json
 npm run build                                                # the console with that data (AEGIS_OUT for the output folder)
 ```

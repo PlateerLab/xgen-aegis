@@ -16,5 +16,6 @@
   "postgres": { "service": "cnpg-cluster-rw", "secret": "cnpg-cluster-app" },
   "companyDomains": ["example.com"],
   "quietPaths": [],
-  "loginAlertRules": ["admin_offhours"]
+  "loginAlertRules": ["admin_offhours"],
+  "policy": { "nearPct": 85, "superuserShare": 20, "superuserMin": 5, "approvalWaitDays": 30 }
 }
