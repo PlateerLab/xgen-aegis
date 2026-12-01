@@ -8,7 +8,8 @@
     "product": "marker on the product account line",
     "argocd": ["marker on the ArgoCD line", "ArgoCD"],
     "jump": "jump host label",
-    "host": "node label"
+    "host": "node label",
+    "git": "marker on the line with the token for the product repos"
   },
   "argocd": "https://argocd.example.com",
   "ssh": { "jump": "203.0.113.10:22", "host": "10.0.0.10" },
@@ -17,5 +18,7 @@
   "companyDomains": ["example.com"],
   "quietPaths": [],
   "loginAlertRules": ["admin_offhours"],
+  "repos": "/srv/xgen/repos",
+  "publish": { "dir": "site", "command": ["python", "publish.py"], "every": 1800 },
   "policy": { "nearPct": 85, "superuserShare": 20, "superuserMin": 5, "approvalWaitDays": 30 }
 }

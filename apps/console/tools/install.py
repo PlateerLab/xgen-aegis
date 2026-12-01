@@ -140,6 +140,19 @@ def product_account(inst):
     return (toks[-2], toks[-1]) if len(toks) >= 2 else None
 
 
+def git_header(inst):
+    """제품 레포를 받을 때 쓰는 인증 헤더(값은 출력하지 않는다). 환경 변수 AEGIS_GIT_TOKEN, 없으면 설치 파일 credentials.git 표지가 든 줄의
+    토큰(백틱 안 16자 이상). 사용자 이름은 credentials.gitUser(기본 oauth2: GitLab 토큰). 없으면 빈 문자열(레포에 정해 둔 인증을 쓴다)"""
+    import base64
+    cred = inst.get("credentials") or {}
+    tok = os.environ.get("AEGIS_GIT_TOKEN", "")
+    if not tok and cred.get("git"):
+        tok = next((t for t in re.findall(r"`([^`]+)`", _line(inst, cred["git"])) if re.fullmatch(r"[A-Za-z0-9_.\-]{16,}", t)), "")
+    if not tok:
+        return ""
+    return "AUTHORIZATION: basic " + base64.b64encode(f"{cred.get('gitUser') or 'oauth2'}:{tok}".encode()).decode()
+
+
 def argocd_account(inst):
     if os.environ.get("AEGIS_ARGOCD_USER") and os.environ.get("AEGIS_ARGOCD_PASSWORD"):
         return os.environ["AEGIS_ARGOCD_USER"], os.environ["AEGIS_ARGOCD_PASSWORD"]

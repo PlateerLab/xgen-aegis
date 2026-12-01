@@ -62,6 +62,18 @@ else from the file the install file points at. They are never printed or stored.
 `.live-raw/` (what was read; private) and `public/data/` (the published graph `live.json`, names masked, and `live-meta.json`
 with its version times). None of it belongs in this repository.
 
+One pass of the whole chain, for a scheduler (every 10 minutes, for example):
+
+```bash
+AEGIS_HOME=/srv/aegis/my-install python tools/cycle.py
+```
+
+It reads (admin APIs, then product repos, infrastructure hourly, screens and tool bundles when their commit changed), builds the
+graph, exports the chat server's graph when the version changed, and publishes as the install file says: `publish.dir` gets
+`data/live.json` and `data/live-meta.json`, `publish.command` (run in the install folder) uploads the site when the version
+changed or `publish.every` seconds (default 1800) passed. `credentials.git` names the token line for fetching the product repos.
+Each step has a time limit and the time it took is written to `.live-raw/cycle.log`. The steps one by one:
+
 ```bash
 export AEGIS_HOME=/srv/aegis/my-install
 python tools/sync-xgen.py   $AEGIS_HOME/.live-raw            # admin APIs (GET only)
