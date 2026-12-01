@@ -188,6 +188,17 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
   const input = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const samples = useMemo(() => examples(w).slice(0, 4), [w]);
+  // 바꿔 달라는 말의 예: 이 그래프에서 조작이 있는 통제 항목 둘(항목 이름 + 그 항목의 첫 조작 이름). 항목 이름을 적어 두지 않는다
+  const changeSamples = useMemo(() => {
+    const out: string[] = [];
+    for (const o of w.objects) {
+      if (out.length >= 2) break;
+      if (OT[o.type]?.group !== 'control') continue;
+      const d = opsFor(w, o.id)[0];
+      if (d) out.push(`${o.title} ${typeof d.label === 'function' ? d.label({ w, target: o, actor: null }) : d.label}`);
+    }
+    return out;
+  }, [w]);
   const hits = useMemo(() => (text.trim().length >= 1 ? searchObjects(w, text, HITS) : []), [w, text]);
   const sel = selected ? w.get(selected) : undefined;
   // 최근에 고른 항목(새것이 앞). 「이 에이전트」처럼 종류를 말하면 그 종류의 가장 최근 항목을 가리킨다
@@ -414,7 +425,7 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
     }
     // 열린 제안이 없는데 「적용해 · 응」만 말하면 질문으로 넘기지 않는다(무엇을 바꿀지 모르는 채 다른 화면이 열리지 않게)
     if (!pend && YES.test(plain(q))) {
-      post(q, { text: '지금 적용할 제안이 없습니다. 무엇을 바꿀지 말해 주세요. 예: 「도구 권한 판정 켜 줘」, 「앱 서버 배포에 결재선 지정해 줘」' });
+      post(q, { text: '지금 적용할 제안이 없습니다. 무엇을 바꿀지 말해 주세요.', examples: changeSamples.length ? changeSamples : samples });
       return;
     }
     const c = readCommand(q);

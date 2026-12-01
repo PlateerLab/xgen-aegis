@@ -16,7 +16,7 @@ export function SchemaPage({ ont, focusType }: { ont: Ontology; focusType?: stri
   const tabs: [Tab, string][] = [
     ['objects', `Object Type ${OBJECT_TYPES.length}`],
     ['links', `Link Type ${LINK_TYPES.length - 1}`],
-    ['actions', `Action Type ${ACTION_TYPES.length}`],
+    ['actions', `Action Type ${ont.world.ofType('ApprovalAction').length}`],
     ['rules', `규칙 ${RULES.length}`],
     ['checks', `정합성 검사 ${passed(checks)}/${checks.length}`],
     ['menus', `관리 화면 ${ont.data.menus.length}`],
@@ -62,18 +62,25 @@ export function SchemaPage({ ont, focusType }: { ont: Ontology; focusType?: stri
 
       {tab === 'actions' && (
         <div className="card">
+          {/* 이 설치의 결재 대상 행위(데이터): 제품에 있는가 · 결재 필수 · 결재선 고정 · 대상 종류(그 행위에 걸린 항목의 종류). 콘솔이 정한 행위 정의(변경 내용 · 기준안)는 key 가 같을 때만 곁들인다 */}
           <table className="table">
-            <thead><tr><th>행위</th><th>대상</th><th>변경 내용</th><th>현행</th><th>기준안</th></tr></thead>
+            <thead><tr><th>행위</th><th>대상</th><th>이 설치</th><th>변경 내용(콘솔 정의)</th><th>기준안(콘솔 정의)</th></tr></thead>
             <tbody>
-              {ACTION_TYPES.map((a) => (
-                <tr key={a.key}>
-                  <td><b>{a.label}</b> <span className="mono muted">{a.key}</span></td>
-                  <td>{a.target.split(' · ').map((x) => OT[x]?.label ?? x).join(' · ')}</td>
-                  <td className="sm">{a.effect}</td>
-                  <td className={`sm ${/없음/.test(a.current) ? 'bad-text' : ''}`}>{a.current}</td>
-                  <td className={`sm ${/없음/.test(a.baseline) ? 'bad-text' : ''}`}>{a.baseline}</td>
-                </tr>
-              ))}
+              {ont.world.ofType('ApprovalAction').map((o) => {
+                const key = String(o.props.key ?? '');
+                const def = ACTION_TYPES.find((a) => a.key === key);
+                const targets = [...new Set(ont.world.in(o.id, 'gatedBy').map((x) => (x.type === 'ResourceKind' && x.props.instanceType ? String(x.props.instanceType) : x.type)))];
+                const state = o.props.exists === false ? '제품에 없음' : [o.props.required === true ? '결재 필수' : '결재 필수 꺼짐', o.props.lineLocked === true ? '결재선 고정' : '', o.props.alwaysRequired === true ? '요청 자체가 결재' : ''].filter(Boolean).join(' · ');
+                return (
+                  <tr key={o.id}>
+                    <td><b>{o.title}</b> <span className="mono muted">{key}</span>{o.props.domain ? <span className="muted sm"> · {String(o.props.domain)}</span> : null}</td>
+                    <td>{targets.map((t) => OT[t]?.label ?? t).join(' · ') || <span className="muted">대상 확인 안 됨</span>}</td>
+                    <td className={`sm ${o.props.exists === false ? 'bad-text' : ''}`}>{state}</td>
+                    <td className="sm">{def?.effect ?? <span className="muted">콘솔 정의 없음</span>}</td>
+                    <td className="sm">{def?.baseline ?? ''}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
