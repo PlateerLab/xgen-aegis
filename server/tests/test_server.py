@@ -1,203 +1,159 @@
+# 대화 서버 시험. 그래프는 콘솔의 제품 예시로 만든 것이다(설치 데이터 없이 export-search 를 돌린 결과):
+#   cd apps/console && AEGIS_HOME=<없는 폴더> node tools/export-search.mjs ../../server/tests/fixtures/example-graph.json
 import importlib
 import json
-import os
 import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+import pytest
+
 from xgen_aegis_server import agent as G
-from xgen_aegis_server import index as I
+from xgen_aegis_server import index as A
 
-GRAPH = Path(__file__).parent / "fixtures" / "demo-graph.json"
-
-
-def idx() -> I.GraphIndex:
-    return I.GraphIndex(json.loads(GRAPH.read_text(encoding="utf-8")))
+GRAPH = Path(__file__).parent / "fixtures" / "example-graph.json"
+RAW = json.loads(GRAPH.read_text(encoding="utf-8"))
 
 
-def test_index_links_names_and_types_from_the_graph():
+def idx() -> A.AegisIndex:
+    return A.index_from(str(GRAPH))
+
+
+def first(type_id: str) -> dict:
+    return next(n for n in RAW["nodes"] if n["type"] == type_id)
+
+
+def test_search_finds_an_item_by_its_name_and_answers_without_an_llm():
     i = idx()
-    # spaces ignored, leading part of a long name accepted
-    assert i.names_in("which tools does Reportwriter use") == ["agent:a1"]
-    assert i.names_in("Policy check results") == ["agent:a2"]
-    assert i.types_in("how many approval rule entries") == ["ApprovalRule"]
-    assert set(i.near("agent:a1")) == {"user:u2", "model:m2", "tool:web", "tool:files", "error:error|ConnectionError|search_index", "error:error|TimeoutError|call_model"}
-    # control gaps are nodes linked to what they affect
-    assert i.gap_count["agent:a3"] == 2
+    agent = first("Agent")
+    ex = A.explore(i, f"{agent['title']} 에 걸린 통제 공백")
+    assert agent["id"] in ex["exact"]
+    assert agent["title"] in A.plain_answer(i, ex)
+    assert agent["id"] in A.cited(i, ex)
 
 
-def test_explore_runs_omnifuse_without_an_llm():
-    ex = I.explore(idx(), "Shell helper shell tool")
-    assert ex["found"] == ["agent:a3"]
-    assert "agent:a3" in ex["items"] and "tool:shell" in ex["items"]
+def test_items_carry_what_the_console_shows():
+    i = idx()
+    agent = first("Agent")
+    it = A.item(i, agent["id"])
+    assert {"id", "title", "type", "typeLabel", "line"} <= set(it)
+    assert it["title"] == agent["title"] and it["typeLabel"] == RAW["types"]["Agent"]["label"]
 
 
-def test_related_returns_the_nearest_layer_and_linked_types_for_unknown_words():
+def test_find_items_counts_by_attribute_like_the_graph():
     s = G.Session(idx())
-    r = s.related("Report writer", "gadget")
-    assert "linked_types" in r and r["linked_types"]["Tool"] == 2
-    r = s.related("Report writer", "Tool")
-    assert r["count"] == 2 and s.last_list == ["tool:web", "tool:files"]
+    label = RAW["types"]["Agent"]["label"]
+    agents = [n for n in RAW["nodes"] if n["type"] == "Agent"]
+    attr, value = agents[0]["attrs"][0]
+    want = sum(1 for n in agents if dict(n["attrs"]).get(attr) == value)
+    r = s.find_items(label, [[attr, "=", value]])
+    assert r["count"] == want
+    assert s.find_items(label, [[attr, "=", "값이 없는 값"]])["count"] == 0
 
 
-def test_propose_only_actions_the_item_allows():
+def test_list_gaps_and_get_item():
     s = G.Session(idx())
-    assert "error" in s.propose_action("rule:agent.share", "Delete", "x")
-    assert s.propose_action("rule:agent.share", "approval required", "share needs approval") == {"ok": True}
-    assert s.proposals[0]["target"] == "rule:agent.share" and s.proposals[0]["label"] == "Approval required"
+    assert s.list_gaps(limit=3)["count"] == len(RAW["gaps"])
+    agent = first("Agent")
+    it = s.get_item(agent["title"])
+    assert it["id"] == agent["id"] and it["actions"] == agent["ops"]
+    assert "error" in s.get_item("이런 이름은 없다")
 
 
-def scripted(steps):
-    """A stand-in LLM that plays back tool calls, then an answer."""
+def test_propose_only_actions_the_item_has():
+    s = G.Session(idx())
+    agent = first("Agent")
+    assert not s.propose_action(agent["id"], "없는 조치", "x").get("ok")
+    op = agent["ops"][0]["op"]
+    r = s.propose_action(agent["id"], op, "시험")
+    assert r.get("ok"), r
+    assert s.proposals and s.proposals[0]["target"] == agent["id"] and s.proposals[0]["op"] == op
+
+
+def scripted(monkeypatch, steps):
+    """모델 대신: 도구 호출을 차례로 돌려주고, 다 쓰면 마지막 글을 답으로 낸다."""
     it = iter(steps)
 
-    def llm(messages, tools):
-        step = next(it)
+    def chat(messages, tools, deadline=None):
+        step = next(it, steps[-1])
         if isinstance(step, str):
             return {"choices": [{"message": {"content": step}}]}
-        calls = [{"id": f"c{n}", "function": {"name": name, "arguments": json.dumps(args)}} for n, (name, args) in enumerate(step)]
+        calls = [{"id": f"c{n}", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}} for n, (name, args) in enumerate(step)]
         return {"choices": [{"message": {"content": "", "tool_calls": calls}}]}
-    return llm
+    monkeypatch.setattr(G, "_chat", chat)
 
 
-def test_ask_answers_with_found_list_and_proposals():
+def test_ask_runs_the_tools_and_returns_found_items_and_proposals(monkeypatch):
     i = idx()
-    r = G.ask(i, "How many tools does Report writer use?", llm=scripted([
-        [("related", {"ref": "Report writer", "type": "tools"})],
-        [("related", {"ref": "Report writer", "type": "Tool"})],
-        "Tool: 2.",
-    ]))
-    assert r["found"] == ["agent:a1"]
-    assert r["list"] == ["tool:web", "tool:files"]
-    assert r["tools"] == ["related", "related"]
-    r = G.ask(i, "Fix sharing for Shell helper", llm=scripted([
-        [("get_item", {"ref": "Shell helper"})],
-        [("propose_action", {"target": "Shell helper", "action": "Shared", "reason": "shell on a shared agent"})],
-        "Proposed: stop sharing it. It waits for approval.",
-    ]))
-    assert r["proposals"] == [{"target": "agent:a3", "action": "agents:PUT /api/admin/agents/{agentId}", "label": "Shared", "reason": "shell on a shared agent"}]
+    agent = first("Agent")
+    op = agent["ops"][0]
+    scripted(monkeypatch, [
+        [("get_item", {"ref": agent["title"]})],
+        [("propose_action", {"target": agent["id"], "op": op["op"], "reason": "시험"})],
+        f"「{agent['title']}」에 「{op['label']}」을 제안했습니다.",
+    ])
+    r = G.ask(i, f"{agent['title']} 고쳐 줘")
+    assert r["found"] == [agent["id"]]
+    assert r["tools"][:2] == ["get_item", "propose_action"]
+    assert [p["op"] for p in r["proposals"]] == [op["op"]]
+    assert agent["id"] in r["ids"]
 
 
-def test_list_falls_back_to_linked_items_of_the_types_the_answer_names():
-    r = G.ask(idx(), "What is Shell helper made of?", llm=scripted([[("get_item", {"ref": "Shell helper"})], "It calls 2 Tool items."]))
-    assert r["list"] == ["tool:shell", "tool:web"]
-
-
-def test_proposals_carry_the_value_and_skip_what_is_already_so():
-    s = G.Session(idx())
-    # toggles take any boolean spelling; the current value is in actions[].now
-    assert s.get_item("Shell helper")["actions"][0] == {"id": "agents:PUT /api/admin/agents/{agentId}", "label": "Shared", "kind": "update", "input": "toggle", "now": "true"}
-    assert s.propose_action("Shell helper", "Shared", "shell on a shared agent", "off") == {"ok": True, "value": False}
-    # already that value: nothing to propose
-    r = s.propose_action("Policy checker", "Shared", "x", False)
-    assert r["ok"] is False and "already" in r["error"]
-    # a value a toggle cannot take is dropped, the proposal stays (the screen asks)
-    assert s.propose_action("Report writer", "Shared", "x", "maybe") == {"ok": True}
-    assert [p.get("value") for p in s.proposals] == [False, None]
-    # proposing the same action again replaces it (a follow-up that changes the value)
-    s.propose_action("Report writer", "Shared", "y", "no")
-    assert [(p["target"], p.get("value")) for p in s.proposals] == [("agent:a3", False), ("agent:a1", False)]
-
-
-def test_follow_up_changes_the_last_proposal():
-    seen = {}
-
-    def llm(messages, tools):
-        if "user" not in seen:
-            seen["user"] = messages[-1]["content"]
-            return {"choices": [{"message": {"content": "", "tool_calls": [{"id": "c1", "function": {"name": "propose_action", "arguments": json.dumps({"target": "agent:a3", "action": "Shared", "reason": "follow-up", "value": False})}}]}}]}
-        return {"choices": [{"message": {"content": "Changed the proposal to off."}}]}
-    hist = [{"role": "user", "text": "fix sharing for Shell helper"},
-            {"role": "assistant", "text": "Proposed: Shared.", "proposals": [{"target": "agent:a3", "action": "agents:PUT /api/admin/agents/{agentId}", "label": "Shared", "value": True}]}]
-    r = G.ask(idx(), "make it off instead", history=hist, llm=llm)
-    assert "[proposed: Shared on Shell helper (id agent:a3), value True]" in seen["user"]
-    assert [(p["target"], p["value"]) for p in r["proposals"]] == [("agent:a3", False)]
-
-
-def test_answers_do_not_claim_proposals_that_were_not_made():
-    r = G.ask(idx(), "Fix sharing for Shell helper", llm=scripted([
-        [("get_item", {"ref": "Shell helper"})],
-        "I proposed Delete for Shell helper. It is shared on a cloud model.",
-    ]))
-    assert "Delete" not in r["text"] and r["proposals"] == []
-    assert "shared on a cloud model" in r["text"]
-    r = G.ask(idx(), "Shell helper 공유 꺼 줘", llm=scripted([
-        [("propose_action", {"target": "Shell helper", "action": "Shared", "reason": "x", "value": "false"})],
-        "Shell helper 는 외부 모델을 씁니다.",
-    ]))
-    assert r["text"].endswith("「Shared」을(를) 제안했습니다. 승인하면 적용됩니다.")
-
-
-def test_http_endpoints(monkeypatch):
+@pytest.fixture()
+def server(monkeypatch):
     monkeypatch.setenv("AEGIS_GRAPH", str(GRAPH))
     monkeypatch.setenv("AEGIS_ORIGINS", "http://allowed.example")
+    monkeypatch.setenv("AEGIS_LLM_URL", "http://llm.example/v1")
+    monkeypatch.setenv("AEGIS_LLM_MODEL", "some-model")
     monkeypatch.delenv("AEGIS_LLM_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    importlib.reload(G)
     from xgen_aegis_server import http as H
     H = importlib.reload(H)
     srv = H.ThreadingHTTPServer(("127.0.0.1", 0), H.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+def call(url, body=None, origin=None):
+    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), headers={"Content-Type": "application/json", **({"Origin": origin} if origin else {})})
     try:
-        h = json.loads(urllib.request.urlopen(base + "/health").read())
-        assert h["ok"] and h["items"] == 24 and h["llm"] is False
-
-        def post(path, body, origin="http://allowed.example"):
-            req = urllib.request.Request(base + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "Origin": origin})
-            try:
-                with urllib.request.urlopen(req) as r:
-                    return r.status, dict(r.headers), json.loads(r.read())
-            except urllib.error.HTTPError as e:
-                return e.code, dict(e.headers), json.loads(e.read())
-
-        code, headers, body = post("/search", {"q": "Report writer"})
-        assert code == 200 and body["found"] == ["agent:a1"]
-        assert headers.get("Access-Control-Allow-Origin") == "http://allowed.example"
-        _, headers, _ = post("/search", {"q": "Report writer"}, origin="http://other.example")
-        assert "Access-Control-Allow-Origin" not in headers
-        assert post("/search", {"q": ""})[0] == 400
-        assert post("/ask", {"q": "anything"})[0] == 503
-    finally:
-        srv.shutdown()
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, dict(r.headers), json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers), json.loads(e.read())
 
 
-def test_list_is_the_item_the_answer_names_not_a_neighbor_list_of_the_same_size():
-    # the answer names Report writer and says "1 Agent"; a neighbor list of one agent (the owner's other agent) must not win
-    r = G.ask(idx(), "the report thing", llm=scripted([[("get_item", {"ref": "User 2"})], [("get_item", {"ref": "Report writer"})], "Report writer is 1 Agent, shared."]))
-    assert r["list"] == ["agent:a1"]
+def test_http_health_search_and_ask_without_a_key(server):
+    st, _, h = call(server + "/health")
+    assert st == 200 and h["ok"] and h["items"] == len(RAW["nodes"]) + len(RAW["gaps"]) and h["gpt"] is False
+    agent = first("Agent")
+    st, headers, r = call(server + "/search", {"q": agent["title"]}, origin="http://allowed.example")
+    # 콘솔 대화창(ChatPanel)이 읽는 칸
+    assert st == 200 and {"answer", "items", "focus", "relations", "version", "took", "enumerated", "llm", "exact"} <= set(r)
+    assert agent["id"] in r["exact"] and headers.get("Access-Control-Allow-Origin") == "http://allowed.example"
+    _, headers, _ = call(server + "/search", {"q": agent["title"]}, origin="http://other.example")
+    assert "Access-Control-Allow-Origin" not in headers
+    # 키가 없으면 대화만 꺼지고 무엇이 빠졌는지 말한다
+    st, _, r = call(server + "/ask", {"q": "몇 개야"})
+    assert st == 503 and r["missing"] == ["AEGIS_LLM_KEY"]
+    st, _, _ = call(server + "/search", {"q": ""})
+    assert st == 400
 
 
-def test_a_selected_item_of_another_type_is_not_context():
-    seen = []
-
-    def llm(messages, tools):
-        seen.append(messages[-1]["content"])
-        return {"choices": [{"message": {"content": "ok"}}]}
-    G.ask(idx(), "which Error group hits it?", selected="user:u2", llm=llm)
-    G.ask(idx(), "what does it own?", selected="user:u2", llm=llm)
-    assert "Selected item" not in seen[0] and "Selected item: User 2" in seen[1]
-
-
-def test_list_falls_back_to_items_the_answer_names():
-    r = G.ask(idx(), "Which agents use an external model?", llm=scripted([[("search_graph", {"query": "agents external model"})], "Report writer and Shell helper."]))
-    assert set(r["list"]) == {"agent:a1", "agent:a3"}
-
-
-def test_filters_accept_any_boolean_spelling_and_say_when_nothing_matches():
-    s = G.Session(idx())
-    down = s.find_items("Service", [["healthy", "=", "no"]])
-    assert down["count"] == 1 and down["items"][0]["name"] == "vector-store"
-    assert s.find_items("Service", [["healthy", "=", "False"]])["count"] == 1
-    miss = s.find_items("Service", [["state", "=", "down"]])
-    assert miss["count"] == 0 and "error" in miss and "healthy" in miss["attrs"]
-
-
-def test_question_types_and_their_attributes_go_to_the_llm():
-    seen = {}
-
-    def llm(messages, tools):
-        seen["user"] = messages[-1]["content"]
-        return {"choices": [{"message": {"content": "vector-store is down."}}]}
-    G.ask(idx(), "which Service is down?", llm=llm)
-    assert "Type in the question: Service (3 items; attributes e.g. healthy: true / false)" in seen["user"]
+def test_reads_the_core_graph_too():
+    # @xgen-aegis/core 의 toSearchGraph 로 만든 그래프(examples/demo/export-graph.ts): 연결이 줄, 조치는 입력 칸 하나
+    i = A.index_from(str(Path(__file__).parent / "fixtures" / "core-graph.json"))
+    assert A.explore(i, "Report writer tools")["exact"] == ["agent:a1"]
+    s = G.Session(i)
+    it = s.get_item("Shell helper")
+    shared = next(a for a in it["actions"] if a["label"] == "Shared")
+    assert shared["fields"] == [{"key": "value", "label": "Shared", "kind": "bool", "now": "true"}]
+    assert s.propose_action("Shell helper", "Shared", "x", {"value": "off"}) == {"ok": True}
+    assert s.proposals[0]["values"] == {"value": False}
+    # 지금 값과 같은 값은 제안에 싣지 않는다
+    s2 = G.Session(i)
+    s2.propose_action("Shell helper", "Shared", "x", {"value": "on"})
+    assert "values" not in s2.proposals[0]
+    assert [g["severity"] for g in s.list_gaps()["gaps"]] == ["high", "medium"]

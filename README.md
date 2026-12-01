@@ -212,15 +212,17 @@ aegis-scan path/to/console-repo --ref origin/main \
 ```bash
 cd server && pip install -e ".[dev]" && pytest
 node examples/demo/export-graph.ts graph.json        # or toSearchGraph(aegis, findings) from your own code
-AEGIS_GRAPH=graph.json AEGIS_ORIGINS=http://localhost:5288 OPENAI_API_KEY=... python -m xgen_aegis_server.http
+AEGIS_GRAPH=graph.json AEGIS_ORIGINS=http://localhost:5288 AEGIS_LLM_URL=https://api.openai.com/v1 AEGIS_LLM_MODEL=<model> AEGIS_LLM_KEY=... python -m xgen_aegis_server.http
 ```
+
+The server reads both graph files: the core's `toSearchGraph` and the XGEN console's `tools/export-search.mjs`.
+Settings are in [server/README.md](server/README.md).
 
 Then open the demo with `?server=http://localhost:7842`.
 
 **Any AI.** The server talks to an OpenAI-compatible `/chat/completions` endpoint with tool calling: point `AEGIS_LLM_URL`,
 `AEGIS_LLM_MODEL` and `AEGIS_LLM_KEY` at any provider or gateway that offers one (a hosted API, a self-hosted vLLM or Ollama
-server, an LLM proxy). For anything else, pass your own function as `llm` to `xgen_aegis_server.ask(idx, question, llm=...)`:
-it gets the messages and returns a chat completion. The model only reads through tools and proposes; Aegis keeps the facts,
+server, an LLM proxy). The model only reads through tools and proposes; Aegis keeps the facts,
 the lists and the approvals, so swapping models does not change what is allowed. Without an LLM the chat still answers from
 the graph (`ask` in `@xgen-aegis/core`).
 
@@ -228,8 +230,8 @@ The LLM is grounded before it starts: OmniFuse links the names in the question t
 passed with their real attributes and example values, so filters use the right spelling. Each action comes with its input kind
 and the item's current value: a proposal carries the value to give, one that equals the current value is not made, and a
 follow-up that only changes the value replaces the last proposal. A sentence that claims a proposal the model did not make is
-dropped from the answer. `POST /ask` answers with the same shape as the graph-only answer
-(`text`, `found`, `list`, `findings`, `proposals`); `POST /search` is OmniFuse alone. The graph file is re-indexed when it
+dropped from the answer. `POST /ask` answers with `answer`, `found`, `items`, `list`, `proposals` (`askServer` in
+`@xgen-aegis/core` turns it into the graph-only answer's shape); `POST /search` is OmniFuse alone. The graph file is re-indexed when it
 changes. Questions are rate limited per IP and per day and are not logged. If the server is unreachable the chat answers from
 the graph.
 

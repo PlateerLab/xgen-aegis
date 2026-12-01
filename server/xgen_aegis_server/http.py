@@ -1,61 +1,124 @@
-"""HTTP server: GET /health, POST /search (OmniFuse only), POST /ask (LLM tool calling).
+"""Aegis 관제 대화창의 검색 서버: 질문 → omnifuse(Aegis 항목 · 연결 · 통제 공백 그래프) → 답 · 근거 항목 · 강조할 항목 · 관계.
 
-    AEGIS_GRAPH=graph.json python -m xgen_aegis_server.http
+    AEGIS_GRAPH=<search-graph.json> AEGIS_ORIGINS=<사이트 주소> AEGIS_LLM_URL=... AEGIS_LLM_MODEL=... AEGIS_LLM_KEY=... python -m xgen_aegis_server.http
+    127.0.0.1:7842(AEGIS_PORT). 그래프는 콘솔의 tools/export-search.mjs 가 만든다
+    GET  /health   엔진 · 판 · 그래프 크기
+    POST /search   {"q": "질문"} → {"answer", "items", "focus", "relations", ...}
 
-Environment: AEGIS_GRAPH (search graph file, re-indexed when it changes), AEGIS_PORT (7842), AEGIS_ORIGINS (comma-separated CORS
-allow list; empty allows none), AEGIS_ASK_PER_MIN (20), AEGIS_ASK_PER_DAY (1500), AEGIS_GAP_LABEL, and the LLM settings in agent.py.
-Questions are not logged.
+그래프 파일은 10분 동기화(live-cycle)가 새로 쓰고, 바뀌면 다음 요청에서 색인을 다시 만든다.
+공개 사이트에서 부르므로 허용 출처 · 질문 길이 · 요청 수를 제한한다. 읽기 전용이며 아무것도 쓰지 않는다.
+    POST /ask      {"q", "selected"?, "history"?, "local"?, "local_ids"?} → GPT 도구 호출 답(aegis_agent) · 근거 항목 · 조치 제안
+GPT 키는 AEGIS_LLM_KEY(없으면 대화만 꺼지고 검색은 된다). GPT 질문은 IP 당 분당 · 하루 전체 상한을 따로 둔다(비용 상한).
 """
 from __future__ import annotations
 
+import importlib.metadata
 import json
 import os
+import sys
 import threading
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Deque, Dict
 
 from . import agent as G
-from . import index as I
+from . import index as A
 
-GRAPH = os.getenv("AEGIS_GRAPH", "graph.json")
+# 검색 그래프 파일(콘솔 tools/export-search.mjs 가 만든다). 기본값 없이 환경 변수로만 정한다
+GRAPH = os.getenv("AEGIS_GRAPH", "").strip()
+# 이 서버는 터널 · 역방향 프록시 뒤에 둔다(기본 127.0.0.1). 컨테이너면 AEGIS_HOST=0.0.0.0
+HOST = os.getenv("AEGIS_HOST", "127.0.0.1")
+PORT = int(os.getenv("AEGIS_PORT", "7842"))
+# 허용 출처(쉼표로 여럿)는 기본값 없이 환경 변수로만 정한다. 비면 서버가 뜨지 않는다
 ORIGINS = {o.strip() for o in os.getenv("AEGIS_ORIGINS", "").split(",") if o.strip()}
-PER_MIN = int(os.getenv("AEGIS_ASK_PER_MIN", "20"))
-PER_DAY = int(os.getenv("AEGIS_ASK_PER_DAY", "1500"))
 MAX_Q = 300
-_hits: Dict[str, Deque[float]] = defaultdict(deque)
+RATE = int(os.getenv("AEGIS_RATE", "60"))  # IP 당 분당 요청 수
+RATE_ASK = int(os.getenv("AEGIS_RATE_ASK", "20"))  # GPT 질문: IP 당 분당
+ASK_DAILY = int(os.getenv("AEGIS_ASK_DAILY", "1500"))  # GPT 질문: 하루 전체 상한(비용 상한)
 _day = {"date": "", "n": 0}
-_lock = threading.Lock()
+VERSION = importlib.metadata.version("xgen-omnifuse")
+_hits: dict = defaultdict(deque)
+_hits_lock = threading.Lock()
 
 
-def allowed(ip: str) -> bool:
+def allowed(ip: str, kind: str = "search") -> bool:
     now = time.time()
-    with _lock:
-        today = time.strftime("%Y-%m-%d")
-        if _day["date"] != today:
-            _day.update(date=today, n=0)
-        q = _hits[ip]
+    with _hits_lock:
+        q = _hits[(kind, ip)]
         while q and now - q[0] > 60:
             q.popleft()
-        if len(q) >= PER_MIN or _day["n"] >= PER_DAY:
+        if len(q) >= (RATE_ASK if kind == "ask" else RATE):
             return False
+        if kind == "ask":
+            today = time.strftime("%Y-%m-%d")
+            if _day["date"] != today:
+                _day.update(date=today, n=0)
+            if _day["n"] >= ASK_DAILY:
+                return False
+            _day["n"] += 1
         q.append(now)
-        _day["n"] += 1
         return True
 
 
-def idx() -> I.GraphIndex:
-    return I.index_from(GRAPH, os.getenv("AEGIS_GAP_LABEL", "control gap"))
+def focus_of(idx, items: list) -> list:
+    """화면 그래프에 강조할 항목: 통제 공백은 그래프 노드가 아니라 기준 · 대상 항목으로 바꾼다."""
+    out: list = []
+    for it in items:
+        g = it.get("gap")
+        out += ([g["anchor"]] if g and g.get("anchor") else []) + (g["affected"][:10] if g else [it["id"]])
+    return list(dict.fromkeys(x for x in out if x))
 
 
-def search(q: str) -> Dict[str, Any]:
+# 같은 데이터 판에서 앞 대화 없이 같은 질문이면 같은 답(GPT 가 판마다 다른 조건을 골라 수가 바뀌지 않게). 데이터가 바뀌면 판 시각이 달라 새로 답한다
+_ANSWERS: "OrderedDict[tuple, dict]" = OrderedDict()
+
+
+def note(msg: str) -> None:
+    """요청 한 줄 기록(serve.log): 언제 · 얼마나 걸렸는지 · 어떻게 끝났는지. 질문은 앞 30자만"""
+    print(f"{time.strftime('%m-%d %H:%M:%S')} {msg}", flush=True)
+
+
+def ask(body: dict) -> dict:
+    """GPT 도구 호출 답. 고른 항목 · 최근 대화 · 화면 규칙 계산을 함께 넘긴다."""
+    idx = A.index_from(GRAPH)
+    hist = [h for h in (body.get("history") or []) if isinstance(h, dict)][-6:]
+    local_ids = [str(x) for x in (body.get("local_ids") or [])][:60]
+    key = (idx.read_at, " ".join(str(body["q"]).split()), body.get("selected"), body.get("local") or "", tuple(local_ids)) if not hist else None
+    if key in _ANSWERS:
+        _ANSWERS.move_to_end(key)
+        note(f"ask 같은 답 다시 씀 · {str(body['q'])[:30]}")
+        return {**_ANSWERS[key], "took": 0}
+    r = G.ask(idx, str(body["q"]), selected=body.get("selected"), history=hist, local=body.get("local") or None, local_ids=local_ids)
+    items = [A.item(idx, u) for u in r["ids"]]
+    out = {"engine": "gpt", "model": r["model"], "readAt": idx.read_at, "answer": r["answer"], "found": r["found"], "items": items, "focus": focus_of(idx, items),
+           "named": r["named"], "list": [A.item(idx, u, (r.get("sort") or {}).get("attr", "")) for u in r["list"]], "proposals": r["proposals"], "tools": r["tools"], "took": r["took"]}
+    note(f"ask {r['took']}ms · 도구 {len(r['tools'])} · 제안 {len(r['proposals'])}{' · 시간 상한' if r.get('late') else ''} · {str(body['q'])[:30]}")
+    # 시간 상한으로 줄인 답은 다시 쓰지 않는다(다음에 같은 질문이면 다시 묻는다)
+    if key is not None and out["answer"] and not r.get("late"):
+        _ANSWERS[key] = out
+        while len(_ANSWERS) > 300:
+            _ANSWERS.popitem(last=False)
+    return out
+
+
+def search(q: str) -> dict:
     t0 = time.perf_counter()
-    ex = I.explore(idx(), q)
-    return {**ex, "took": round((time.perf_counter() - t0) * 1000)}
+    idx = A.index_from(GRAPH)
+    ex = A.explore(idx, q)
+    answer = A.plain_answer(idx, ex)
+    llm = False
+    ids = A.cited(idx, ex, answer)
+    items = [A.item(idx, u) for u in ids[:30]]
+    # 화면 그래프에 강조할 항목: 통제 공백은 그래프 노드가 아니라 기준 · 대상 항목으로 바꾼다
+    return {"engine": "xgen-omnifuse", "version": VERSION, "readAt": idx.read_at, "answer": answer, "llm": llm,
+            "items": items, "focus": focus_of(idx, items), "relations": ex.get("relations", [])[:20],
+            "classes": ex.get("classes", []), "enumerated": len(ex.get("enumerated") or []), "exact": ex.get("exact", []),
+            "took": round((time.perf_counter() - t0) * 1000)}
 
 
 class Handler(BaseHTTPRequestHandler):
+    server_version = "aegis-search"
+
     def _cors(self) -> None:
         origin = self.headers.get("Origin", "")
         if origin in ORIGINS:
@@ -63,18 +126,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Max-Age", "600")
 
-    def _json(self, code: int, obj: Any) -> None:
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    def _json(self, code: int, obj: dict) -> None:
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self._cors()
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(data)
 
-    def log_message(self, fmt: str, *args: Any) -> None:  # questions are not logged
-        return
+    def log_message(self, fmt: str, *args) -> None:  # 질문 내용은 남기지 않는다
+        pass
 
     def do_OPTIONS(self) -> None:
         self.send_response(204)
@@ -82,41 +147,55 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
-        if self.path != "/health":
+        if self.path.split("?")[0] != "/health":
             return self._json(404, {"error": "not found"})
         try:
-            i = idx()
-            self._json(200, {"ok": True, "items": len(i.node), "edges": len(i.edges), "readAt": i.read_at, "llm": not G.llm_missing(), "model": G.llm_config()[1],
-                             **({"missing": G.llm_missing()} if G.llm_missing() else {})})
-        except Exception as e:  # missing or broken graph file
-            self._json(503, {"ok": False, "error": type(e).__name__})
+            idx = A.index_from(GRAPH)
+            return self._json(200, {"ok": True, "engine": "xgen-omnifuse", "version": VERSION, "readAt": idx.read_at,
+                                    "items": len(idx.chunks), "edges": len(idx.edges), "gpt": G.available(), "model": G.LLM_MODEL})
+        except Exception as e:
+            return self._json(503, {"ok": False, "error": type(e).__name__})
 
     def do_POST(self) -> None:
-        if self.path not in ("/search", "/ask"):
+        path = self.path.split("?")[0]
+        if path not in ("/search", "/ask"):
             return self._json(404, {"error": "not found"})
+        kind = "ask" if path == "/ask" else "search"
+        ip = self.headers.get("CF-Connecting-IP") or self.client_address[0]
+        if not allowed(ip, kind):
+            return self._json(429, {"error": "too many requests"})
         try:
-            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", "0")), 65536)) or b"{}")
-        except ValueError:
-            return self._json(400, {"error": "bad json"})
-        q = str(body.get("q", "")).strip()
+            n = int(self.headers.get("Content-Length", "0"))
+            if n <= 0 or n > 16384:
+                return self._json(400, {"error": "bad request"})
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+            q = str(body.get("q", "")).strip()
+        except Exception:
+            return self._json(400, {"error": "bad request"})
         if not q or len(q) > MAX_Q:
-            return self._json(400, {"error": f"q must be 1..{MAX_Q} characters"})
-        if self.path == "/search":
-            return self._json(200, search(q))
-        if G.llm_missing():
-            return self._json(503, {"error": "LLM not configured, set " + ", ".join(G.llm_missing())})
-        if not allowed(self.client_address[0]):
-            return self._json(429, {"error": "too many questions"})
+            return self._json(400, {"error": "bad question"})
         try:
-            hist = [h for h in (body.get("history") or []) if isinstance(h, dict)][-6:]
-            self._json(200, G.ask(idx(), q, selected=body.get("selected"), history=hist))
-        except Exception as e:  # LLM unreachable: the client answers from the graph instead
-            self._json(502, {"error": type(e).__name__})
+            if kind == "ask":
+                if not G.available():
+                    return self._json(503, {"error": "gpt off", "missing": G.missing_config() or ["AEGIS_LLM_KEY"]})
+                body["q"] = q
+                return self._json(200, ask(body))
+            return self._json(200, search(q))
+        except Exception as e:
+            note(f"{kind} 실패 {type(e).__name__}: {str(e)[:120]} · {q[:30]}")
+            return self._json(502 if kind == "ask" else 500, {"error": type(e).__name__})
 
 
 def main() -> None:
-    port = int(os.getenv("AEGIS_PORT", "7842"))
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    # 꼭 정해야 하는 설정이 비었으면 이름을 대고 멈춘다(기본값으로 조용히 뜨지 않는다)
+    need = ([] if GRAPH else ["AEGIS_GRAPH"]) + ([] if ORIGINS else ["AEGIS_ORIGINS"]) + G.missing_config()
+    if need:
+        print(f"설정 없음: {', '.join(need)}. 환경 변수로 정한 뒤 다시 띄워 주세요.", file=sys.stderr, flush=True)
+        sys.exit(2)
+    A.index_from(GRAPH)
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    print(f"aegis-search on {HOST}:{PORT} · xgen-omnifuse {VERSION} · {GRAPH} · 대화 {'켜짐' if G.available() else '꺼짐(AEGIS_LLM_KEY 없음)'}", flush=True)
+    srv.serve_forever()
 
 
 if __name__ == "__main__":

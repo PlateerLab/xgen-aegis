@@ -9,11 +9,12 @@ import type { Aegis } from './aegis.ts';
 import type { Finding } from './rules.ts';
 
 interface ServerAnswer {
-  text: string;
+  answer: string;
   found: string[];
-  list: string[];
-  findings: string[];
-  proposals: { target: string; action: string; label: string; reason: string; value?: unknown }[];
+  /** the items the answer rests on; control gaps are `gap:<rule>` */
+  items: { id: string }[];
+  list: { id: string }[];
+  proposals: { target: string; op: string; label: string; reason: string; values?: Record<string, unknown> }[];
 }
 
 export async function askServer(url: string, aegis: Aegis, findings: Finding[], question: string, opt: { selected?: string | null; history?: { role: string; text: string; proposals?: unknown[] }[]; labels?: Record<string, string>; words?: Words; timeoutMs?: number } = {}): Promise<Answer> {
@@ -30,13 +31,14 @@ export async function askServer(url: string, aegis: Aegis, findings: Finding[], 
     const s = (await r.json()) as ServerAnswer;
     const g = aegis.graph;
     return {
-      text: s.text,
+      text: s.answer,
       found: s.found.filter((x) => g.has(x)),
-      list: s.list.filter((x) => g.has(x)),
-      findings: findings.filter((f) => s.findings.includes(f.rule)),
+      list: s.list.map((x) => x.id).filter((x) => g.has(x)),
+      findings: findings.filter((f) => s.items.some((x) => x.id === `gap:${f.rule}`)),
+      // an action's one input is the field `value` (the server reads the graph's actions that way)
       proposals: s.proposals.flatMap((p) => {
-        const action = aegis.actionsFor(p.target).find((a) => a.id === p.action);
-        return action ? [{ target: p.target, action, reason: p.reason, ...(p.value !== undefined ? { input: p.value } : {}) }] : [];
+        const action = aegis.actionsFor(p.target).find((a) => a.id === p.op);
+        return action ? [{ target: p.target, action, reason: p.reason, ...(p.values?.value !== undefined ? { input: p.values.value } : {}) }] : [];
       }),
     };
   } catch {

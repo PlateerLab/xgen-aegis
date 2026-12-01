@@ -1,15 +1,22 @@
-"""OmniFuse index over an Aegis search graph (the JSON that `toSearchGraph` in @xgen-aegis/core writes).
+"""Aegis 거버넌스 그래프 위의 omnifuse 검색(자원 찾기 · 질문).
 
-One passage per item (name, type, attributes, links), the graph itself (items, type nodes, links, control gaps linked to the
-items they affect), and label linking that ignores spaces and accepts the leading part of long names. Type words come from the
-graph's own type labels; nothing here knows a host.
+제주 관리 설정 에이전트 온톨로지의 어댑터(xgen-documents `service/ontology/agent_omnifuse.py`)와 같은 방식이다.
+문서 청크가 없으므로 **항목 하나가 근거 한 줄**이다: 이름 · 종류 · 요약 속성 · 1홉 관계(상대 이름까지)를 한 줄로 만들어
+어휘 색인에 넣고, 그래프 저장소에는 Aegis 항목 · 종류 노드 · 연결 · 통제 공백(대상 · 기준 연결)을 그대로 올린다.
+엔진 알고리즘(어휘 검색 + 라벨 링킹 1홉 + 종류 전수 + 그래프 융합 + MMR + 적응형 컷 + personalized PageRank)은
+라이브러리 것을 그대로 쓰고, 이 모듈은 어댑터(항목 → 근거 한 줄, 종류 별칭, 집계 정렬, 시드 항목 주입)와 프롬프트만 맡는다.
+라이브러리는 공개 API(GraphStore · VectorStore 프로토콜, prompt_builder, synthesize=False)로만 쓴다.
+
+입력은 `tools/export-search.mjs` 가 화면과 같은 스키마 · 규칙 모듈로 만든 `search-graph.json` 이다.
 """
 from __future__ import annotations
 
 import json
 import math
 import os
+import re
 import threading
+import time
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -17,157 +24,362 @@ from omnifuse.backends.memory import InMemoryGraph, InMemoryVector
 from omnifuse.models import Chunk, Node, Triple
 from omnifuse.oneshot import OmniFuse
 
-GAP = "ControlGap"
-SEED_LIMIT = 30
-VECTOR_K = 60
-PASSAGE_MAX = 420
+SEED_LIMIT = int(os.getenv("AEGIS_SEEDS", "30"))
+VECTOR_K = int(os.getenv("AEGIS_VECTOR_K", "60"))
+CLASS_LIST_CAP = int(os.getenv("AEGIS_CLASS_LIST", "150"))
 NAMES_CAP = 8
+PASSAGE_MAX = 420
+NEIGHBORS_EXACT_CAP = 400
+PPR_WEIGHT = 0.3
+GAP = "ControlGap"
+GAP_LABEL = "통제 공백"
+# 집계 · 순위 말
+AGG_HINT = ("가장", "많이", "몇 ", "몇개", "상위", "순위", "개수", "제일", "최다", "top", "가장 적", "얼마나")
+# 어휘 검색에서 빼는 조작어(이름에 이 말이 든 항목이 근거를 차지하지 않게)
+STOP_WORDS = {"쓰는", "쓰고", "사용", "상위", "목록", "무엇", "어떤", "어느", "관련", "중에", "중", "알려줘", "보여줘", "있는", "없는", "전체"}
 
 
-def flat(s: str) -> str:
-    return "".join(str(s).lower().split())
+_BYTES = {"kb": 1 / 1024, "mb": 1.0, "gb": 1024.0, "tb": 1024.0 * 1024}
 
 
-class GraphIndex:
-    """One search graph, indexed."""
+def _num(v: Any) -> float:
+    """화면 표기 값의 수. 용량 단위는 MB 로 맞춘다(「1.4 GB」 > 「843 MB」), 붙여 쓴 단위(「1,234토큰」)도 읽는다."""
+    m = re.match(r"\s*(-?[\d,]*\.?\d+)\s*([A-Za-z]+)?", str(v))
+    if not m:
+        return 0.0
+    try:
+        n = float(m.group(1).replace(",", ""))
+    except ValueError:
+        return 0.0
+    return n * _BYTES.get((m.group(2) or "").lower(), 1.0)
 
-    def __init__(self, data: Dict[str, Any], gap_label: str = "control gap"):
+
+def _names(phrase: str, labels: List[str], unit: str = "개") -> str:
+    names = ", ".join(labels[:NAMES_CAP])
+    more = f" 외 {len(labels) - NAMES_CAP}" if len(labels) > NAMES_CAP else ""
+    return f"{phrase} {len(labels)}{unit}: {names}{more}" if len(labels) > 1 else f"{phrase}: {names}"
+
+
+def query_terms(question: str) -> List[str]:
+    try:
+        from omnifuse.text import tokenize_query
+        toks = tokenize_query(question)
+    except Exception:
+        return []
+    stems = [t[1:] for t in toks if t.startswith("#") and len(t) >= 3]
+    latin = [t for t in toks if not t.startswith("#") and t.isascii() and len(t) >= 2]
+    out = list(dict.fromkeys(stems + latin)) or list(dict.fromkeys(t for t in toks if not t.startswith("#") and len(t) >= 2))
+    return out[:12]
+
+
+_CORE_INPUT = {"toggle": "bool", "choice": "text", "text": "text"}
+
+
+def from_core(data: Dict[str, Any]) -> Dict[str, Any]:
+    """코어 패키지(@xgen-aegis/core 의 toSearchGraph: 어느 관리 콘솔에나 붙이는 쪽)가 만든 그래프를 이 색인이 읽는 모양
+    (콘솔 tools/export-search.mjs)으로 맞춘다. 코어 그래프는 연결이 [from, 관계, to] 줄이고, 항목의 조치가 actions(입력 칸 하나),
+    통제 공백에 분류 · 조치 구분 · 위치가 없다. 이미 콘솔 모양이면 그대로 돌려준다."""
+    nodes, edges = data.get("nodes") or [], data.get("edges") or []
+    if not any("actions" in n for n in nodes) and not (edges and isinstance(edges[0], list)):
+        return data
+    types = data.get("types") or {}
+
+    def ops(n: Dict[str, Any]) -> List[Dict[str, Any]]:
+        out = []
+        for a in n.get("actions") or []:
+            kind = _CORE_INPUT.get(str(a.get("input")))
+            field = {"key": "value", "label": a["label"], "kind": kind, **({"now": a["now"]} if a.get("now") is not None else {})}
+            out.append({"op": a["id"], "label": a["label"], "fields": [field] if kind else []})
+        return out
+
+    gaps = [{"id": g["id"] if str(g["id"]).startswith("gap:") else f"gap:{g['id']}", "rule": g["id"], "title": g["title"], "severity": g.get("severity", ""),
+             "category": g.get("category", ""), "kind": g.get("kind", ""), "fix": g.get("fix", ""), "where": g.get("where", ""),
+             "anchor": g.get("anchor"), "affected": g.get("affected") or []} for g in data.get("gaps") or []]
+    # 심각도 차례: 코어 규칙의 심각도(높은 것부터). 그래프에 나온 값만
+    order = [s for s in ("high", "medium", "low") if any(g["severity"] == s for g in gaps)]
+    return {**data,
+            "nodes": [{**{k: v for k, v in n.items() if k != "actions"}, "typeLabel": (types.get(n["type"]) or {}).get("label", n["type"]), "ops": ops(n)} for n in nodes],
+            "edges": [{"s": e[0], "p": e[1], "o": e[2]} if isinstance(e, list) else e for e in edges],
+            "gaps": gaps,
+            "labels": data.get("labels") or {"severity": order + sorted({g["severity"] for g in gaps} - set(order)), "kind": {}}}
+
+
+class AegisIndex:
+    """search-graph.json 한 벌의 omnifuse 색인(항목 근거 한 줄 + 그래프). 코어 그래프도 읽는다(from_core)."""
+
+    def __init__(self, data: Dict[str, Any]):
+        data = from_core(data)
         self.read_at = data.get("readAt")
-        self.type_label: Dict[str, str] = {k: v.get("label", k) for k, v in (data.get("types") or {}).items()}
-        self.type_label[GAP] = gap_label
-        self.screen_of: Dict[str, Optional[str]] = {k: v.get("screen") for k, v in (data.get("types") or {}).items()}
-        self.node: Dict[str, Dict[str, Any]] = {n["id"]: n for n in data["nodes"]}
-        for g in data.get("gaps") or []:
-            gid = f"gap:{g['id']}"
-            self.node[gid] = {"id": gid, "type": GAP, "title": g["title"], "attrs": [["severity", g["severity"]], ["fix", g["fix"]]], "actions": [], "gap": g}
+        # 심각도(높은 것부터) · 조치 구분 표기(사이트 규칙 모듈의 표기). 옛 그래프 파일이면 기본 표기
+        lab = data.get("labels") or {}
+        self.severity_order: List[str] = list(lab.get("severity") or ["높음", "보통", "낮음"])
+        self.kind_label: Dict[str, str] = dict(lab.get("kind") or {"setting": "설정으로 해결", "product": "제품 보강", "ops": "운영 조치"})
+        types = data.get("types", {})
+        self.type_label: Dict[str, str] = {k: v["label"] for k, v in types.items()}
+        # 종류의 묶음(주체 · 에이전트 · 통제 …)과 묶음 표기, 관제하는 제품 이름: 그래프에 있는 그대로(없으면 비움)
+        self.type_group: Dict[str, str] = {k: str(v.get("group") or "") for k, v in types.items()}
+        self.group_label: Dict[str, str] = {str(k): str(v) for k, v in (data.get("groups") or {}).items()}
+        self.product: str = str(data.get("product") or "")
+        self.type_label[GAP] = GAP_LABEL
+        # 종류 별칭(검색 그래프 types[].aliases, 스키마 TYPE_ALIASES)
+        self.type_alias: Dict[str, List[str]] = {k: list(v.get("aliases") or []) for k, v in types.items()}
+        # 화면 목록 종류(화면 제목이 이름이라 낱말이 일반적이다): 앞/뒤 낱말 잇기에서 뺀다
+        self.screen_list = {k for k, v in types.items() if v.get("screenList")}
+        self.node: Dict[str, Dict[str, Any]] = {}
+        for n in data["nodes"]:
+            self.node[n["id"]] = n
+        for g in data.get("gaps", []):
+            self.node[g["id"]] = {
+                "id": g["id"], "type": GAP, "typeLabel": GAP_LABEL, "title": g["title"], "sub": g["severity"],
+                "attrs": [["심각도", g["severity"]], ["분류", g["category"]], ["조치 구분", g["kind"]], ["조치", g["fix"]], ["위치", g["where"]]]
+                # 규칙 이름 · 설명도 색인한다(제목과 다른 말로 물어도 찾게)
+                + [[k, g[f]] for k, f in (("규칙", "ruleTitle"), ("설명", "detail")) if g.get(f)],
+                "gap": g,
+            }
         self.label_of = {u: str(n["title"]) for u, n in self.node.items()}
         self.type_of = {u: n["type"] for u, n in self.node.items()}
-        edges: List[Tuple[str, str, str]] = [(s, p, o) for s, p, o in data.get("edges") or [] if s in self.node and o in self.node]
+        # 이름 조각 별칭: 「anthropic · claude-opus-4-7」 은 「claude-opus-4-7」 로도 짚는다(4글자 이상 조각만)
+        self.alias_of: Dict[str, Set[str]] = {}
+        for u, lab in self.label_of.items():
+            parts = {p.strip().lower() for p in lab.split(" · ")} if " · " in lab else set()
+            self.alias_of[u] = {p for p in parts if len(p) >= 4}
+        # 엣지: 항목 연결 + 통제 공백 → 대상 · 기준
+        edges: List[Tuple[str, str, str]] = [(e["s"], e["p"], e["o"]) for e in data["edges"] if e["s"] in self.node and e["o"] in self.node]
         self.gap_count: Dict[str, int] = defaultdict(int)
-        for g in data.get("gaps") or []:
+        for g in data.get("gaps", []):
             for a in dict.fromkeys(g["affected"]):
                 if a in self.node:
-                    edges.append((f"gap:{g['id']}", "affects", a))
+                    edges.append((g["id"], "대상", a))
                     self.gap_count[a] += 1
+            if g.get("anchor") and g["anchor"] in self.node:
+                edges.append((g["id"], "기준", g["anchor"]))
+                self.gap_count[g["anchor"]] += 1
+        # 화면과 같은 기준의 통제 공백 수(에이전트는 구성 포함)를 내보낸 값이 있으면 그것을 쓴다
+        for u, nd in self.node.items():
+            if isinstance(nd.get("gaps"), int):
+                self.gap_count[u] = nd["gaps"]
         self.edges = edges
-        self.adj: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
+        rel_out: Dict[str, Dict[str, List[str]]] = defaultdict(lambda: defaultdict(list))
+        rel_in: Dict[str, Dict[str, List[str]]] = defaultdict(lambda: defaultdict(list))
         self.rel_triples: Dict[str, List[str]] = defaultdict(list)
         self.deg: Dict[str, int] = defaultdict(int)
         for s, p, o in edges:
-            self.adj[s].append((p, o))
-            self.adj[o].append((p, s))
+            rel_out[s][f"{p} → {self.type_label.get(self.type_of[o], '')}"].append(o)
+            rel_in[o][f"{self.type_label.get(self.type_of[s], '')} ← {p}"].append(s)
             t = f"{self.label_of[s]} → {p} → {self.label_of[o]}"
             self.rel_triples[s].append(t)
             self.rel_triples[o].append(t)
             self.deg[s] += 1
             self.deg[o] += 1
+        self.rel_out, self.rel_in = rel_out, rel_in
+        # 그래프: 항목 · 종류 노드(종류 전수) · 연결
+        onodes = [Node(id=u, label=self.label_of[u], kind="instance") for u in self.node]
         present = set(self.type_of.values())
-        nodes = [Node(id=u, label=self.label_of[u], kind="instance") for u in self.node]
-        nodes += [Node(id=f"C:{t}", label=self.type_label.get(t, t), kind="class") for t in present]
-        triples = [Triple(u, "instanceOf", f"C:{self.type_of[u]}") for u in self.node] + [Triple(s, p, o) for s, p, o in edges]
-        self.graph = InMemoryGraph(nodes, triples)
-        self.chunks = [Chunk(id=u, text=self.passage(u), entities=[u], title=self.label_of[u], meta={"type": self.type_of[u]}) for u in self.node]
+        onodes += [Node(id=f"C:{t}", label=self.type_label.get(t, t), kind="class") for t in present]
+        triples = [Triple(u, "instanceOf", f"C:{self.type_of[u]}") for u in self.node]
+        triples += [Triple(s, p, o) for s, p, o in edges]
+        self.graph = InMemoryGraph(onodes, triples)
+        self.chunks: List[Chunk] = []
+        self.id_of_text: Dict[str, str] = {}
+        for u in self.node:
+            text = self.passage(u)
+            self.chunks.append(Chunk(id=u, text=text, entities=[u], title=self.label_of[u], meta={"type": self.type_of[u]}))
+            self.id_of_text[text] = u
         self.chunk_of = {c.id: c for c in self.chunks}
-        self.id_of_text = {c.text: c.id for c in self.chunks}
         self.vector = InMemoryVector(self.chunks)
+        # 종류 말 → 종류 id(긴 말 먼저)
         words: Dict[str, Set[str]] = defaultdict(set)
         for t in present:
-            words[self.type_label.get(t, t).lower()].add(t)
-            words[t.lower()].add(t)
+            lab = self.type_label.get(t, t).lower()
+            words[lab].add(t)
+        # 그래프에 실린 종류 별칭(스키마 TYPE_ALIASES). 별칭은 띄어쓰기 없이 적으므로 질문의 띄어쓰기를 빼고도 맞춘다(_class_hits)
+        self.alias_words: Set[str] = set()
+        for t in present:
+            for w in self.type_alias.get(t, ()):
+                if len(w) >= 2:
+                    words[w.lower()].add(t)
+                    self.alias_words.add(w.lower())
+        # 여러 낱말 종류 이름의 첫 낱말 · 끝 낱말이 그 종류에만 있으면 그 낱말로도 잇는다(「오류」 → 오류 묶음, 「공백」 → 통제 공백, 「서빙」 → 모델 서빙).
+        # 그 낱말을 함께 쓰는 종류가 둘 이상이면(「결재 문서」 · 「결재 대상 행위」) 잇지 않는다
+        self.part_words: Set[str] = set()
+        for pick in (0, -1):
+            part: Dict[str, Set[str]] = defaultdict(set)
+            for t in present:
+                if t in self.screen_list:
+                    continue
+                parts = self.type_label.get(t, t).lower().split()
+                if len(parts) >= 2 and len(parts[pick]) >= 2:
+                    part[parts[pick]].add(t)
+            for h, ts in part.items():
+                if len(ts) == 1 and h not in words:
+                    words[h] |= ts
+                    self.part_words.add(h)
         self.class_words = sorted(words.items(), key=lambda kv: -len(kv[0]))
+        # 화면 목록 줄 종류의 이름이 실제 항목 이름과 같으면(「가드레일」 목록 화면 · 가드레일 통제 정책) 그 말은 항목 이름으로 읽는다
+        item_labels = {self.label_of[u].lower() for u in self.node if self.type_of[u] not in self.screen_list}
+        self.shadow_words: Set[str] = {w for w, ts in words.items() if ts and all(t in self.screen_list for t in ts) and w in item_labels}
+        self.built_at = time.time()
 
-    def near(self, u: str) -> List[str]:
-        """Directly linked items (control gaps left out)."""
-        return [x for x in dict.fromkeys(o for _, o in self.adj.get(u, [])) if x != u and self.type_of.get(x) != GAP]
-
-    def links(self, u: str) -> List[str]:
-        by: Dict[str, List[str]] = defaultdict(list)
-        for p, o in self.adj.get(u, []):
-            by[f"{p} {self.type_label.get(self.type_of[o], self.type_of[o])}"].append(self.label_of[o])
-        out = []
-        for k, names in by.items():
-            names = list(dict.fromkeys(names))
-            more = f" +{len(names) - NAMES_CAP}" if len(names) > NAMES_CAP else ""
-            out.append(f"{k} {len(names)}: {', '.join(names[:NAMES_CAP])}{more}")
-        return out
+    # 항목 → 속성 · 연결
+    def facts(self, u: str) -> Tuple[List[Tuple[str, str]], List[str]]:
+        n = self.node[u]
+        attrs = [(k, v) for k, v in n.get("attrs", [])]
+        if self.gap_count.get(u) and self.type_of[u] != GAP:
+            attrs.append(("통제 공백", f"{self.gap_count[u]}건"))
+        links: List[str] = []
+        for rel in (self.rel_out.get(u, {}), self.rel_in.get(u, {})):
+            for phrase, ids in rel.items():
+                links.append(_names(phrase, [self.label_of[x] for x in dict.fromkeys(ids)]))
+        return attrs, links
 
     def passage(self, u: str) -> str:
-        n = self.node[u]
-        out = f"{self.label_of[u]} ({self.type_label.get(self.type_of[u], self.type_of[u])})"
-        attrs = [f"{k}={v}" for k, v in n.get("attrs", [])]
-        if self.gap_count.get(u):
-            attrs.append(f"gaps={self.gap_count[u]}")
+        attrs, links = self.facts(u)
+        out = f"「{self.label_of[u]}」 (종류: {self.type_label.get(self.type_of[u], self.type_of[u])})"
         if attrs:
-            out += " " + ", ".join(attrs)
-        for p in self.links(u):
+            out += " " + ", ".join(f"{k}={v}" for k, v in attrs)
+        for p in links:
             if len(out) + 3 + len(p) > PASSAGE_MAX:
                 break
             out += " | " + p
         return out
 
-    def names_in(self, question: str) -> List[str]:
-        """Items named in the question: exact with spaces ignored, or the leading 70% of a long name. Longer first."""
-        q = flat(question)
-        kinds = {w for w, _ in self.class_words}
-        hit: Dict[str, int] = {}
-        prefix: Dict[str, str] = {}
-        for u, lab in self.label_of.items():
-            n = flat(lab)
-            if len(n) >= 2 and n in q and lab.lower() not in kinds:
-                hit[u] = len(n)
-            elif len(n) >= 8 and self.type_of[u] != GAP:
-                cut = max(6, int(len(n) * 0.7))
-                if n[:cut] in q:
-                    hit[u] = cut
-                    prefix[u] = n[:cut]
-        # a leading-part match is dropped when a whole name already covers it
-        whole = {flat(self.label_of[u]) for u in hit if u not in prefix}
-        hit = {u: v for u, v in hit.items() if u not in prefix or not any(prefix[u] in w or w in prefix[u] for w in whole)}
-        keep: List[str] = []
-        for u in sorted(hit, key=lambda x: -hit[x]):
-            if not any(flat(self.label_of[u]) in flat(self.label_of[k]) for k in keep):
-                keep.append(u)
-        return keep
+    # 집계 정렬: 질문 낱말이 이름에 든 숫자 속성(가장 짧은 이름 먼저), 없으면 통제 공백 수
+    def metric_keys(self, u: str, ql: str) -> List[str]:
+        words = [w for w in re.findall(r"[가-힣A-Za-z0-9]+", ql) if len(w) >= 2]
+        nums = [(k, v) for k, v in self.node[u].get("attrs", []) if re.fullmatch(r"-?[\d,]+(\.\d+)?", str(v).strip())]
+        hit = [k for k, _ in nums if any(w in k for w in words)]
+        return sorted(dict.fromkeys(hit), key=len)
 
-    def types_in(self, text: str) -> List[str]:
-        low = text.lower()
-        out: List[str] = []
-        for w, ts in self.class_words:
-            if len(w) >= 2 and w in low:
-                out += [t for t in ts if t not in out]
-                low = low.replace(w, " ")
-        return out
+    def metric(self, u: str, ql: str) -> float:
+        attrs = dict(self.node[u].get("attrs", []))
+        keys = self.metric_keys(u, ql)
+        return _num(attrs.get(keys[0], 0)) if keys else float(self.gap_count.get(u, 0))
+
+    def decorate(self, u: str, ql: str) -> str:
+        attrs = dict(self.node[u].get("attrs", []))
+        bits: List[str] = [f"{k} {attrs[k]}" for k in self.metric_keys(u, ql)[:2]]
+        if self.gap_count.get(u):
+            bits.append(f"통제 공백 {self.gap_count[u]}")
+        return self.label_of[u] + (f"({', '.join(bits)})" if bits else "")
 
 
-class LinkedGraph:
-    """OmniFuse GraphStore for one question: label linking by exact names and type words, the rest from the in-memory graph."""
+def _flat(x: str) -> str:
+    """이름 맞추기용: 소문자, 띄어쓰기 · 하이픈 · 밑줄 · 점 · 가운뎃점 뺌(「Claude Sonnet 4.6」 = 「claude-sonnet-4-6」)."""
+    return re.sub(r"[\s\-_.·]+", "", x.lower())
 
-    def __init__(self, idx: GraphIndex, question: str):
-        self.idx, self.q = idx, question
-        self.exact_ids = idx.names_in(question)
-        self.class_ids = [f"C:{t}" for t in idx.types_in(question)]
+
+def _noun_at(text: str, end: int) -> bool:
+    nxt = text[end:end + 1]
+    return not nxt or not ("가" <= nxt <= "힣") or nxt in "은는이가을를의에도만와과로들랑나"
+
+
+class AegisGraph:
+    """omnifuse GraphStore. 질문 하나의 수명. 라벨 링킹에 정확 일치 · 종류 말을, 전수에 집계 정렬을 얹는다."""
+
+    def __init__(self, idx: AegisIndex, question: str):
+        self.idx = idx
+        self.q = question
+        self.ql = question.lower()
+        self.agg = any(h in self.ql for h in AGG_HINT)
         self.seed_ids: List[str] = []
+        self.exact_ids: List[str] = []
+        self.class_ids: List[str] = []
         self._seeded = False
+        self.words = query_terms(question)
+        alias = {w for w, _ in idx.class_words}
+        self.content_words = [w for w in self.words if w not in alias and w not in STOP_WORDS]
+
+    def _class_hits(self) -> List[str]:
+        found: Dict[str, int] = {}
+        taken: List[Tuple[int, int]] = []
+        part = getattr(self.idx, "part_words", set())
+        shadow = getattr(self.idx, "shadow_words", set())
+        aliases = getattr(self.idx, "alias_words", set())
+        # 띄어쓰기를 뺀 질문과 그 글자의 원문 위치(별칭 「로그인실패」 를 「로그인 실패」 에서도 찾는다)
+        at = [i for i, ch in enumerate(self.ql) if not ch.isspace()]
+        flat = "".join(self.ql[i] for i in at)
+        for w, ts in self.idx.class_words:
+            if w in shadow:
+                continue
+            pos, end = self.ql.rfind(w), -1
+            if pos < 0 and w in aliases and " " not in w:
+                j = flat.rfind(w)
+                if j >= 0:
+                    pos, end = at[j], at[j + len(w) - 1] + 1
+            # 종류 이름의 한 낱말(「오류」 · 「배포」)은 명사로 쓰인 경우만: 뒤가 끝 · 띄어쓰기 · 조사 · 문장 부호(「배포된」 · 「서빙하는」의 줄기는 아니다)
+            while w in part and pos >= 0 and not _noun_at(self.ql, pos + len(w)):
+                pos = self.ql.rfind(w, 0, pos)
+            if pos < 0 or any(a <= pos < b for a, b in taken):
+                continue
+            taken.append((pos, end if end > 0 else pos + len(w)))
+            for t in ts:
+                found[f"C:{t}"] = max(found.get(f"C:{t}", -1), pos)
+        # 질문 뒤쪽(주어) 종류 먼저
+        return [u for u, _ in sorted(found.items(), key=lambda kv: -kv[1])]
 
     def seeds(self, limit: int = SEED_LIMIT) -> List[Tuple[Node, float]]:
+        idx = self.idx
+        hit: Dict[str, int] = {}
+        prefix: Dict[str, str] = {}
+        kind_words = {w for w, _ in idx.class_words} - getattr(idx, "shadow_words", set())
+        qn = _flat(self.ql)
+        for u, lab in idx.label_of.items():
+            # 이름 끝 괄호 설명(「금칙어(규칙 4개)」)을 뺀 이름으로도 맞춘다
+            for nm in (lab.lower(), re.sub(r"\s*\([^)]*\)\s*$", "", lab.lower()), *idx.alias_of.get(u, ())):
+                # 종류 말과 같은 이름 · 조각(「에이전트」, 「모델」)은 이름이 아니라 종류로 본다. 띄어쓰기는 빼고 맞춘다
+                key = _flat(nm)
+                if len(key) >= 2 and key in qn and nm not in kind_words:
+                    hit[u] = max(hit.get(u, 0), len(key))
+            # 이름 앞부분이 질문에 그대로 들면(「위해상품판매여부」 ⊂ 「위해상품판매여부점검」) 그 항목으로 본다
+            full = "".join(lab.lower().split())
+            if u not in hit and len(full) >= 8 and idx.type_of[u] != GAP:
+                cut = max(6, int(len(full) * 0.7))
+                if full[:cut] in qn:
+                    hit[u] = cut
+                    prefix[u] = full[:cut]
+        # 앞부분 일치는 정확히 맞는 이름이 그 앞부분을 덮으면 버린다(「점검」이 맞으면 「점검_시연 기억」 · 「점검 작업 공간」은 아니다)
+        whole = {"".join(self.idx.label_of[u].lower().split()) for u in hit if u not in prefix}
+        hit = {u: v for u, v in hit.items() if u not in prefix or not any(prefix[u] in n or n in prefix[u] for n in whole)}
+        exact = sorted(hit, key=lambda u: -hit[u])
+        # 긴 이름 안에 든 짧은 이름(예: 「서버」 ⊂ 「내부망 서버 1」)은 빼고, 종류 말과 같은 이름은 종류로 본다
+        alias = {w for w, _ in idx.class_words} - getattr(idx, "shadow_words", set())
+        keep: List[str] = []
+        for u in exact:
+            lab = idx.label_of[u].lower()
+            if lab in alias:
+                continue
+            if any(lab in idx.label_of[k].lower() and lab != idx.label_of[k].lower() for k in keep):
+                continue
+            keep.append(u)
+        exact = keep
+        bm = [(n, s) for n, s in idx.graph.search_labels(self.q, limit=limit * 2) if n.kind != "class"]
+        classes = self._class_hits()
         out: List[Tuple[Node, float]] = []
         seen: Set[str] = set()
 
-        def add(u: str, sc: float, kind: str = "instance", label: Optional[str] = None) -> None:
-            if u not in seen:
-                seen.add(u)
-                out.append((Node(id=u, label=label or self.idx.label_of.get(u, u), kind=kind), sc))
+        def add(u: str, sc: float, label: Optional[str] = None, kind: str = "instance") -> None:
+            if u in seen:
+                return
+            seen.add(u)
+            out.append((Node(id=u, label=label or idx.label_of.get(u, u), kind=kind), sc))
 
-        for u in self.exact_ids:
+        for u in exact:
             add(u, 1.0)
-        if not self.exact_ids:
-            for c in self.class_ids:
-                add(c, 0.9, "class", self.idx.type_label.get(c[2:], c))
-        bm = [(n, s) for n, s in self.idx.graph.search_labels(self.q, limit=limit * 2) if n.kind != "class"]
-        top = bm[0][1] if bm else 1.0
+        self.class_ids = []
+        if classes and (self.agg or not exact):
+            for cu in classes:
+                add(cu, 0.9, label=idx.type_label.get(cu[2:], cu), kind="class")
+            self.class_ids = list(classes)
+            if self.agg:
+                t = classes[0][2:]
+                top = sorted((u for u, c in idx.type_of.items() if c == t), key=lambda u: -idx.metric(u, self.ql))
+                for u in top[:max(4, limit // 3)]:
+                    add(u, 0.8)
+        top_bm = bm[0][1] if bm else 1.0
         for n, s in bm:
-            add(n.id, 0.3 + 0.4 * (s / top if top else 0.0))
+            add(n.id, 0.3 + 0.4 * (s / top_bm if top_bm else 0.0))
         out = out[:limit]
+        self.exact_ids = list(exact)
         self.seed_ids = [n.id for n, _ in out]
         self._seeded = True
         return out
@@ -177,11 +389,11 @@ class LinkedGraph:
 
     def class_instances(self, class_id: str, *, limit: int = 1000) -> List[Node]:
         t = class_id[2:]
-        ids = sorted((u for u, c in self.idx.type_of.items() if c == t), key=lambda u: -self.idx.gap_count.get(u, 0))
-        return [Node(id=u, label=self.idx.label_of[u], kind="instance") for u in ids[:limit]]
+        ids = sorted((u for u, c in self.idx.type_of.items() if c == t), key=lambda u: -self.idx.metric(u, self.ql))
+        return [Node(id=u, label=self.idx.decorate(u, self.ql), kind="instance") for u in ids[:limit]]
 
     def neighbors(self, node_id: str, *, hops: int = 1, limit: int = 100) -> List[Tuple[str, str, str]]:
-        cap = max(limit, 400) if node_id in self.exact_ids else limit
+        cap = max(limit, NEIGHBORS_EXACT_CAP) if node_id in self.exact_ids else limit
         out = []
         for t in self.idx.rel_triples.get(node_id, [])[:cap]:
             s, p, o = (x.strip() for x in t.split("→", 2))
@@ -205,47 +417,174 @@ class LinkedGraph:
 
 
 class SeededVector:
-    """OmniFuse VectorStore: lexical hits plus the passages of linked names."""
+    """omnifuse VectorStore. 어휘 검색 결과에 라벨 링킹 시드의 근거 한 줄을 얹는다(제주 어댑터와 같은 자리)."""
 
-    def __init__(self, idx: GraphIndex, g: LinkedGraph):
+    def __init__(self, idx: AegisIndex, g: AegisGraph):
         self.idx, self.g = idx, g
 
     def search(self, query: str, *, limit: int = 20) -> List[Tuple[Chunk, float]]:
         if not self.g._seeded:
             self.g.seeds()
-        base = self.idx.vector.search(query, limit=limit)
+        base = self.idx.vector.search(query, limit=limit) if (self.g.content_words or not self.g.agg) else []
         top = base[0][1] if base else 1.0
         have = {c.id for c, _ in base}
         out = list(base)
-        for i, u in enumerate(x for x in self.g.seed_ids if x in self.idx.chunk_of and x not in have):
+        seeds = [u for u in self.g.seed_ids if u in self.idx.chunk_of and u not in have]
+        for i, u in enumerate(seeds):
             out.append((self.idx.chunk_of[u], top * max(0.6, 0.95 - 0.01 * i)))
         out.sort(key=lambda t: -t[1])
-        return out[: max(limit, len(self.g.seed_ids))]
+        out = out[:max(limit, len(seeds) + min(limit, len(base)))]
+        if PPR_WEIGHT > 0 and self.g.exact_ids and len(out) > 1:
+            try:
+                from omnifuse.graph_rank import blend_ppr, ppr_chunk_scores, ppr_seeds
+                mass = ppr_seeds(self.g, query, limit=SEED_LIMIT)
+                ids = [c.id for c, _ in out]
+                ppr = ppr_chunk_scores(self.g, mass, ids, chunk_entities={i: [i] for i in ids}) if mass else {}
+                if ppr:
+                    mx = max(sc for _, sc in out) or 1.0
+                    scores = {c.id: sc / mx for c, sc in out}
+                    blend_ppr(scores, ppr, weight=PPR_WEIGHT)
+                    out = sorted(((c, scores[c.id] * mx) for c, _ in out), key=lambda t: -t[1])
+            except Exception:
+                pass
+        return out
 
     def fetch(self, ids: List[str]) -> List[Chunk]:
         return [self.idx.chunk_of[i] for i in ids if i in self.idx.chunk_of]
 
 
-def explore(idx: GraphIndex, question: str, *, evidence_k: int = 24) -> Dict[str, Any]:
-    """One-shot OmniFuse retrieval (no LLM): linked names, types, evidence items and relations."""
-    g = LinkedGraph(idx, question)
-    fuse = OmniFuse(g, SeededVector(idx, g), None, vector_k=VECTOR_K, evidence_k=evidence_k, seed_label_limit=SEED_LIMIT, graph_fusion=True, fusion_direction="both")
-    res = fuse.search(question, synthesize=False)
-    evidence = [idx.id_of_text[t] for t in (res.evidence or []) if t in idx.id_of_text]
-    ranked = [c.id for c in (res.chunks or [])]
-    items = list(dict.fromkeys(g.exact_ids + evidence + ranked))
-    return {"found": g.exact_ids, "types": [c[2:] for c in g.class_ids], "items": [u for u in items if u in idx.node][:40], "relations": list(res.relations or [])[:40]}
+def prompt_builder(g: AegisGraph, rel_cap: int):
+    """거버넌스 그래프용 프롬프트. 근거는 청크가 아니라 항목 한 줄이다. 잘라 쓴 관계는 used 로 돌려준다."""
+    used: Dict[str, List[str]] = {"relations": []}
 
+    def build(question: str, evidence: list, relations: list, class_seed: str) -> str:
+        exact = {g.idx.label_of[u] for u in g.exact_ids}
+        rels = list(relations or [])
+        if exact and rels:
+            def touch(r: str) -> bool:
+                p = [x.strip() for x in r.split("→")]
+                return len(p) >= 3 and (p[0] in exact or p[-1] in exact)
+            rels = [r for r in rels if touch(r)] + [r for r in rels if not touch(r)]
+        rels = rels[:rel_cap]
+        used["relations"] = rels
+        parts = [f"질문: {question}"]
+        if class_seed:
+            parts.append("[종류 전수 - 이름 뒤 괄호는 집계값. 개수 · 순위 질문은 이 목록의 순서로 답하라]\n" + class_seed)
+        if rels:
+            parts.append("[관계 - 그래프 1홉. 누가 무엇을 쓰고 소유하는지, 통제 공백이 어디에 걸렸는지는 여기서 답하라]\n" + "\n".join(rels))
+        if evidence:
+            parts.append("[항목 - 이름 · 종류 · 속성 · 연결. 수치와 이름은 여기서 그대로 인용하라]\n" + "\n".join(evidence))
+        return "\n\n".join(parts)
+
+    return build, used
+
+
+SYSTEM = ("너는 AI 거버넌스 관제 도우미다. 주어진 근거(항목 · 관계 · 종류 전수)만으로 한국어로 짧게 답한다. "
+          "근거에 없는 사실을 만들지 않는다. 항목 이름은 근거의 표기 그대로 쓴다. 통제 공백이 있으면 무엇을 고쳐야 하는지 한 줄 덧붙인다.")
 
 _lock = threading.Lock()
-_cache: Dict[str, Any] = {"idx": None, "key": None}
+_cache: Dict[str, Any] = {"idx": None, "mtime": None, "path": None}
 
 
-def index_from(path: str, gap_label: str = "control gap") -> GraphIndex:
-    """Index a search graph file, rebuilt only when the file changes."""
-    key = (path, os.path.getmtime(path), gap_label)
+def index_from(path: str) -> AegisIndex:
+    mt = os.path.getmtime(path)
     with _lock:
-        if _cache["key"] != key:
-            with open(path, encoding="utf-8") as f:
-                _cache.update(idx=GraphIndex(json.load(f), gap_label), key=key)
-        return _cache["idx"]
+        if _cache["idx"] is not None and _cache["mtime"] == mt and _cache["path"] == path:
+            return _cache["idx"]
+        with open(path, encoding="utf-8") as f:
+            idx = AegisIndex(json.load(f))
+        _cache.update(idx=idx, mtime=mt, path=path)
+        return idx
+
+
+def explore(idx: AegisIndex, question: str, *, evidence_k: int = 24, rel_limit: int = 80) -> Dict[str, Any]:
+    """omnifuse 원샷 탐색(LLM 0회). 근거 · 관계 · 종류 전수 · 순위 항목과 합성용 프롬프트를 돌려준다."""
+    g = AegisGraph(idx, question)
+    build, used = prompt_builder(g, rel_limit)
+    fuse = OmniFuse(g, SeededVector(idx, g), None, vector_k=VECTOR_K, sem_ratio=0.55, sem_min=4, sem_max=40, mmr_lambda=0.72,
+                    evidence_k=evidence_k, rel_limit=max(rel_limit * 4, 300), seed_label_limit=SEED_LIMIT,
+                    class_list_cap=CLASS_LIST_CAP, graph_fusion=True, fusion_direction="both",
+                    system_prompt=SYSTEM, prompt_builder=build)
+    res = fuse.search(question, synthesize=False)
+    relations = list(used["relations"] or res.relations or [])
+    ranked = [c.id for c in (res.chunks or [])]
+    evidence = [idx.id_of_text[t] for t in (res.evidence or []) if t in idx.id_of_text]
+    if not g.exact_ids and not g.class_ids:
+        texts = [idx.chunk_of[u].text for u in evidence if u in idx.chunk_of]
+        if not any(w in t for w in g.words for t in texts):
+            return {"prompt": "", "system": res.system, "relations": [], "class_seed": "", "ranked": [], "evidence": [],
+                    "seeds": [], "enumerated": [], "words": g.words, "classes": [], "agg": g.agg}
+    enumerated: List[str] = []
+    if res.class_seed and g.class_ids:
+        t = g.class_ids[0][2:]
+        enumerated = sorted((u for u, c in idx.type_of.items() if c == t), key=lambda u: -idx.metric(u, g.ql))
+    return {"prompt": res.prompt or "", "system": res.system or "", "relations": relations, "class_seed": res.class_seed or "",
+            "ranked": ranked, "evidence": evidence, "seeds": [s for s in g.seed_ids if not s.startswith("C:")],
+            "enumerated": enumerated, "words": g.words, "classes": [c[2:] for c in g.class_ids], "agg": g.agg,
+            "exact": list(g.exact_ids)}
+
+
+def cited(idx: AegisIndex, ex: Dict[str, Any], answer: str = "", limit: int = 40) -> List[str]:
+    """답이 이름을 부른 항목 먼저, 그다음 이름 시드 · 전수 · 근거 · 순위 항목. 그래프 강조에 그대로 쓴다."""
+    order = list(dict.fromkeys((ex.get("exact") or []) + (ex.get("enumerated") or [])[:CLASS_LIST_CAP]
+                               + (ex.get("evidence") or []) + (ex.get("seeds") or []) + (ex.get("ranked") or [])))
+    order = [u for u in order if u in idx.node]
+    hit = [u for u in order if answer and len(idx.label_of[u]) >= 2 and idx.label_of[u] in answer]
+    hs = set(hit)
+    return (hit + [u for u in order if u not in hs])[:limit]
+
+
+def josa(word: str, a: str, b: str) -> str:
+    """받침이 있으면 a(은 · 과), 없으면 b(는 · 와). 숫자는 읽는 소리로, 영문은 받침 없음으로 본다."""
+    c = word.rstrip()[-1:] if word else ""
+    if "가" <= c <= "힣":
+        return a if (ord(c) - 0xAC00) % 28 else b
+    return a if c in "0136789" else b
+
+
+def plain_answer(idx: AegisIndex, ex: Dict[str, Any]) -> str:
+    """LLM 답이 없을 때의 한두 문장: 순위 질문은 상위 항목, 아니면 찾은 통제 공백 · 항목을 센다. 종류 전수는 끝에 수를 붙인다."""
+    if ex.get("enumerated") and ex.get("classes") and ex.get("agg"):
+        lab = idx.type_label.get(ex["classes"][0], ex["classes"][0])
+        ids = ex["enumerated"]
+        return f"{lab} {len(ids)}개 중 상위는 " + ", ".join(idx.label_of[u] for u in ids[:5]) + "입니다."
+    ids = [u for u in dict.fromkeys(ex.get("evidence") or ex.get("ranked") or []) if u in idx.node]
+    gaps = [u for u in ids if idx.type_of[u] == GAP]
+    others = [u for u in ids if idx.type_of[u] != GAP]
+    by: Dict[str, int] = defaultdict(int)
+    for u in others:
+        by[idx.type_label.get(idx.type_of[u], idx.type_of[u])] += 1
+    kinds = ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda kv: -kv[1])[:5])
+    head = ""
+    if ex.get("exact"):
+        name = idx.label_of[ex["exact"][0]]
+        head = f"「{name}」{josa(name, '과', '와')} 연결된 근거입니다. "
+    if gaps and others:
+        out = f"{head}관련 통제 공백 {len(gaps)}건과 항목 {len(others)}개({kinds})를 찾았습니다."
+    elif gaps:
+        out = f"{head}관련 통제 공백 {len(gaps)}건을 찾았습니다."
+    elif others:
+        out = f"{head}관련 항목 {len(others)}개({kinds})를 찾았습니다."
+    else:
+        out = ""
+    if ex.get("enumerated") and ex.get("classes"):
+        lab = idx.type_label.get(ex["classes"][0], ex["classes"][0])
+        out = (out + " " if out else "") + f"{lab}{josa(lab, '은', '는')} 모두 {len(ex['enumerated'])}개입니다."
+    return out
+
+
+def item(idx: AegisIndex, u: str, first: str = "") -> Dict[str, Any]:
+    """목록 한 줄. first: 답 목록을 정렬한 속성(그 값이 줄 맨 앞에 온다. 정렬 기준이 줄에 보이게)."""
+    attrs, _ = idx.facts(u)
+    short = [f"{k} {v}" for k, v in attrs if len(str(v)) <= 24 and k != first][:3]
+    if first:
+        v = idx.gap_count.get(u, 0) if first == "통제 공백" else dict(attrs).get(first)
+        if v is not None:
+            short = [f"{first} {v}", *short[:2]]
+    g = idx.node[u].get("gap")
+    out = {"id": u, "title": idx.label_of[u], "type": idx.type_of[u], "typeLabel": idx.type_label.get(idx.type_of[u], idx.type_of[u]),
+           "line": " · ".join(short)}
+    if g:
+        # 통제 공백은 화면 그래프의 노드가 아니다: 기준 · 대상 항목으로 강조하고 고른다
+        out["gap"] = {"severity": g["severity"], "fix": g["fix"], "anchor": g.get("anchor"), "affected": list(dict.fromkeys(g["affected"]))[:30]}
+    return out

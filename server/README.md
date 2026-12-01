@@ -1,8 +1,27 @@
 # xgen-aegis-server
 
-OmniFuse search over an Aegis graph and LLM tool calling that only proposes actions. See the main README.
+The chat server behind the console's chat panel: OmniFuse search over the installation's Aegis graph (`/search`) and
+LLM tool calling that reads the graph and only proposes actions (`/ask`). See the main README.
+
+The graph file comes from the console: `AEGIS_HOME=<install folder> node apps/console/tools/export-search.mjs <out>`.
+The server re-indexes it when the file changes.
 
 ```bash
 pip install -e ".[dev]" && pytest
-AEGIS_GRAPH=graph.json OPENAI_API_KEY=... python -m xgen_aegis_server.http
+AEGIS_GRAPH=search-graph.json AEGIS_ORIGINS=https://console.example \
+AEGIS_LLM_URL=https://api.openai.com/v1 AEGIS_LLM_MODEL=<model> AEGIS_LLM_KEY=<key> \
+python -m xgen_aegis_server.http
 ```
+
+| Setting | |
+|---|---|
+| `AEGIS_GRAPH` | search graph file (required) |
+| `AEGIS_ORIGINS` | console origins allowed to call, comma separated (required) |
+| `AEGIS_LLM_URL`, `AEGIS_LLM_MODEL` | an OpenAI compatible `/chat/completions` endpoint and model (required) |
+| `AEGIS_LLM_KEY` | its key. Without it `/ask` answers 503 naming the missing setting and `/search` still works |
+| `AEGIS_HOST`, `AEGIS_PORT` | bind address, default `127.0.0.1:7842` (put it behind a tunnel or reverse proxy) |
+| `AEGIS_RATE`, `AEGIS_RATE_ASK`, `AEGIS_ASK_DAILY` | requests per IP per minute, chat questions per IP per minute, chat questions per day |
+| `AEGIS_ASK_BUDGET_S` | time limit for one chat question in seconds (default 45) |
+
+The tests run on a graph made from the console's product example (`tests/fixtures/example-graph.json`):
+`cd apps/console && AEGIS_HOME=<a folder without data> node tools/export-search.mjs ../../server/tests/fixtures/example-graph.json`.
