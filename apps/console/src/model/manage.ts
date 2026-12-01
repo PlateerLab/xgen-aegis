@@ -1274,6 +1274,30 @@ export const OPS: OpDef[] = [
     build: (v, c) => ({ ops: [del('hasRole', tgt(c).id, str(v.role))], summary: `역할 ${c.w.get(str(v.role))?.title ?? str(v.role)} 해제` }),
     menu: MENU.UR, api: 'DELETE /api/admin/roles/user/{user_id}/{role_id}', via: 'admin',
   },
+  // 관리 권한: 역할에 주고 빼기. 제품은 역할/권한 관리에서 역할의 권한 목록을 통째로 저장한다(바꾸는 권한이면 변경, 아니면 조회)
+  {
+    id: 'right.role.grant', area: 'user', types: ['ManageRight'], label: '역할에 이 권한 주기',
+    fields: [
+      { key: 'role', label: '역할', kind: 'pick', pickTypes: ['Role'], required: true, pickFilter: (o, c) => !c.w.in(tgt(c).id, 'mayChange').some((x) => x.id === o.id) },
+      { key: 'change', label: '바꾸기까지', kind: 'bool', initial: () => false },
+    ],
+    build: (v, c) => {
+      const role = str(v.role);
+      const change = v.change === true;
+      return {
+        ops: change ? [del('mayView', role, tgt(c).id), add('mayChange', role, tgt(c).id)] : [add('mayView', role, tgt(c).id)],
+        summary: `${c.w.get(role)?.title ?? role}에 ${tgt(c).title} ${change ? '변경' : '조회'} 권한 주기`,
+      };
+    },
+    menu: MENU.UR, api: 'PUT /api/admin/roles/{roleId}/permissions', via: 'admin',
+  },
+  {
+    id: 'right.role.revoke', area: 'user', types: ['ManageRight'], label: '역할에서 이 권한 빼기',
+    when: (c) => [...c.w.in(tgt(c).id, 'mayChange'), ...c.w.in(tgt(c).id, 'mayView')].some((x) => x.type === 'Role'),
+    fields: [{ key: 'role', label: '역할', kind: 'select', required: true, options: (c) => Object.fromEntries([...c.w.in(tgt(c).id, 'mayChange'), ...c.w.in(tgt(c).id, 'mayView')].filter((o) => o.type === 'Role').map((o) => [o.id, o.title])) }],
+    build: (v, c) => ({ ops: [del('mayChange', str(v.role), tgt(c).id), del('mayView', str(v.role), tgt(c).id)], summary: `${c.w.get(str(v.role))?.title ?? str(v.role)}에서 ${tgt(c).title} 빼기` }),
+    menu: MENU.UR, api: 'PUT /api/admin/roles/{roleId}/permissions', via: 'admin',
+  },
   toggle('user.superuser', 'user', 'Person', 'isSuperuser', ['슈퍼유저 지정', '슈퍼유저 해제'], { menu: MENU.UR, api: 'PUT /api/admin/user/edit-user', via: 'admin' }, {
     confirm: 'plain',
     confirmText: (c) => (c.target?.props.isSuperuser === true ? `${tgt(c).title}의 슈퍼유저 지정을 해제합니다.` : `${tgt(c).title}을(를) 슈퍼유저로 지정합니다.`),

@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { GROUPS, OBJECT_TYPES, OT, TYPE_ALIASES, fmtValue, type Group } from '../model/schema';
-import { CATEGORY_LABEL, SEVERITY_LABEL, type Category, type Finding } from '../model/rules';
+import { CATEGORY_LABEL, RULES, SEVERITY_LABEL, type Category, type Finding } from '../model/rules';
 import { ask, examples, searchObjects, type Answer, type AnswerRow } from '../model/search';
 import { agentGaps } from '../model/lineage';
 import type { Ontology } from '../useOntology';
@@ -477,7 +477,11 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       ...((m.proposals ?? []).length ? { proposals: (m.proposals ?? []).map((pp) => ({ target: pp.target, op: pp.op, label: pp.label, values: pp.values, done: (m.done ?? []).includes(pkey(pp)) || !!m.stale })) } : {}),
     }));
     postLater(q, async () => {
-      const a = ask(w, findings, resolved);
+      // 규칙 이름으로 물었는데(「권한을 나눠 줄 수 있는 일반 사용자 있어?」) 화면 규칙이 확정 계산을 못 하면 그 규칙이 낸 통제 공백이 확정 답이다(화면이 센다).
+      // 화면 규칙이 셀 수 있는 질문(「네트워크 정책 없는 워크로드」 18개)은 그 계산을 그대로 쓴다. 대화 모델은 그 위에 설명 · 조치만 덧붙인다
+      const computed = ask(w, findings, resolved);
+      const byRule = computed && !computed.generic ? undefined : RULES.find((r) => plain(r.title).length >= 6 && plain(resolved).includes(plain(r.title)));
+      const a = byRule ? gapAnswer(findings.filter((f) => f.rule === byRule.id), `「${byRule.title}」 통제 공백`).answer : computed;
       // 화면 규칙이 이름 · 종류만 읽은 일반 답이면 확정 계산이 아니다: GPT 답 · 목록을 앞세우고 규칙 답은 GPT 가 없을 때만 쓴다
       // 질문이 통제 공백 제목을 그대로 담으면(「조치하기」 · 공백 이름으로 묻기) 제목 속 낱말을 종류로 읽은 계산은 쓰지 않는다
       const namesGap = findings.some((f) => f.title.length >= 6 && resolved.includes(f.title));

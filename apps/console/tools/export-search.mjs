@@ -68,9 +68,12 @@ try {
     return { id: o.id, type: o.type, typeLabel: t?.label ?? o.type, group: t?.group ?? '', title: o.title, attrs, sub: sum.sub ?? '', ops, gaps };
   });
   const edges = w.links.map((l) => ({ s: l.from, p: S.LT[l.type]?.label ?? l.type, o: l.to }));
+  const ruleTitle = new Map(R.RULES.map((r) => [r.id, r.title]));
   const gaps = findings.map((f) => ({
     id: `gap:${f.id}`, rule: f.rule, title: f.title, severity: R.SEVERITY_LABEL[f.severity] ?? f.severity, category: R.CATEGORY_LABEL[f.category] ?? f.category,
     kind: R.KIND_LABEL[f.kind] ?? f.kind, fix: f.fix ?? '', where: f.where ?? '', anchor: f.anchor ?? null, affected: f.affected ?? [],
+    // 규칙 이름과 설명: 공백 제목(「… 9명」)과 다른 말로 물어도(「권한을 나눠 줄 수 있는 일반 사용자 있어?」) 검색이 그 공백을 찾게
+    ruleTitle: ruleTitle.get(f.rule) ?? '', detail: f.detail ?? '',
   }));
   const types = Object.fromEntries(S.OBJECT_TYPES.map((t) => [t.id, { label: t.label, group: t.group, ...(S.TYPE_ALIASES[t.id]?.length ? { aliases: S.TYPE_ALIASES[t.id] } : {}), ...(S.BASE_TYPE_IDS.has(t.id) ? {} : { screenList: true }) }]));
   // 심각도(높은 것부터) · 조치 구분 표기: 검색 서버가 정렬 · 말에 같은 표기를 쓴다

@@ -736,7 +736,7 @@ export const RULES: Rule[] = [
         severity: 'high' as Severity, kind: 'setting' as FindingKind, category: 'access' as Category,
         affected: ids([...people, ...used]), anchor: r.id,
         detail: `${r.title}${josa(r.title, '이', '가')} 있으면 자기 역할에 어떤 관리 권한이든 더할 수 있어 결재 · 통제 정책 · 도구 권한을 스스로 풀 수 있습니다. 이 권한을 가진 역할 ${used.length}개를 슈퍼유저가 아닌 활성 사용자 ${people.length}명이 가지고 있습니다.`,
-        fix: '이 권한은 운영 관리자만 가진 역할에 두고 다른 역할에서는 뺍니다.',
+        fix: `걸린 역할(${used.slice(0, 3).map((x) => `「${x.title}」`).join(', ')}${used.length > 3 ? ` 등 ${used.length}개` : ''})에서 이 권한을 뺍니다(역할에서 이 권한 빼기). 꼭 필요하면 운영 관리자만 가진 역할에만 둡니다.`,
         where: String(r.props.menu || '사용자 / 접근제어 > 역할/권한 관리'),
       }];
     }),
