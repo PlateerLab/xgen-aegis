@@ -101,7 +101,9 @@ interface Ctx {
 const CTX = new WeakMap<World, Ctx>();
 const NAMES = new WeakMap<World, NameEntry[]>();
 
-// 같은 이름이 여러 타입에 있으면 앞 순위 타입으로 읽는다(모델 id 는 서빙보다 모델, 결재 행위는 자원 종류보다 행위)
+// 같은 이름이 여러 타입에 있으면 앞 순위 타입으로 읽는다(모델 id 는 서빙보다 모델, 결재 행위는 자원 종류보다 행위,
+// 워크로드는 그 이름을 딴 네트워크 정책 · 플랫폼 서비스보다 워크로드). 설치 사실이 아니라 이 스키마 종류끼리의 동점 처리라 여기 둔다.
+// 표에 없는 종류(설치 화면 목록 종류 포함)는 중간 순위(5)로 읽어 어느 종류도 가리지 않는다
 const NAME_PRIO: Record<string, number> = { LlmModel: 9, Agent: 8, Person: 8, Role: 8, Workload: 7, ApprovalAction: 6, Setting: 6, ToolBundle: 6, InfraNode: 6, ModelServing: 5, ResourceKind: 2 };
 const prioOf = (type: string) => NAME_PRIO[type] ?? 5;
 
@@ -269,23 +271,64 @@ interface Filter {
   neg?: boolean;
 }
 
-const OUTSIDE = ['third-party', 'company-public'];
-const assessed = (c: Ctx, o: Obj) => (!!o.props.riskGrade && o.props.riskGrade !== 'none') || c.w.out(o.id, 'assessedAs').length > 0;
-const modelsOf = (c: Ctx, o: Obj, network: string) => c.w.out(o.id, 'uses').filter((m) => m.type === 'LlmModel' && m.props.network === network).map((m) => m.id);
+/** 괄호 · 가운뎃점 · 띄어쓰기를 뺀 이름(질문과 같은 꼴) */
+const bare = (x: string) => norm(x.replace(/\([^)]*\)/g, '')).replace(/[·・]/g, '');
+const escRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// 조건이 읽는 값은 스키마가 정한다: 선택지 값 · 속성 · 종류를 스키마의 이름과 정의에서 고른다(값을 여기 적지 않는다)
+/** 그 종류 · 속성의 선택지 가운데 이름이 조건에 맞는 값 */
+const optionKeys = (type: string, prop: string, test: (label: string) => boolean): string[] =>
+  Object.entries(OT[type]?.props.find((p) => p.key === prop)?.options ?? {}).filter(([, l]) => test(l)).map(([k]) => k);
+/** 선택지의 「없음」 값(stemTest 와 같은 스키마 약속) */
+const NONE = 'none';
+/** 회사 망 밖으로 나가는 모델 서빙 위치: 위치 선택지 가운데 이름이 외부 · 공인망을 말하는 값.
+ *  스키마에 망 경계 속성이 따로 없어 선택지 이름으로 고른다(인프라 화면이 같은 값을 쓴다) */
+export const OUTSIDE: string[] = optionKeys('ModelServing', 'location', (l) => /외부|공인망/.test(l));
+const IN_CLUSTER = optionKeys('ModelServing', 'location', (l) => l.includes('클러스터') && !l.includes('밖'));
+const NODE_OUTSIDE = optionKeys('InfraNode', 'scope', (l) => l.includes('밖'));
+/** 모델의 내부 · 외부 값: 모델 「내부 · 외부」 선택지 이름이 그 말인 값 */
+const netKeys = (word: string) => optionKeys('LlmModel', 'network', (l) => l === word);
+const assessed = (c: Ctx, o: Obj) => (!!o.props.riskGrade && o.props.riskGrade !== NONE) || c.w.out(o.id, 'assessedAs').length > 0;
+const modelsOf = (c: Ctx, o: Obj, word: string) => { const ks = netKeys(word); return c.w.out(o.id, 'uses').filter((m) => m.type === 'LlmModel' && ks.includes(String(m.props.network))).map((m) => m.id); };
 const hits = (ids: string[]) => (ids.length ? ids : false);
-const RES_KIND: Record<string, string[]> = { 샌드박스: ['AgentSandbox'], 작업공간: ['Workspace'] };
-const RES_LABEL: Record<string, string> = { 샌드박스: '샌드박스 ', 작업공간: '작업 공간 ' };
-/** 자원(샌드박스 · 작업 공간)의 한도 상태. 에이전트는 그 자원 가운데 하나라도 해당하는 경우. */
+/** 한도 상태를 가진 종류: 한도 판정(usageState)이 읽는 한도 · 사용량 속성이 둘 다 있는 종류. 질문에서 그 종류를 부르는 말은 종류 말 표에서 */
+const RES_TYPES = OBJECT_TYPES.filter((t) => ['quotaMB', 'usedMB'].every((k) => t.props.some((p) => p.key === k))).map((t) => t.id);
+const RES_WORDS = TYPE_TABLE.filter((x) => !x.owner && RES_TYPES.includes(x.type));
+const RES_RE = RES_WORDS.map((x) => escRe(x.word)).join('|');
+/** 자원의 한도 상태. 에이전트는 그 자원 가운데 하나라도 해당하는 경우(에이전트 → 자원 링크를 따라가는 판정) */
 const resState = (states: UsageState[]): Test => (c, o, m) => {
-  const kinds = RES_KIND[m[1] ?? ''] ?? ['AgentSandbox', 'Workspace'];
+  const named = RES_WORDS.find((x) => x.word === m[1])?.type;
+  const kinds = named ? [named] : RES_TYPES;
   const targets = o.type === 'Agent' ? resourcesOf(c.w, o.id).filter((r) => kinds.includes(r.type)) : kinds.includes(o.type) ? [o] : [];
   return hits(targets.filter((r) => states.includes(usageState(r))).map((r) => r.id));
 };
-const resOn = (t: Test) => ({ Agent: t, AgentSandbox: t, Workspace: t });
+const resLabel = (m: RegExpExecArray) => { const t = RES_WORDS.find((x) => x.word === m[1])?.type; return t ? `${OT[t].label} ` : ''; };
+const resOn = (t: Test) => Object.fromEntries(['Agent', ...RES_TYPES].map((x) => [x, t]));
 const secrets = (v: unknown) => Array.isArray(v) && v.length > 0;
-const sharedOn = (yes: boolean): Record<string, Test> => Object.fromEntries((LT.sharedWith?.from ?? []).map((t) => [t, (c: Ctx, o: Obj) => (c.w.out(o.id, 'sharedWith').length > 0) === yes]));
+// 공유: 공유 링크(sharedWith)의 정의역 종류는 그 링크로. 공유 속성이 스키마에 있는 종류(에이전트)는 그 속성으로(stems)
+const SHARE_STEM = { stems: ['공유'] };
+const sharedOn = (yes: boolean): Record<string, Test> => Object.fromEntries((LT.sharedWith?.from ?? []).filter((t) => !stemTest(SHARE_STEM, t)).map((t) => [t, (c: Ctx, o: Obj) => (c.w.out(o.id, 'sharedWith').length > 0) === yes]));
+/** 평문 비밀값: 종류마다 다른 속성(비밀값 목록 · 원문 보관 선택지)을 한 개념으로 묶는 판정. 속성 · 값은 스키마 이름에서 찾는다 */
+const plainOn: Record<string, Test> = Object.fromEntries(OBJECT_TYPES.flatMap((t) => {
+  const lists = t.props.filter((p) => p.type === 'list' && p.label.includes('비밀값')).map((p) => p.key);
+  const opts = t.props.filter((p) => p.type === 'enum').flatMap((p) => Object.entries(p.options ?? {}).filter(([, l]) => l.includes('원문')).map(([k]) => [p.key, k] as const));
+  if (!lists.length && !opts.length) return [];
+  const test: Test = (_c, o) => lists.some((k) => secrets(o.props[k])) || opts.some(([k, v]) => o.props[k] === v);
+  return [[t.id, test]];
+}));
+/** 실패: 이름에 「실패」가 든 숫자 속성이 0 보다 큰 항목(실행 기록을 집계한 값) */
+const failedOn: Record<string, Test> = Object.fromEntries(OBJECT_TYPES.flatMap((t) => {
+  const ks = t.props.filter((p) => p.type === 'int' && p.label.includes('실패')).map((p) => p.key);
+  const test: Test = (_c, o) => ks.some((k) => (num(o.props[k]) ?? 0) > 0);
+  return ks.length ? [[t.id, test]] : [];
+}));
+const protectedOn = (test: (c: Ctx, o: Obj) => boolean | string[]): Record<string, Test> => Object.fromEntries((LT.protects?.to ?? []).map((t) => [t, test]));
 
+// 손 조건 표: 스키마로 읽히지 않는 판정만 둔다(링크 · 규칙 판정 · 계산 값, 선택지 이름의 활용형 · 같은 뜻 말).
+// 선택지 · 예/아니요 이름 그대로인 조건(「개발 중」 · 「배포 해제」 · 「슈퍼유저」)은 PROP_FILTERS 가 스키마에서 읽는다.
+// on 이 없는 종류는 stems 로 그 종류의 스키마 속성을 찾아 판정한다(stemTest)
 const FILTERS: Filter[] = [
+  // 위험도 평가: 평가 기록 링크(assessedAs)까지 보는 판정
   {
     id: 'noRisk', re: /(ai)?위험도?평가(가|를|이|는|도)?(없는|없고|없음|안된|안한|안받은|받지않은|하지않은|미실시|전인)|위험등급(이|가)?(없는|없음)|미평가/,
     phrase: () => '위험도 평가가 없는', on: { Agent: (c, o) => !assessed(c, o) },
@@ -294,100 +337,83 @@ const FILTERS: Filter[] = [
     id: 'hasRisk', re: /(ai)?위험도?평가(가|를)?(있는|받은|완료된|마친|된|한)|위험등급(이|가)?있는/,
     phrase: () => '위험도 평가가 있는', on: { Agent: (c, o) => assessed(c, o) },
   },
-  { id: 'notDeployed', re: /배포(가)?(안된|안한|되지않은|하지않은|안되어있는|전인)|미배포/, phrase: () => '배포되지 않은', on: { Agent: (_c, o) => o.props.stage !== 'deployed' } },
-  { id: 'revoked', re: /배포해제(된|한)?/, phrase: () => '배포 해제된', on: { Agent: (_c, o) => o.props.stage === 'revoked' } },
-  { id: 'deployed', re: /배포(된|중인|상태인|되어있는|완료된)/, phrase: () => '배포된', on: { Agent: (_c, o) => o.props.stage === 'deployed' } },
-  { id: 'developing', re: /개발중(인)?/, phrase: () => '개발 중인', on: { Agent: (_c, o) => o.props.stage === 'idle' } },
-  {
-    id: 'approving', re: /결재(가)?진행중(인)?|결재중(인)?|결재대기(중인)?/, phrase: () => '결재 진행 중인',
-    on: { Agent: (_c, o) => o.props.stage === 'pending', ApprovalRequest: (_c, o) => o.props.status === 'pending' },
-  },
-  // 공유: 공유 링크(sharedWith)의 정의역 종류는 그 링크로, 에이전트는 전체 공유 값으로
-  { id: 'notShared', re: /공유(가)?(안된|되지않은|안한|하지않은)|미공유/, phrase: () => '공유되지 않은', on: { ...sharedOn(false), Agent: (_c, o) => o.props.shared !== true }, stems: ['공유'], neg: true },
-  {
-    id: 'shared', re: /공유(된|중인|한|되어있는|하는)/, phrase: () => '공유된', stems: ['공유'],
-    on: { ...sharedOn(true), Agent: (_c, o) => o.props.shared === true },
-  },
+  // 배포 단계 선택지 「배포됨」의 활용형(배포된 · 배포 안 된 · 미배포). 값은 스키마 선택지(stems)
+  { id: 'notDeployed', re: /배포(가)?(안된|안한|되지않은|하지않은|안되어있는|전인)|미배포/, phrase: () => '배포되지 않은', on: {}, stems: ['배포됨'], neg: true },
+  { id: 'deployed', re: /배포(된|중인|상태인|되어있는|완료된)/, phrase: () => '배포된', on: {}, stems: ['배포됨'] },
+  // 결재 대기의 같은 뜻 말(결재 중 · 결재 대기): 종류마다 그 이름의 선택지(에이전트 배포 단계 · 결재 문서 상태)
+  { id: 'approving', re: /결재(가)?진행중(인)?|결재중(인)?|결재대기(중인)?/, phrase: () => '결재 진행 중인', on: {}, stems: ['결재 진행 중', '진행 중'] },
+  { id: 'notShared', re: /공유(가)?(안된|되지않은|안한|하지않은)|미공유/, phrase: () => '공유되지 않은', on: sharedOn(false), stems: ['공유'], neg: true },
+  { id: 'shared', re: /공유(된|중인|한|되어있는|하는)/, phrase: () => '공유된', stems: ['공유'], on: sharedOn(true) },
+  // 외부 · 내부 모델: 에이전트는 사용 링크로 이어진 모델의 값을 보는 판정, 모델은 스키마 선택지(stems)
   {
     id: 'notExternal', re: /외부(llm)?모델(을|를)?(안쓰는|쓰지않는|사용하지않는|미사용)/, phrase: () => '외부 모델을 쓰지 않는',
-    on: { Agent: (c, o) => modelsOf(c, o, 'external').length === 0 },
+    on: { Agent: (c, o) => modelsOf(c, o, '외부').length === 0 },
   },
   {
     id: 'external', re: /외부(llm)?모델(을|를|이|만)?(쓰는|사용하는|이용하는|호출하는|쓰고있는|사용)|외부(?=(llm)?모델)/,
-    phrase: (t) => (t === 'LlmModel' ? '외부' : '외부 모델을 쓰는'),
-    on: { Agent: (c, o) => hits(modelsOf(c, o, 'external')), LlmModel: (_c, o) => o.props.network === 'external' },
+    phrase: (t) => (t === 'LlmModel' ? '외부' : '외부 모델을 쓰는'), stems: ['외부'],
+    on: { Agent: (c, o) => hits(modelsOf(c, o, '외부')) },
   },
   {
     id: 'internal', re: /(내부|폐쇄망)(llm)?모델(을|를|만)?(쓰는|사용하는|이용하는|호출하는|사용)|(내부|폐쇄망)(?=(llm)?모델)/,
-    phrase: (t) => (t === 'LlmModel' ? '내부' : '내부 모델을 쓰는'),
-    on: { Agent: (c, o) => hits(modelsOf(c, o, 'closed')), LlmModel: (_c, o) => o.props.network === 'closed' },
+    phrase: (t) => (t === 'LlmModel' ? '내부' : '내부 모델을 쓰는'), stems: ['내부'],
+    on: { Agent: (c, o) => hits(modelsOf(c, o, '내부')) },
   },
+  // 통제 공백: 규칙 판정 결과
   {
     id: 'gapsHigh', re: /(통제)?공백(이|가)?(높음|높은|심각한)|높음(인)?(통제)?공백(이|가)?(있는)?/,
     phrase: () => '높음 통제 공백이 있는', on: { Agent: (c, o) => gapsOf(c, o.id).some((f) => f.severity === 'high'), '*': (c, o) => gapsOf(c, o.id).some((f) => f.severity === 'high') },
   },
   { id: 'gapsNone', re: /(통제)?공백(이|가)?(없는|없음)/, phrase: () => '통제 공백이 없는', on: { Agent: (c, o) => gapsOf(c, o.id).length === 0, '*': (c, o) => gapsOf(c, o.id).length === 0 } },
   { id: 'gapsAny', re: /(통제)?공백(이|가)?(있는|걸린|발생한|남은)/, phrase: () => '통제 공백이 있는', on: { Agent: (c, o) => gapsOf(c, o.id).length > 0, '*': (c, o) => gapsOf(c, o.id).length > 0 } },
+  // 토큰 한도 밖 · 경고만: 사용자는 한도 판정(tokenJudge)으로 계산, 정책은 스키마 선택지(stems)
   {
     id: 'tokenUncovered', re: /토큰(사용량)?한도(정책)?(이|가|의|에)?(밖인|밖의|밖|바깥|없는|없음|미적용|적용안된|적용되지않은)|한도정책(이)?(밖인|밖의|밖|없는)/,
     phrase: () => '토큰 한도 정책 밖', on: { Person: (c, o) => c.uncovered.has(o.id) },
   },
   {
     id: 'tokenWarn', re: /토큰한도(정책)?(이|가)?경고만(인)?|경고만(적용되는|인|받는)?/, phrase: (t) => (t === 'Person' ? '토큰 한도가 경고만인' : '초과한 경우 경고만인'),
-    on: { Person: (c, o) => c.warnOnly.has(o.id), TokenQuotaPolicy: (_c, o) => o.props.onExceed === 'warn' },
+    on: { Person: (c, o) => c.warnOnly.has(o.id) }, stems: ['경고만'],
+  },
+  // 한도 초과 · 임박 · 없음: 한도와 사용량으로 계산하는 상태(에이전트는 자원 링크를 따라간다)
+  {
+    id: 'over', re: new RegExp(`(${RES_RE})?(?:의|이|가)?(?:한도|용량)(?:를|을|가|이)?(?:초과된|초과한|초과|넘긴|넘은|넘는)`),
+    phrase: (_t, m) => `${resLabel(m)}한도를 초과한`, on: resOn(resState(['over'])),
   },
   {
-    id: 'over', re: /(샌드박스|작업공간)?(?:의|이|가)?(?:한도|용량)(?:를|을|가|이)?(?:초과된|초과한|초과|넘긴|넘은|넘는)/,
-    phrase: (_t, m) => `${RES_LABEL[m[1] ?? ''] ?? ''}한도를 초과한`, on: resOn(resState(['over'])),
+    id: 'near', re: new RegExp(`(${RES_RE})?(?:의|이|가)?(?:한도|용량)(?:가|이|에)?(?:임박한|임박|거의찬|다찬)`),
+    phrase: (_t, m) => `${resLabel(m)}한도가 임박한`, on: resOn(resState(['near'])),
   },
   {
-    id: 'near', re: /(샌드박스|작업공간)?(?:의|이|가)?(?:한도|용량)(?:가|이|에)?(?:임박한|임박|거의찬|다찬)/,
-    phrase: (_t, m) => `${RES_LABEL[m[1] ?? ''] ?? ''}한도가 임박한`, on: resOn(resState(['near'])),
+    id: 'unlimited', re: new RegExp(`(${RES_RE})?(?:의)?(?:한도|용량)(?:가|이)?(?:제한없는|무제한인|없는)|무제한`),
+    phrase: (_t, m) => `${resLabel(m)}한도가 없는`, on: resOn(resState(['unlimited'])),
   },
-  {
-    id: 'unlimited', re: /(샌드박스|작업공간)?(?:의)?(?:한도|용량)(?:가|이)?(?:제한없는|무제한인|없는)|무제한/,
-    phrase: (_t, m) => `${RES_LABEL[m[1] ?? ''] ?? ''}한도가 없는`, on: resOn(resState(['unlimited'])),
-  },
+  // 네트워크 정책: 통신 제한 링크(protects)로 판정
   {
     id: 'noNetPolicy', re: /네트워크정책(이|가)?(없는|없음|미적용|적용안된|적용되지않은|안걸린)|통신제한(이)?없는/,
-    phrase: () => '네트워크 정책이 없는', on: { Workload: (c, o) => c.w.in(o.id, 'protects').length === 0 },
+    phrase: () => '네트워크 정책이 없는', on: protectedOn((c, o) => c.w.in(o.id, 'protects').length === 0),
   },
   {
     id: 'hasNetPolicy', re: /네트워크정책(이|가)?(있는|적용된|걸린)/,
-    phrase: () => '네트워크 정책이 있는', on: { Workload: (c, o) => hits(c.w.in(o.id, 'protects').map((x) => x.id)) },
+    phrase: () => '네트워크 정책이 있는', on: protectedOn((c, o) => hits(c.w.in(o.id, 'protects').map((x) => x.id))),
   },
-  {
-    id: 'plainSecret', re: /평문비밀값|비밀값(이|가)?평문|평문(으로)?(저장된|들어있는|든)?(비밀값|비밀번호)/,
-    phrase: () => '평문 비밀값이 있는',
-    on: { Agent: (_c, o) => secrets(o.props.plainSecrets), Workload: (_c, o) => secrets(o.props.secretKeys), AuthKey: (_c, o) => o.props.storage === 'plain' || o.props.storage === 'env' },
-  },
-  {
-    // 「결재 필수가 아닌 · 꺼진 · 인」은 스키마의 예/아니요 속성(결재 필수)으로 읽는다(PROP_FILTERS). 여기는 속성 이름이 없는 꼴만
-    id: 'notRequired', re: /결재(를)?(안하는|하지않는|안받는|받지않는)/, stems: ['필수'], neg: true,
-    phrase: () => '결재 필수가 아닌', on: { ApprovalAction: (_c, o) => o.props.required === false },
-  },
-  {
-    id: 'notInProduct', re: /제품에(없는|없음)|기능(이)?없는/, phrase: () => '제품에 없는', stems: ['제품에'], neg: true,
-    on: { ApprovalAction: (_c, o) => o.props.exists === false, Setting: (_c, o) => o.props.exists === false, ControlPolicy: (_c, o) => o.props.exists === false },
-  },
-  {
-    id: 'inactive', re: /비활성(인|화된|된|상태인)?/, phrase: () => '비활성', stems: ['활성', '사용 중', '사용'], neg: true,
-    on: { Person: (_c, o) => o.props.status === 'inactive', TokenQuotaPolicy: (_c, o) => o.props.active !== true, ControlPolicy: (_c, o) => o.props.enabled !== true },
-  },
-  {
-    id: 'active', re: /(?<!비)활성(인|화된|된|상태인)?/, phrase: () => '활성', stems: ['활성', '사용 중', '사용'],
-    on: { Person: (_c, o) => o.props.status === 'active', TokenQuotaPolicy: (_c, o) => o.props.active === true, ControlPolicy: (_c, o) => o.props.enabled === true },
-  },
-  { id: 'notSuper', re: /슈퍼유저(가|이)?(아닌|아님)|일반사용자/, phrase: () => '슈퍼유저가 아닌', on: { Person: (_c, o) => o.props.isSuperuser !== true } },
-  { id: 'superuser', re: /슈퍼유저(인)?/, phrase: () => '슈퍼유저인', on: { Person: (_c, o) => o.props.isSuperuser === true } },
-  { id: 'failed', re: /실패(가|이)?(있는|난|발생한|이력)|실패한/, phrase: () => '실패가 있는', on: { Agent: (_c, o) => (num(o.props.failures90d) ?? 0) > 0 } },
+  { id: 'plainSecret', re: /평문비밀값|비밀값(이|가)?평문|평문(으로)?(저장된|들어있는|든)?(비밀값|비밀번호)/, phrase: () => '평문 비밀값이 있는', on: plainOn },
+  // 속성 이름 없이 쓴 꼴(「결재 안 하는」 · 「제품에 없는」 · 「비활성」 · 「일반 사용자」): 그 종류의 스키마 속성으로 판정(stems).
+  // 「결재 필수가 아닌」 · 「제품에 있음」 · 「슈퍼유저」 처럼 속성 이름이 든 꼴은 PROP_FILTERS 가 읽는다
+  { id: 'notRequired', re: /결재(를)?(안하는|하지않는|안받는|받지않는)/, phrase: () => '결재 필수가 아닌', on: {}, stems: ['결재 필수'], neg: true },
+  { id: 'notInProduct', re: /제품에(없는|없음)|기능(이)?없는/, phrase: () => '제품에 없는', on: {}, stems: ['제품에'], neg: true },
+  { id: 'inactive', re: /비활성(인|화된|된|상태인)?/, phrase: () => '비활성', on: {}, stems: ['활성', '사용 중', '사용'], neg: true },
+  { id: 'active', re: /(?<!비)활성(인|화된|된|상태인)?/, phrase: () => '활성', on: {}, stems: ['활성', '사용 중', '사용'] },
+  { id: 'notSuper', re: /일반사용자/, phrase: () => '슈퍼유저가 아닌', on: {}, stems: ['슈퍼유저'], neg: true },
+  { id: 'failed', re: /실패(가|이)?(있는|난|발생한|이력)|실패한/, phrase: () => '실패가 있는', on: failedOn },
+  // 클러스터 밖 · 안: 종류마다 다른 속성(서빙 위치 · 서버 소속)을 한 말로 묶는 판정. 값은 스키마 선택지 이름에서
   {
     id: 'outside', re: /클러스터(의)?(밖|바깥|외부)(에있는|의|인)?/, phrase: () => '클러스터 밖',
-    on: { ModelServing: (_c, o) => OUTSIDE.includes(String(o.props.location)), InfraNode: (_c, o) => o.props.scope === 'outside' },
+    on: { ModelServing: (_c, o) => OUTSIDE.includes(String(o.props.location)), InfraNode: (_c, o) => NODE_OUTSIDE.includes(String(o.props.scope)) },
   },
   {
     id: 'inside', re: /클러스터(의)?(안|내부|내)(에있는|의|인)?/, phrase: () => '클러스터 안',
-    on: { ModelServing: (_c, o) => o.props.location === 'cluster', InfraNode: (_c, o) => o.props.scope !== 'outside' },
+    on: { ModelServing: (_c, o) => IN_CLUSTER.includes(String(o.props.location)), InfraNode: (_c, o) => !NODE_OUTSIDE.includes(String(o.props.scope)) },
   },
 ];
 
@@ -450,9 +476,6 @@ const ENDING = /^(총|모두|전부|전체|다|대략|약)?(몇|얼마|뭐|무�
 
 // ── 스키마에서 읽는 조건 · 지표 ──
 
-/** 괄호 · 가운뎃점 · 띄어쓰기를 뺀 이름(질문과 같은 꼴) */
-const bare = (x: string) => norm(x.replace(/\([^)]*\)/g, '')).replace(/[·・]/g, '');
-const escRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** 종류 말 · 관계 말 · 군말과 같은 이름은 조건으로 읽지 않는다(「사용자」 · 「사용 중」은 종류 · 관계 말이 먼저) */
 // 관계 말로 끝나는 이름(「사용」)만 관계 말과 겹친다고 본다(「사용자 PC」 · 「사용 중」은 읽는다). 「모든 · 전체」로 시작하는 이름은 질문의 군말과 헷갈려 뺀다
 const clash = (word: string) => TYPE_WORDS.has(word) || STOP.has(word) || VERBS.some(([re]) => new RegExp(`(?:${re.source})$`).test(word))
@@ -740,14 +763,21 @@ function relPhrase(src: Part, verb: Verb | null, neg: 'none' | 'use' | 'have', o
   return src.type === 'Person' ? `${head}의` : `${head}에 연결된`;
 }
 
-function filterTest(f: Filter, type: string): Test | null {
-  return f.on[type] ?? f.on['*'] ?? stemTest(f, type);
+function filterTest(f: Filter, type: string, m?: RegExpExecArray): Test | null {
+  return f.on[type] ?? f.on['*'] ?? stemTest(f, type, m);
 }
 
 /** 손 조건 표에 없는 종류: 조건 말이 이름에 든 그 종류의 속성으로 판정한다. 예/아니요 속성 → 그 값, 그 말이 든 선택지 → 그 선택지,
  * 이름에 그 말이 든 선택 속성에 「없음」 선택지가 있으면 → 없음이 아닌 값. 맞는 속성이 없으면 null(조건을 뺐다고 답에 적는다) */
-function stemTest(f: Filter, type: string): Test | null {
+function stemTest(f: Pick<Filter, 'stems' | 'neg'>, type: string, m?: RegExpExecArray): Test | null {
   const props = OT[type]?.props ?? [];
+  // 부정 말 자체가 그 종류의 선택지 이름이면(사용자 상태 「비활성」) 반대 값이 아니라 그 선택지로 읽는다
+  if (f.neg && m?.[0]) {
+    const said = bare(m[0]);
+    const hit = props.filter((p) => p.type === 'enum').flatMap((p) => Object.entries(p.options ?? {}).map(([opt, l]) => ({ key: p.key, opt, word: bare(l) })))
+      .find((x) => x.word.length >= 2 && said.startsWith(x.word));
+    if (hit) return (_c, o) => o.props[hit.key] === hit.opt;
+  }
   // 낱말로 맞춘다(「사용」은 「사용 중」 · 「사용」이지 「사용자」가 아니다)
   const has = (label: string, st: string) => bare(label) === bare(st) || label.split(/[\s·]+/).includes(st);
   for (const st of f.stems ?? []) {
@@ -756,11 +786,14 @@ function stemTest(f: Filter, type: string): Test | null {
     if (b) return (_c, o) => typeof o.props[b.key] === 'boolean' && (o.props[b.key] === true) !== !!f.neg;
     const e = props.find((p) => p.type === 'enum' && Object.values(p.options ?? {}).some((l) => has(l, st)));
     if (e) { const opt = Object.entries(e.options!).find(([, l]) => has(l, st))![0]; return (_c, o) => o.props[e.key] !== undefined && (o.props[e.key] === opt) !== !!f.neg; }
-    const n = props.find((p) => p.type === 'enum' && has(p.label, st) && p.options && 'none' in p.options);
-    if (n) return (_c, o) => (o.props[n.key] !== undefined && o.props[n.key] !== 'none') !== !!f.neg;
+    const n = props.find((p) => p.type === 'enum' && has(p.label, st) && p.options && NONE in p.options);
+    if (n) return (_c, o) => (o.props[n.key] !== undefined && o.props[n.key] !== NONE) !== !!f.neg;
   }
   return null;
 }
+
+/** on 이 없는 조건(스키마 속성으로 판정)의 기본 종류: 그 속성이 있는 첫 종류(스키마 순서) */
+const stemType = (f: Filter): string | undefined => OBJECT_TYPES.find((t) => stemTest(f, t.id))?.id;
 
 /** 집계 지표의 값이 있는(0 보다 큰) 항목을 큰 순으로 고른다. 「가장」은 공동 1위 전부. */
 function aggregate(c: Ctx, p: Part, a: { metric: Metric | null; top: number | null; most: boolean; adj?: string }, n: number | null): Part {
@@ -827,7 +860,7 @@ export function ask(w: World, findings: Finding[], text: string): Answer | null 
     if (pend.gaps) filters.push({ k: 'filter', at: 0, end: 0, f: FILTERS.find((f) => f.id === 'gapsAny')!, m: [] as unknown as RegExpExecArray });
     const skipped: string[] = [];
     filters.forEach(({ f, m }) => {
-      const test = filterTest(f, type);
+      const test = filterTest(f, type, m);
       // 이 종류에 맞는 속성이 없는 조건은 빼고 세되, 뺐다고 답에 적는다(조건을 건 척하지 않는다)
       if (!test) { skipped.push(f.phrase(type, m)); return; }
       ids = ids.filter((id) => {
@@ -867,7 +900,7 @@ export function ask(w: World, findings: Finding[], text: string): Answer | null 
     if (needBase && base) return base.type;
     if (cur?.seed && pend.verb && (pend.verb.rel === 'ran' || pend.verb.rel === 'owns')) return cur.type === 'Person' ? 'Agent' : 'Person';
     if (cur?.seed && (pend.verb || pend.neg !== 'none')) return cur.type === 'Agent' ? null : 'Agent';
-    if (!cur && pend.filters.length) return Object.keys(pend.filters[0].f.on).find((t) => t !== '*') ?? 'Agent';
+    if (!cur && pend.filters.length) return Object.keys(pend.filters[0].f.on).find((t) => t !== '*') ?? stemType(pend.filters[0].f) ?? 'Agent';
     if (!cur && (pend.gaps || pend.neg !== 'none')) return 'Agent';
     return null;
   };
