@@ -2,7 +2,7 @@
 // 오브젝트는 아이디가 아니라 키(행위 키 · 설정 키 · 묶음 키 · 정책 종류 · 노출 경로)로 찾는다. 설치마다 다른 것은 조직 값(OrgValues)뿐이다.
 // 대상이 없거나 값이 이미 같으면 패치를 만들지 않는다. 배열 순서: 기준안 설정 → 기준안 제품 보강 → 강화(STRICT_OPTIONS 순서, 각 옵션 안에서 설정 → 제품 보강).
 
-import { ACTION_TYPES } from './schema';
+import { placeOfType } from './schema';
 import { World, type Baseline, type Link, type Obj, type Patch, type StrictOption, type Tier, type Val } from './world';
 
 export interface OrgValues {
@@ -29,33 +29,22 @@ export const STRICT_OPTIONS: StrictOption[] = [
   { id: 'storage', label: '저장소 암호화', desc: '저장소 암호화를 켜고 워커 파드의 비밀값을 Secret 참조로 전달합니다.' },
 ];
 
-const AP = '결재 설정 > 결재 목록 설정';
-const LN = '결재 설정 > 결재선 관리';
-const FM = '결재 설정 > 결재 양식 관리';
-const TP = '사용자 / 접근제어 > 도구 권한';
-const ENV = '환경 설정 > 전체 설정';
-const GD = '환경 설정 > 가드레일';
-const CP = 'AI 거버넌스 > 통제 정책 관리';
+// 패치 위치: 그 종류의 관리 화면(설치의 화면 계약에서 찾은 것, buildBaseline 안에서 정한다). 배포 값은 관리 화면이 없다
 const SB = '샌드박스 배포 값';
-const RES = 'Agent 운영 > Agent 자원 관리';
-const TQ = 'Agent 운영 > 사용자 토큰 대시보드 > 정책 설정';
-const LLM = '환경 설정 > LLM';
 const PR = '제품 보강';
+/** 가드레일 모듈의 내장 제공자(제품 사실). 설치가 선택지를 알려 주지 않을 때만, 제품 판을 확인한 경우에 쓴다 */
+const GUARD_PROVIDER = 'qwen3guard';
 
-/** 기준안에서 결재 필수 · 결재선 고정으로 두는 행위(퍼지는 행위). */
-const REQUIRED_KEYS = ['agent.deploy', 'agent.redeploy', 'agent.share', 'agent.resources', 'db.create', 'db.share', 'db.write', 'collection.create', 'collection.upload', 'collection.update', 'tool.publish', 'app.share', 'app.api_deploy', 'app.api_redeploy', 'app.server_deploy', 'app.server_redeploy'];
-/** 행위 표에 없는 새 행위(제품 결재 목록에 새로 생긴 것)도 기준안에서 결재 필수로 둔다: 무엇이 퍼지는지 모르는 행위는 막는 쪽으로 */
-const KNOWN_ACTIONS = new Set(ACTION_TYPES.map((t) => t.key));
-const mustRequire = (key: unknown) => REQUIRED_KEYS.includes(String(key)) || !KNOWN_ACTIONS.has(String(key));
+/** 강화 선택 「파일 업로드 결재」가 다루는 행위(기준안은 두지 않는다). */
+const UPLOAD_KEYS = ['filestore.upload', 'filestore.embed'];
+/** 기준안은 설치의 결재 행위를 모두 결재 필수로 둔다(새 행위도: 무엇이 퍼지는지 모르는 행위는 막는 쪽으로). 강화 선택이 다루는 행위만 뺀다 */
+const mustRequire = (key: unknown) => !UPLOAD_KEYS.includes(String(key));
 
 /** 제품에 없는 결재 행위 중 강화 선택이 추가하는 것(행위 키 → 강화 선택). 나머지는 기준안 제품 보강이 추가한다. */
 const STRICT_ACTION: Record<string, string> = { 'resource.purge': 'resource', 'package.install': 'resource', 'model.change': 'model', 'chat.share': 'share', 'env.promote': 'promotion' };
 
-/** 한도 없는 자원에 두는 기본 한도: 타입 → [기본 한도 설정 키, 그 설정이 제한 없음인 경우의 값(MB)]. */
-const RES_DEFAULT: Record<string, [string, number]> = {
-  Workspace: ['AGENT_RESOURCE_WORKSPACE_DEFAULT_MB', 10240],
-  AgentSandbox: ['AGENT_RESOURCE_SANDBOX_DEFAULT_MB', 20480],
-};
+/** 한도 없는 자원에 두는 기본 한도: 타입 → 기본 한도 설정 키(그 설정이 제한 없음이면 설치의 배포 기본값으로). */
+const RES_DEFAULT: Record<string, string> = { Workspace: 'AGENT_RESOURCE_WORKSPACE_DEFAULT_MB', AgentSandbox: 'AGENT_RESOURCE_SANDBOX_DEFAULT_MB' };
 
 /** 제품 보강으로 생기는 설정의 닫힌 값(판단하지 못한 경우 막는 쪽). TOOL_PERMISSION_CEILING 은 강화(toolperm-fine).
  *  새 도구 기본값은 확인 전까지 막음. 읽기만 허용(read_only)은 도구마다 읽기 · 쓰기 분류(T37)가 생긴 뒤에 고를 수 있다. */
@@ -119,6 +108,10 @@ const isZero = (v: unknown) => String(v ?? '').trim() !== '' && Number(v) === 0;
 
 export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}): Baseline {
   const w = new World(objects, links);
+  const AP = placeOfType('ApprovalAction'), LN = placeOfType('ApprovalLine'), FM = placeOfType('ApprovalForm'), TP = placeOfType('ToolBundle');
+  const ENV = placeOfType('Setting'), GD = placeOfType('ControlPolicy'), CP = placeOfType('ControlPolicy'), RES = placeOfType('ResourceKind'), TQ = placeOfType('TokenQuotaPolicy');
+  // 제품 코드 사실을 확인한 설치인가(아니면 사실에 기대는 값 · 묶음은 고르지 않는다)
+  const factsOk = !objects.some((o) => o.props.unverified === true && typeof o.props.basis === 'string');
   const out: Patch[] = [];
   // 지금 만드는 패치의 수준 · 강화 선택 · 선행 조건
   let cur: { tier: Tier; option?: string; requires?: string[] } = { tier: 'base' };
@@ -138,6 +131,9 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
   };
   const set = (o: Obj | undefined, prop: string, value: Val, where: string, kind: 'setting' | 'product') => {
     if (!o) return;
+    // 설치의 설정 카탈로그가 선택지를 알려 준 설정은 그 안의 값으로만 바꾼다(제품 사실의 이름표는 값의 뜻일 뿐 선택지 전체가 아니다)
+    const opts = o.type === 'Setting' && prop === 'value' && kind === 'setting' && o.props.readFrom === 'catalog' && Array.isArray(o.props.optionValues) ? (o.props.optionValues as string[]) : [];
+    if (opts.length && !opts.includes(String(value))) return;
     const k = `${o.id}|${prop}`;
     if (same(before(k, kind, o.props[prop]), value)) return;
     record(k, kind, value);
@@ -159,7 +155,6 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
   const actions = w.ofType('ApprovalAction');
   const setting = (key: string) => w.setting(key);
   const policies = (t: string) => w.ofType('ControlPolicy').filter((x) => x.props.policyType === t);
-  const bundle = (key: string) => w.ofType('ToolBundle').find((x) => x.props.key === key);
   const hasEval = (line: Obj) => w.out(line.id, 'usesForm').some((f) => w.out(f.id, 'evaluates').length > 0);
   const evalLine = w.ofType('ApprovalLine').find(hasEval);
   const deployAct = w.action('agent.deploy');
@@ -255,11 +250,14 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
   setValue('SANDBOX_INTERNAL_TOKEN', 'set', SB);
   // B11 자원 기본 한도가 제한 없음이면 기본값으로, B12 한도 없는 샌드박스 · 작업 공간에 그 종류의 기본 한도 적용.
   // 사용량이 기본 한도 이상인 자원은 사용량보다 큰 가장 가까운 1,024MB 배수로 둔다(한도 초과가 새로 발생하지 않게)
-  Object.entries(RES_DEFAULT).forEach(([type, [key, fallback]]) => {
+  Object.entries(RES_DEFAULT).forEach(([type, key]) => {
     const s = setting(key);
-    if (isZero(s?.props.value)) setValue(key, String(fallback), RES);
+    // 설치가 알려 준 배포 기본값(없으면 기본 한도를 정하지 못해 이 패치를 내지 않는다)
+    const fallback = Number(s?.props.deployValue);
+    if (isZero(s?.props.value) && fallback > 0) setValue(key, String(fallback), RES);
     const valueMB = Number(s?.props.value);
     const limit = valueMB > 0 ? valueMB : fallback;
+    if (!(limit > 0)) return;
     w.ofType(type).filter((r) => r.props.quotaMB === 0).forEach((r) => {
       const used = Number(r.props.usedMB ?? 0);
       set(r, 'quotaMB', used >= limit ? (Math.floor(used / 1024) + 1) * 1024 : limit, RES, 'setting');
@@ -274,7 +272,8 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
   // B14 한도 0 인 활성 정책은 비활성(하나라도 있으면 모든 실행이 판정 불가로 중단된다)
   quotas.filter((p) => p.props.active === true && Number(p.props.tokenLimit) < 1).forEach((p) => set(p, 'active', false, TQ, 'setting'));
   // B15 비활동 세션 만료 30분, 슈퍼유저 대리 로그인 끄기
-  if (isZero(setting('INACTIVITY_TIMEOUT_MIN')?.props.value)) setValue('INACTIVITY_TIMEOUT_MIN', '30', ENV);
+  // 비활동 만료: 설치가 알려 준 기본값(0 보다 클 때), 없으면 30분
+  { const idle = setting('INACTIVITY_TIMEOUT_MIN'); if (isZero(idle?.props.value)) setValue('INACTIVITY_TIMEOUT_MIN', Number(idle?.props.defaultValue) > 0 ? String(idle!.props.defaultValue) : '30', ENV); }
   if (setting('SUPERUSER_IMPERSONATION_ENABLED')?.props.value === 'true') setValue('SUPERUSER_IMPERSONATION_ENABLED', 'false', ENV);
   // B16 refresh 토큰 회전 켜기(브라우저 로그인)
   if (setting('REFRESH_ROTATION_MODE')?.props.value === 'off') setValue('REFRESH_ROTATION_MODE', 'browser', ENV);
@@ -397,7 +396,10 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
     set(g, 'failOpen', false, GD, 'setting');
   });
   const guard = setting('GUARDER_PROVIDER');
-  if (guard && ['', 'none'].includes(String(guard.props.value ?? ''))) set(guard, 'value', 'qwen3guard', GD, 'setting');
+  // 가드레일 제공자: 설치가 알려 준 선택지 가운데 첫 제공자, 선택지가 없으면 제품 사실의 내장 제공자(제품 판을 확인한 경우만)
+  const guardOpts = (Array.isArray(guard?.props.optionValues) ? (guard!.props.optionValues as string[]) : []).filter((v) => v && v !== 'none');
+  const guardPick = guardOpts[0] ?? (factsOk ? GUARD_PROVIDER : undefined);
+  if (guard && guardPick && ['', 'none'].includes(String(guard.props.value ?? ''))) set(guard, 'value', guardPick, GD, 'setting');
   policies('pii').forEach((p) => set(p, 'points', union(piiSet.get(p.id), ['sandbox', 'device', 'memory']), PR, 'product'));
   policies('guarder').forEach((g) => set(g, 'onGeny', true, PR, 'product'));
   policies('prompt').filter((p) => p.props.exists === false).forEach((p) => {
@@ -422,22 +424,26 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
   }).forEach((b) => set(b, 'rwSplit', true, PR, 'product'));
   const ceiling = setting('TOOL_PERMISSION_CEILING');
   set(ceiling, 'exists', true, PR, 'product');
-  set(ceiling, 'value', 'ssh', PR, 'product');
-  set(bundle('ssh'), 'locked', true, PR, 'product');
+  // 회사 상한 밖에 두는 묶음: 원격 서버에서 실행하는 성격의 묶음(제품 사실)
+  const remote = w.ofType('ToolBundle').filter((b) => Array.isArray(b.props.effects) && (b.props.effects as string[]).includes('remote'));
+  if (remote.length) set(ceiling, 'value', remote.map((b) => String(b.props.key)).join(','), PR, 'product');
+  remote.forEach((b) => set(b, 'locked', true, PR, 'product'));
 
   strict('outbound-confirm');
-  set(bundle('msg'), 'hitl', true, PR, 'product');
+  // 밖으로 내보내기만 하는 묶음(메일 · 메시지 보내기)은 실행 전 사용자 확인
+  w.ofType('ToolBundle').filter((b) => { const fx = Array.isArray(b.props.effects) ? (b.props.effects as string[]) : []; return fx.includes('outbound') && !fx.includes('read'); }).forEach((b) => set(b, 'hitl', true, PR, 'product'));
 
   strict('token');
   quotas.filter((p) => p.props.active === true && Number(p.props.tokenLimit) >= 1 && p.props.onExceed === 'warn').forEach((p) => set(p, 'onExceed', 'block', TQ, 'setting'));
   setValue('AI_CHAT_QUOTA_SCOPE', 'all', ENV);
-  if (isZero(setting('CLAUDE_CODE_MAX_BUDGET_USD')?.props.value)) setValue('CLAUDE_CODE_MAX_BUDGET_USD', '5', `${LLM} (Claude Code)`);
+  // 제공사의 실행당 비용 상한이 0(상한 없음)이면 5 USD
+  w.ofType('Setting').filter((x) => /_MAX_BUDGET_USD$/.test(String(x.props.key)) && isZero(x.props.value)).forEach((x) => setValue(String(x.props.key), '5', String(x.props.menu ?? ENV)));
   strictProduct('token');
 
   strict('model');
-  w.ofType('LlmModel').filter((m) => m.props.network === 'external' && m.props.roleScope === 'all' && w.in(m.id, 'uses').some((a) => a.type === 'Agent')).forEach((m) => set(m, 'roleScope', 'roles', LLM, 'setting'));
+  w.ofType('LlmModel').filter((m) => m.props.network === 'external' && m.props.roleScope === 'all' && w.in(m.id, 'uses').some((a) => a.type === 'Agent')).forEach((m) => set(m, 'roleScope', 'roles', placeOfType('LlmModel'), 'setting'));
   quotas.filter((p) => p.props.origin === 'recommended' && forModel(p)).forEach((p) => set(p, 'active', true, TQ, 'setting'));
-  setValue('LLM_CREDENTIAL_BINDING_ENABLED', 'true', LLM);
+  setValue('LLM_CREDENTIAL_BINDING_ENABLED', 'true', ENV);
   strictProduct('model');
 
   strict('resource');

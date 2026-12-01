@@ -5,7 +5,7 @@
 // 아이디는 원본의 키에서 만든다(사람 u-<id>, Geny wf-<workflow_id>, 결재 행위 act-<action_type>, Geny 별 자원 ws- · sbx- · snap- · mem-<workflow_id>, 토큰 한도 정책 tq-<id> …).
 // 그래서 다시 읽어도 같은 대상은 같은 아이디라, 두 번 읽은 결과를 비교하면 바뀐 것만 나온다(증분).
 
-import { BUNDLE_EFFECTS, CODE_FACT_LINKS, DEPLOY_TEMPLATES, FACT_BASIS, GENY, PLATFORM_FACT_IDS, REC_MODEL_LIMIT, SETTING_TARGETS, fillDeploy, gateLinks } from '../cases/geny';
+import { BUNDLE_EFFECTS, CODE_FACT_LINKS, CODE_LOCKED_BUNDLES, DEPLOY_TEMPLATES, FACT_BASIS, GENY, PLATFORM_FACT_IDS, REC_MODEL_LIMIT, SETTING_TARGETS, fillDeploy, gateLinks } from '../cases/geny';
 import { buildBaseline, type OrgValues } from '../model/baseline';
 import { modelCapped } from '../model/rules';
 import { ACTION_TYPES, LT, NEAR_PCT, OT, fmtValue, registerPlaces, registerSettings, registerTypes, setPolicy, type DynamicType } from '../model/schema';
@@ -232,7 +232,11 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   });
 
   // 도구 묶음(제품의 14개)과 역할별 허용
-  (d.toolPermOverview?.kinds ?? []).forEach((k: J) => o(`tb-${k.id}`, 'ToolBundle', k.name, { key: k.id, locked: !!k.locked, hitl: false, effects: BUNDLE_EFFECTS[k.id] ?? [], rwSplit: false }));
+  // 묶음의 성격(읽기 · 쓰기 · 외부 전송 · 실행 …)은 제품 코드 사실이다: 표에 있고 제품 판을 확인한 경우에만 싣고, 아니면 성격 모름으로 둔다
+  (d.toolPermOverview?.kinds ?? []).forEach((k: J) => {
+    const fx = factsVerified ? BUNDLE_EFFECTS[k.id] : undefined;
+    o(`tb-${k.id}`, 'ToolBundle', k.name, { key: k.id, locked: !!k.locked, hitl: false, effects: fx ?? [], ...(fx ? {} : { effectsUnknown: true }), rwSplit: false, ...(factsVerified && CODE_LOCKED_BUNDLES.includes(k.id) ? { codeLocked: true } : {}) });
+  });
   Object.values(tpRoles).forEach((r: J) => (r.policy?.kinds ?? []).forEach((k: string) => roleIdByName[r.name] && l('allows', roleIdByName[r.name], `tb-${k}`)));
 
   // 결재: 행위 · 결재선 · 양식 · 평가지

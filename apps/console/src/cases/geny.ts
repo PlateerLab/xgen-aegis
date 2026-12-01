@@ -26,7 +26,9 @@ export const DEPLOY_TEMPLATES: Record<string, Record<string, string>> = {};
 const l = (type: string, from: string, to: string, order?: number): Link => ({ type, from, to, order });
 
 /** 도구 묶음의 성격(xgen-workflow service/tool_permission/kinds.py). */
-export const BUNDLE_EFFECTS: Record<string, string[]> = { rag: ['read'], rag_index: ['write'], db: ['read'], file: ['read', 'write'], web: ['read', 'write', 'outbound'], msg: ['outbound'], git: ['read', 'write', 'outbound'], work: ['read', 'write', 'outbound'], api: ['read', 'write', 'outbound'], mcp: ['read', 'write', 'outbound'], image: ['write'], workflow: ['execute'], ssh: ['execute'], pgmcp: ['read', 'write'] };
+export const BUNDLE_EFFECTS: Record<string, string[]> = { rag: ['read'], rag_index: ['write'], db: ['read', 'database'], file: ['read', 'write'], web: ['read', 'write', 'outbound', 'http'], msg: ['outbound'], git: ['read', 'write', 'outbound'], work: ['read', 'write', 'outbound'], api: ['read', 'write', 'outbound', 'http'], mcp: ['read', 'write', 'outbound'], image: ['write'], workflow: ['execute'], ssh: ['execute', 'remote'], pgmcp: ['read', 'write', 'database'] };
+/** 코드에서 잠근 묶음(역할 설정이나 워크플로 예외로 열 수 없다, 제품 사실). */
+export const CODE_LOCKED_BUNDLES: string[] = ['pgmcp'];
 
 /** 제품 결재 행위와 자원 종류의 연결(자원 종류 아이디, 행위 키). 그 키의 결재 대상 행위 Object 가 있는 데이터에서만 잇는다. */
 export const RESOURCE_GATES: [string, string][] = [
@@ -829,7 +831,7 @@ const USAGES: [string, string, string, number][] = [
   ['qu-han', 'tq-user-han', 'p-han', 400000], ['qu-staff-lee', 'tq-role-staff', 'p-lee', 250000], ['qu-staff-new', 'tq-role-staff', 'p-new', 10000],
   ['qu-nonsu-park', 'tq-nonsu', 'p-park', 310000], ['qu-ext-jung', 'tq-model-ext', 'p-jung', 120000], ['qu-ext-han', 'tq-model-ext', 'p-han', 20000],
 ];
-const tb =(id: string, title: string, key: string, locked = false) => o(id, 'ToolBundle', title, { key, locked, hitl: false, effects: BUNDLE_EFFECTS[key] ?? [], rwSplit: false });
+const tb =(id: string, title: string, key: string, locked = false) => o(id, 'ToolBundle', title, { key, locked, hitl: false, effects: BUNDLE_EFFECTS[key] ?? [], rwSplit: false, ...(CODE_LOCKED_BUNDLES.includes(key) ? { codeLocked: true } : {}) });
 
 
 // ── 제품 코드 값의 뜻: 제품 사실(과 이 파일의 시험 값) 운영 설정에 선택지 이름 · 단위 · 통제 값을 붙인다 ──

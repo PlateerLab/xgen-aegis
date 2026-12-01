@@ -60,7 +60,7 @@ export const INFRA_RULES: Rule[] = [
       const hosts = w.setting('XGEN_OUTBOUND_INTERNAL_HOSTS');
       const wild = w.setting('XGEN_OUTBOUND_ALLOW_WILDCARDS');
       if (!hosts || hosts.props.value !== '*' || wild?.props.value !== 'true') return [];
-      const callers = w.ofType('Agent').filter((a) => w.out(a.id, 'uses').some((x) => x.type === 'ApiTool') || w.out(a.id, 'callsTool').some((t) => t.type === 'ToolBundle' && ['api', 'web'].includes(String(t.props.key))));
+      const callers = w.ofType('Agent').filter((a) => w.out(a.id, 'uses').some((x) => x.type === 'ApiTool') || w.out(a.id, 'callsTool').some((t) => t.type === 'ToolBundle' && Array.isArray(t.props.effects) && (t.props.effects as string[]).includes('http')));
       return [{
         id: 'infra-outbound-wildcard', rule: 'infra-outbound-wildcard', title: '모든 내부 주소로 호출이 허용됨', severity: 'mid', kind: 'ops', category: 'isolation',
         affected: ids([hosts, ...w.out(hosts.id, 'configures'), ...callers]), anchor: hosts.id,

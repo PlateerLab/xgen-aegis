@@ -2,7 +2,7 @@
 // 같은 규칙이 실데이터 · dev-Geny 예시 · 은행 사례에서 다른 결과를 내는 것이 곧 사례의 차이다.
 
 import type { Obj } from './world';
-import { fmtMB, fmtSetting, fmtValue, NEAR_PCT, placeOfType, usageState } from './schema';
+import { fmtMB, fmtSetting, fmtValue, NEAR_PCT, POLICY, placeOfType, usageState } from './schema';
 import { World } from './world';
 import { runners } from './toolJudge';
 import { coverage, membersOf } from './tokenJudge';
@@ -58,15 +58,14 @@ export const SEVERITY_LABEL: Record<Severity, string> = { high: '높음', mid: '
 const OPEN_VERB = /(deploy|release|share|publish|connect|register|write|network|expose)$/;
 const LIGHT_VERB = /(create|upload|update|embed)$/;
 const actionWeight = (key: string): Severity => { const verb = key.split('.').pop() ?? ''; return OPEN_VERB.test(verb) ? 'high' : LIGHT_VERB.test(verb) ? 'low' : 'mid'; };
-/** 코드에서 잠근 묶음(역할 설정이나 워크플로 예외로 열 수 없다). */
-const CODE_LOCKED = ['pgmcp'];
-/** 배포 API 가 배포 단위 허용 범위 없이 쓰면 안 되는 바깥 묶음. */
-const OUTSIDE_BUNDLES = ['db', 'msg', 'api', 'mcp', 'ssh', 'git', 'work', 'web', 'workflow'];
+/** 바깥에 닿는 묶음: 외부 전송 · 실행 · 회사 DB 접근 성격(배포 API 가 배포 단위 허용 범위 없이 쓰면 안 된다). */
+const reachesOut = (b: Obj) => list(b.props.effects).some((e) => e === 'outbound' || e === 'execute' || e === 'database');
+/** 밖으로 내보내기만 하는 묶음(메일 · 메시지 보내기). */
+const sendsOut = (b: Obj) => { const fx = list(b.props.effects); return fx.includes('outbound') && !fx.includes('read'); };
 
 const agents = (w: World) => w.ofType('Agent');
 const ids = (xs: Obj[]) => [...new Set(xs.map((x) => x.id))];
 const agentsUsing = (w: World, types: string[]) => agents(w).filter((a) => w.out(a.id).some((o) => types.includes(o.type)));
-const bundleUsers = (w: World, key: string) => agents(w).filter((a) => w.out(a.id, 'callsTool').some((t) => t.type === 'ToolBundle' && t.props.key === key));
 const policy = (w: World, t: string) => w.find('ControlPolicy', (o) => o.props.policyType === t);
 const hasPoint = (o: Obj | undefined, p: string) => Array.isArray(o?.props.points) && (o!.props.points as string[]).includes(p);
 const list = (v: unknown) => (Array.isArray(v) ? (v as string[]) : []);
@@ -287,11 +286,11 @@ export const RULES: Rule[] = [
   },
   {
     id: 'superuser-many', title: '슈퍼유저 과다', category: 'approval',
-    when: '사용자 중 슈퍼유저 비율이 20% 를 넘는 경우',
+    when: '사용자 중 슈퍼유저 비율이 운영 정책의 기준(기본 20%)을 넘는 경우(사용자가 기준 수 이상일 때)',
     run: (w) => {
       const ppl = w.ofType('Person');
       const su = ppl.filter((p) => p.props.isSuperuser);
-      if (ppl.length < 5 || su.length / ppl.length <= 0.2) return [];
+      if (ppl.length < POLICY.superuserMin || (su.length / ppl.length) * 100 <= POLICY.superuserShare) return [];
       const ex = w.setting('APPROVAL_SUPERUSER_EXEMPT')?.props.value === 'true';
       return [{
         id: 'superuser-many', rule: 'superuser-many', title: `슈퍼유저 ${su.length}명(${Math.round((su.length / ppl.length) * 100)}%)`, severity: ex ? 'high' : 'mid', kind: 'ops', category: 'approval',
@@ -478,15 +477,16 @@ export const RULES: Rule[] = [
           affected: ids([...hit, ...used]), anchor: used[0].id,
           detail: `판정을 켜는 즉시 이 에이전트는 막힙니다. 쓰는 잠긴 묶음: ${used.map((b) => `${b.title}(${lockedBy(b)})`).join(', ')}. 잠긴 묶음은 역할 설정이나 워크플로 예외로도 열 수 없습니다.`,
           fix: [
-            byCode.some((b) => b.props.key === 'pgmcp') ? '켜기 전에 DB 연결 관리에 등록한 연결과 회사 DB 조회 노드로 변경합니다.' : '',
-            byCode.some((b) => b.props.key !== 'pgmcp') ? '코드에 고정된 묶음을 쓰지 않게 정리합니다.' : '',
+            // 회사 DB 에 바로 닿는 고정 묶음은 등록한 DB 연결로 옮긴다(성격으로 판단)
+            byCode.some((b) => list(b.props.effects).includes('database')) ? '켜기 전에 DB 연결 관리에 등록한 연결과 회사 DB 조회 노드로 변경합니다.' : '',
+            byCode.some((b) => !list(b.props.effects).includes('database')) ? '코드에 고정된 묶음을 쓰지 않게 정리합니다.' : '',
             byCeiling.length ? '회사 상한 밖 묶음을 쓰는 에이전트와 사용 중인 워크플로 예외를 먼저 정리하거나 상한을 조정합니다(도구 권한 완화 결재).' : '',
           ].filter(Boolean).join(' '),
           where: placeOfType('ToolDecision'),
         });
       }
       // 잠금 대상(코드에서 잠근 묶음 · 회사 상한 밖 묶음)이 잠겨 있지 않으면 역할 설정과 예외로 열 수 있게 된다
-      const open = bundles.filter((b) => b.props.locked !== true && (CODE_LOCKED.includes(String(b.props.key)) || outside.includes(String(b.props.key))));
+      const open = bundles.filter((b) => b.props.locked !== true && (b.props.codeLocked === true || outside.includes(String(b.props.key))));
       if (open.length) out.push({
         id: 'bundle-unlocked', rule: 'locked-bundle', title: `잠금 대상인데 잠기지 않은 묶음 ${open.length}개`, severity: 'high', kind: 'setting', category: 'tool',
         affected: ids([...open, ...open.flatMap((b) => [...w.in(b.id, 'callsTool'), ...w.in(b.id, 'allows'), ...w.in(b.id, 'opens')])]), anchor: open[0].id,
@@ -532,7 +532,7 @@ export const RULES: Rule[] = [
     when: '키 · 로그인으로 호출하는 배포가 배포 허용 묶음 밖의 바깥 묶음을 쓰는 경우',
     run: (w) => {
       const api = w.ofType('Exposure').filter((e) => e.props.path === 'agent_api');
-      const outside = (a: Obj) => w.out(a.id, 'callsTool').filter((t) => t.type === 'ToolBundle' && OUTSIDE_BUNDLES.includes(String(t.props.key)) && !w.out(a.id, 'deployAllows').includes(t));
+      const outside = (a: Obj) => w.out(a.id, 'callsTool').filter((t) => t.type === 'ToolBundle' && reachesOut(t) && !w.out(a.id, 'deployAllows').includes(t));
       const hit = ids(api.flatMap((e) => w.out(e.id, 'exposes'))).map((id) => w.get(id)!).filter((a) =>
         a.type === 'Agent' && a.props.stage === 'deployed' && outside(a).length > 0);
       if (!hit.length) return [];
@@ -571,7 +571,7 @@ export const RULES: Rule[] = [
       const un = (a: Obj) => w.out(a.id, 'callsTool').filter((t) => t.type === 'AgentTool' && t.props.judged === false);
       const out: Finding[] = [];
       // 셸 · 만든 도구로 회사 DB 에 직접 연결(역할은 DB 를 막아도 샌드박스가 막지 않음). 판정 스위치와 무관한 경로라 스위치 값을 보지 않는다
-      const dbAllowed = (pid: string) => w.out(pid, 'hasRole').some((r) => w.out(r.id, 'allows').some((b) => b.props.key === 'db'));
+      const dbAllowed = (pid: string) => w.out(pid, 'hasRole').some((r) => w.out(r.id, 'allows').some((b) => list(b.props.effects).includes('database')));
       const rows = agents(w).flatMap((a) => {
         const tools = un(a).filter((t) => t.props.location === 'sandbox');
         if (!tools.length) return [];
@@ -959,7 +959,8 @@ export const RULES: Rule[] = [
     when: '설정 SMTP_ALLOWED_DOMAINS 가 비어 있고 메일 도구 묶음을 쓰는 에이전트가 있는 경우',
     run: (w) => {
       const s = w.setting('SMTP_ALLOWED_DOMAINS');
-      const hit = bundleUsers(w, 'msg');
+      // 이 설정이 닿는 묶음을 쓰는 에이전트
+      const hit = s ? ids(w.out(s.id, 'configures').filter((b) => b.type === 'ToolBundle').flatMap((b) => w.in(b.id, 'callsTool')).filter((a) => a.type === 'Agent')).map((id) => w.get(id)!) : [];
       if (!s || s.props.value || !hit.length) return [];
       return [{
         id: 'smtp', rule: 'smtp', title: '메일 허용 도메인이 비어 있음', severity: 'mid', kind: 'setting', category: 'isolation',
@@ -990,8 +991,8 @@ export const RULES: Rule[] = [
     id: 'hitl', title: '외부 전송 도구의 사용자 확인', category: 'isolation',
     when: '도구 묶음(msg).실행 전 사용자 확인 = 아니요 이고 그 묶음을 쓰는 에이전트가 있는 경우',
     run: (w) => {
-      const b = w.find('ToolBundle', (o) => o.props.key === 'msg');
-      const hit = bundleUsers(w, 'msg');
+      const b = w.find('ToolBundle', sendsOut);
+      const hit = b ? w.in(b.id, 'callsTool').filter((a) => a.type === 'Agent') : [];
       if (!b || b.props.hitl || !hit.length) return [];
       return [{
         id: 'hitl', rule: 'hitl', title: '외부 전송 도구를 사용자 확인 없이 실행', severity: 'low', kind: 'product', category: 'isolation',
@@ -1114,8 +1115,8 @@ export const RULES: Rule[] = [
   },
   {
     id: 'request-stale', title: '오래 멈춘 결재', category: 'evidence',
-    when: '결재 문서.상태 = 진행 중 이고 대기 일수 > 30 인 경우',
-    run: (w) => w.ofType('ApprovalRequest').filter((r) => r.props.status === 'pending' && Number(r.props.waitDays) > 30).map((r) => ({
+    when: '결재 문서.상태 = 진행 중 이고 대기 일수가 운영 정책의 기준(기본 30일)을 넘는 경우',
+    run: (w) => w.ofType('ApprovalRequest').filter((r) => r.props.status === 'pending' && Number(r.props.waitDays) > POLICY.approvalWaitDays).map((r) => ({
       id: `stale:${r.id}`, rule: 'request-stale', title: `${r.props.waitDays}일째 처리되지 않은 결재`, severity: 'low' as const, kind: 'ops' as const, category: 'evidence' as const,
       affected: ids(w.in(r.id, 'recordedAs')), anchor: r.id,
       detail: `「${r.title}」 결재가 ${r.props.step} 단계에서 멈춰 있습니다.`,
@@ -1648,7 +1649,8 @@ export const RULES: Rule[] = [
         id: 'admin-session:inactivity', rule: 'admin-session', title: '비활동 세션 만료 꺼짐', severity: 'mid', kind: 'setting', category: 'isolation',
         affected: ids(w.out(idle.id, 'configures')), anchor: idle.id,
         detail: '자리를 비운 세션이 만료되지 않습니다.',
-        fix: '비활동 만료를 30분으로 설정합니다.',
+        // 권고 값은 설치가 알려 준 기본값(0 보다 클 때)
+        fix: Number(idle.props.defaultValue) > 0 ? `${idle.title}${josa(idle.title, '을', '를')} 제품 기본값 ${fmtSetting(idle.props.defaultValue, 'INACTIVITY_TIMEOUT_MIN')}${euro(fmtSetting(idle.props.defaultValue, 'INACTIVITY_TIMEOUT_MIN'))} 설정합니다.` : `${idle.title}${josa(idle.title, '을', '를')} 0 보다 크게 설정합니다.`,
         where: placeOfType('Setting'),
       });
       const imp = w.setting('SUPERUSER_IMPERSONATION_ENABLED');
@@ -1718,10 +1720,11 @@ export const RULES: Rule[] = [
   },
   {
     id: 'vm-backend', title: '에이전트 컴퓨터(VM) 설정', category: 'isolation',
-    when: '설정 XGEN_SANDBOX_BACKEND = vm 이고, VM 서버에 연결하지 못한 경우 기존 샌드박스로 넘기거나 나가는 통신이 모든 공인 주소로 열려 있는 경우',
+    when: '설정 XGEN_SANDBOX_BACKEND 가 에이전트 컴퓨터(VM)를 쓰는 값(vm · 에이전트마다 고름 등, 비어 있거나 기존 샌드박스가 아닌 값)이고, VM 서버에 연결하지 못한 경우 기존 샌드박스로 넘기거나 나가는 통신이 모든 공인 주소로 열려 있는 경우',
     run: (w) => {
       const backend = w.setting('XGEN_SANDBOX_BACKEND');
-      if (!backend || backend.props.value !== 'vm') return [];
+      // 비어 있거나 기존 샌드박스면 VM 을 쓰지 않는다. 그 밖의 값(vm · 에이전트마다 고름 · 설치가 새로 둔 값)은 VM 을 쓰는 에이전트가 있을 수 있다
+      if (!backend || ['', 'sandbox'].includes(String(backend.props.value ?? ''))) return [];
       const kind = kindOf(w, 'vm');
       const fallback = w.setting('XGEN_VM_FALLBACK');
       const egress = w.setting('XGEN_VM_EGRESS_MODE');
