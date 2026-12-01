@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import { GROUPS, OBJECT_TYPES, OT, TYPE_ALIASES, fmtValue, type Group } from '../model/schema';
 import { CATEGORY_LABEL, RULES, SEVERITY_LABEL, type Category, type Finding } from '../model/rules';
 import { ask, examples, searchObjects, type Answer, type AnswerRow } from '../model/search';
-import { agentGaps } from '../model/lineage';
+import { itemGaps } from '../model/lineage';
 import type { Ontology } from '../useOntology';
 import { DecideBar, OpButton, opLabel } from './ManageKit';
 import { fieldsOf, initialValues, opById, opGroups, opsFor, optionsFor, ownerOf, presetFor, type OpDef, type RunResult, type Values } from '../model/manage';
@@ -357,7 +357,7 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
     });
   };
 
-  const selGaps = (): Finding[] => (!sel ? [] : sel.type === 'Agent' ? agentGaps(w, findings, sel.id) : findings.filter((f) => f.affected.includes(sel.id) || f.anchor === sel.id));
+  const selGaps = (): Finding[] => (!sel ? [] : itemGaps(w, findings, sel.id));
   const postGaps = (q: string) => {
     if (!sel) return;
     const scope = new Set([sel.id, ...w.out(sel.id).map((x) => x.id), ...w.in(sel.id).map((x) => x.id)]);

@@ -8,7 +8,7 @@ import '@xyflow/react/dist/style.css';
 import { OT, fmtValue } from '../model/schema';
 import { KIND_LABEL, SEVERITY_LABEL } from '../model/rules';
 import { RESULT_LABEL } from '../model/toolJudge';
-import { COL_TITLE, agentGaps, agentsFor, buildLineage, componentsOf, modelOf, pathTo, type LNode } from '../model/lineage';
+import { COL_TITLE, agentGaps, agentsFor, itemGaps, buildLineage, componentsOf, modelOf, pathTo, type LNode } from '../model/lineage';
 import { deskHash, touched } from '../model/manage';
 import { runners, judge } from '../model/toolJudge';
 import type { Ontology } from '../useOntology';
@@ -169,7 +169,7 @@ function Inner({ ont, selected, onSelect, focus, root, onRoot, hubFocus, onHubFo
       const o = w.get(n.objId!)!;
       const t = OT[o.type];
       const s = summaries.get(o.id);
-      const flagged = n.col === 3 ? (n.gapCount ?? 0) : findings.filter((f) => f.affected.includes(o.id) || f.anchor === o.id).length;
+      const flagged = n.col === 3 ? (n.gapCount ?? 0) : itemGaps(w, findings, o.id).length;
       const chips = [...(s?.chips ?? []).filter((c) => !c.text.startsWith('공백'))];
       if (n.judge) chips.push({ text: `도구 권한 ${RESULT_LABEL[n.judge.result]}`, tone: n.judge.result === 'pass' ? 'ok' : n.judge.result === 'blocked' ? 'bad' : n.judge.result === 'violation' ? 'warn' : 'muted' });
       if (o.type === 'Agent' && !expanded.has(o.id)) {

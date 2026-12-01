@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { OBJECT_TYPES, OT, ancestors, fmtValue } from '../model/schema';
 import { TREES } from '../model/trees';
+import { itemGaps } from '../model/lineage';
 import { Panel } from '../ui/Panel';
 import { TreeView } from '../ui/TreeView';
 import type { Ontology } from '../useOntology';
@@ -64,7 +65,7 @@ export function DataPage({ ont, selected, onSelect }: { ont: Ontology; selected:
               <tbody>
                 {rows.map((o) => {
                   const n = w.links.filter((l) => l.from === o.id || l.to === o.id).length;
-                  const f = findings.filter((x) => x.affected.includes(o.id) || x.anchor === o.id).length;
+                  const f = itemGaps(w, findings, o.id).length;
                   return (
                     <tr key={o.id} className={`clickable ${selected === o.id ? 'row-on' : ''}`} onClick={() => onSelect(o.id)}>
                       <td><b>{o.title}</b><div className="mono muted sm">{o.id}</div></td>

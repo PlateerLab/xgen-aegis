@@ -13,7 +13,7 @@ import type { Ontology } from '../useOntology';
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { RESULT_LABEL, judge, judgeDeploy, runners } from '../model/toolJudge';
 import { TOKEN_RESULT_LABEL, judgeToken, membersOf, personQuota, usedTokens, type TokenResult, type TokenRoute } from '../model/tokenJudge';
-import { agentGaps, kindInstances, modelOf, resourcesOf } from '../model/lineage';
+import { itemGaps, kindInstances, modelOf, resourcesOf } from '../model/lineage';
 import { ChangeRow, DecideBar, OpBar, OpButton, ProductRef, StateChip, decisionsFor } from './ManageKit';
 import { ResizeHandle, useWidth } from './resize';
 
@@ -113,7 +113,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
   // 사용자별 관리 화면에서 그 사용자 자신을 보는 중이면 다시 그 화면으로 가는 버튼을 내지 않는다
   const toDesk = o.type === 'Person' && actor !== id;
   const SEV = { high: 0, mid: 1, low: 2 } as const;
-  const mine: Finding[] = (o.type === 'Agent' ? agentGaps(w, findings, id) : findings.filter((f) => f.affected.includes(id) || f.anchor === id)).slice().sort((a, b) => SEV[a.severity] - SEV[b.severity]);
+  const mine: Finding[] = itemGaps(w, findings, id).slice().sort((a, b) => SEV[a.severity] - SEV[b.severity]);
   const gapHead = o.type === 'Agent' ? '통제 공백(구성 포함)' : o.type === 'Person' ? '관련 통제 공백' : WIDE_GAP_TYPES.includes(o.type) ? '통제 공백(전체 Geny)' : '통제 공백';
   const outs = w.outLinks(id);
   const ins = w.inLinks(id);

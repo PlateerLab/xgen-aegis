@@ -54,7 +54,7 @@ const objects: Obj[] = [
   o('jact-deploy', 'ApprovalAction', '에이전트 배포', { key: 'agent.deploy', exists: true, required: true, lineLocked: true }),
   o('jact-redeploy', 'ApprovalAction', '에이전트 재배포', { key: 'agent.redeploy', exists: true, required: true, lineLocked: true }),
   o('jact-dbwrite', 'ApprovalAction', 'DB 쓰기', { key: 'db.write', exists: true, required: true, lineLocked: true }),
-  o('jact-api', 'ApprovalAction', 'API 도구 등록', { key: 'api.register', exists: false, required: false, lineLocked: false }),
+  o('jact-api', 'ApprovalAction', 'API 도구 등록', { key: 'api.register', exists: false }),
   o('jline-deploy', 'ApprovalLine', '배포 승인(2단계)', { order: '시스템 관리자 → 거버넌스 담당', approverType: 'role', external: false }),
   o('jline-batch', 'ApprovalLine', 'DB 쓰기 배치 승인', { order: '시스템 관리자', approverType: 'role', external: false }),
   o('jform-deploy', 'ApprovalForm', '배포 승인 요청', { steps: '요청 사유 → 관리자 승인 → 거버넌스 승인', hasEvaluation: false }),

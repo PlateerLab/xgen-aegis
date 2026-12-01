@@ -8,6 +8,7 @@ import { ChatPanel, type ChatCommand, type ChatFocus, type ChatIntent } from '..
 import { ResizeHandle, useWidth } from '../ui/resize';
 import { ManageScreen, orderTypes, screenFor, type ScreenOpen, type ScreenReq } from '../ui/ManageScreen';
 import type { RunResult } from '../model/manage';
+import { itemGaps } from '../model/lineage';
 import '../ui/orbit.css';
 import { Explorer, RootList } from '../ui/Explorer';
 import { GROUP_COLOR, buildView, bundleTypes } from '../ui/graphData';
@@ -119,7 +120,7 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
   const gnodes: GNode[] = useMemo(() => visible.map((o) => {
     const t = OT[o.type];
     const s = summaries.get(o.id)!;
-    const flagged = findings.filter((f) => f.affected.includes(o.id) || f.anchor === o.id).length;
+    const flagged = itemGaps(w, findings, o.id).length;
     return { id: o.id, type: o.type, title: o.title, sub: s.sub, tone: s.tone, chips: s.chips, flagged, card: o.type === 'Agent', badge: t.badge, color: t.color, typeLabel: t.label };
   }), [visible, summaries, findings]);
 

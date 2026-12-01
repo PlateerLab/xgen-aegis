@@ -3,6 +3,7 @@
 import { fmtMB, fmtSetting, fmtTokens, fmtValue, usageState } from './schema';
 import type { Finding } from './rules';
 import type { Obj, World } from './world';
+import { itemGaps } from './lineage';
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'muted' | 'info';
 
@@ -149,7 +150,7 @@ export function summarize(o: Obj, w: World, findings: Finding[]): Summary {
     case 'ToolException': sub = `${fmtValue('ToolException', 'status', p.status)} · ${p.version ?? ''} · ~${p.until ?? ''}`; tone = p.status === 'active' ? 'info' : p.status === 'version_changed' ? 'warn' : 'muted'; break;
     case 'ToolDecision': sub = typeof p.policyChanges === 'number' ? `설정 변경 ${p.policyChanges}건` : `통과 ${p.pass} · 위반 ${p.violation} · 막힘 ${p.blocked}`; break;
   }
-  const hits = findings.filter((f) => f.affected.includes(o.id) || f.anchor === o.id).length;
+  const hits = itemGaps(w, findings, o.id).length;
   if (hits && o.type === 'Agent') chips.push({ text: `공백 ${hits}`, tone: 'bad' });
   return { sub, tone, chips };
 }

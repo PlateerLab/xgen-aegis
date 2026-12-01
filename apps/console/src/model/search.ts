@@ -4,7 +4,7 @@
 import { LINK_TYPES, LT, OBJECT_TYPES, OT, TYPE_ALIASES, fmtMB, fmtTokens, fmtValue, usageState, type UsageState } from './schema';
 import type { Finding } from './rules';
 import { summarize } from './describe';
-import { agentGaps, agentsFor, resourcesOf } from './lineage';
+import { agentsFor, itemGaps, resourcesOf } from './lineage';
 import { runners } from './toolJudge';
 import { coverage } from './tokenJudge';
 import type { Link, Obj, World } from './world';
@@ -152,7 +152,7 @@ function ctxOf(w: World, findings: Finding[]): Ctx {
 function gapsOf(c: Ctx, id: string): Finding[] {
   let fs = c.gapMemo.get(id);
   if (!fs) {
-    fs = c.w.get(id)?.type === 'Agent' ? agentGaps(c.w, c.findings, id) : c.findings.filter((f) => f.affected.includes(id) || f.anchor === id);
+    fs = itemGaps(c.w, c.findings, id);
     c.gapMemo.set(id, fs);
   }
   return fs;
@@ -362,10 +362,10 @@ const FILTERS: Filter[] = [
     on: { Agent: (_c, o) => secrets(o.props.plainSecrets), Workload: (_c, o) => secrets(o.props.secretKeys), AuthKey: (_c, o) => o.props.storage === 'plain' || o.props.storage === 'env' },
   },
   {
-    id: 'notRequired', re: /결재(가)?필수(가)?아닌|결재필수아님|필수(가)?(아닌|아님)|결재(를)?(안하는|하지않는)/, stems: ['필수'], neg: true,
-    phrase: () => '결재 필수가 아닌', on: { ApprovalAction: (_c, o) => o.props.required !== true },
+    // 「결재 필수가 아닌 · 꺼진 · 인」은 스키마의 예/아니요 속성(결재 필수)으로 읽는다(PROP_FILTERS). 여기는 속성 이름이 없는 꼴만
+    id: 'notRequired', re: /결재(를)?(안하는|하지않는|안받는|받지않는)/, stems: ['필수'], neg: true,
+    phrase: () => '결재 필수가 아닌', on: { ApprovalAction: (_c, o) => o.props.required === false },
   },
-  { id: 'required', re: /결재(가)?필수인?|필수인/, phrase: () => '결재 필수인', on: { ApprovalAction: (_c, o) => o.props.required === true }, stems: ['필수'] },
   {
     id: 'notInProduct', re: /제품에(없는|없음)|기능(이)?없는/, phrase: () => '제품에 없는', stems: ['제품에'], neg: true,
     on: { ApprovalAction: (_c, o) => o.props.exists === false, Setting: (_c, o) => o.props.exists === false, ControlPolicy: (_c, o) => o.props.exists === false },
@@ -457,6 +457,8 @@ const escRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // 관계 말로 끝나는 이름(「사용」)만 관계 말과 겹친다고 본다(「사용자 PC」 · 「사용 중」은 읽는다). 「모든 · 전체」로 시작하는 이름은 질문의 군말과 헷갈려 뺀다
 const clash = (word: string) => TYPE_WORDS.has(word) || STOP.has(word) || VERBS.some(([re]) => new RegExp(`(?:${re.source})$`).test(word))
   || [...STOP].some((x) => x.length >= 2 && word.startsWith(x));
+/** 바꿀 값 뒤의 말(「~로 바꿔줘 · 켜 줘 · 설정해」) */
+const GOAL_TAIL = /^(?:으로|로)(?:바꿔|바꾸어|바꾸|변경해|변경|설정해|설정|돌려|만들어|만들|켜|꺼|해)(?:줘|주세요|줄래|주라|라|요)?/;
 const NOT_TAIL = '(?:이|가|을|를)?(아닌|아님|없는|안된|안되는|안돼있는|안되어있는|안한|안하는|꺼진|꺼져있는|되지않은|되지않는|하지않은|하지않는|미적용|안걸린)';
 const YES_TAIL = '(?:인|된|되는|중인|있는|걸린|켜진|켜져있는|적용된|하는|한)';
 
@@ -578,6 +580,8 @@ function tokenize(c: Ctx, q: string): Tok[] {
     }
   };
   const alnum = (ch: string | undefined) => !!ch && /[a-z0-9]/.test(ch);
+  // 「결재 필수로 바꿔줘」처럼 조건 말 바로 뒤에 「(으)로 바꾸다 · 켜다 …」가 오면 그 말은 바꿀 값이다: 그 자리를 조건으로 읽지 않고 비워 둔다
+  const goal = (end: number) => GOAL_TAIL.exec(q.slice(end))?.[0].length ?? 0;
 
   // 1. 이름(긴 이름부터). 두 글자 이름은 질문 전체와 같을 때만, 영문 · 숫자 끝은 단어 경계에서만 읽는다
   c.names.forEach((e) => {
@@ -610,7 +614,7 @@ function tokenize(c: Ctx, q: string): Tok[] {
   // 3. 조건
   // 조건 끝 글자가 뒤 종류 말의 첫 글자이면(「비활성인증 토큰」의 「인」) 조건은 그 앞에서 끊는다
   const cut = (at: number, end: number) => { for (let i = at + 1; i < end; i++) if (TYPE_TABLE.some(({ word }) => q.startsWith(word, i) && i + word.length > end)) return i; return end; };
-  FILTERS.forEach((f) => scan(f.re, (m, at, end) => ({ k: 'filter', at, end: cut(at, end), f, m })));
+  FILTERS.forEach((f) => scan(f.re, (m, at, end) => { const g = goal(end); if (g) { take(at, end + g); return null; } return { k: 'filter', at, end: cut(at, end), f, m }; }));
   // 4. 타입 말(긴 말부터)
   TYPE_TABLE.forEach(({ word, type, owner }) => {
     for (let at = q.indexOf(word); at >= 0; at = q.indexOf(word, at + 1)) {
@@ -643,6 +647,8 @@ function tokenize(c: Ctx, q: string): Tok[] {
       let open = true;
       for (let i = at; i < end; i++) if (used[i] && !inner.some((t) => i >= t.at && i < t.end)) open = false;
       if (!fits || !open) continue;
+      const gl = goal(end);
+      if (gl) { take(at, end + gl); continue; }
       inner.forEach((t) => toks.splice(toks.indexOf(t), 1));
       take(at, end);
       toks.push({ k: 'filter', at, end, f, m });

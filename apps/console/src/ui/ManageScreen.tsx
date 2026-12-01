@@ -7,6 +7,7 @@ import { OT, fmtValue } from '../model/schema';
 import { OPS, opsFor, type RunResult, type Values } from '../model/manage';
 import type { Ontology } from '../useOntology';
 import type { Menu } from '../model/world';
+import { itemGaps } from '../model/lineage';
 import { DecideBar, OpBar, OpButton } from './ManageKit';
 import './chat.css';
 
@@ -77,11 +78,8 @@ export function ManageScreen({ ont, req, onClose, onSelect, onDetail, onDone }: 
     const said = req.result?.hint ? filled.filter((p) => p.label.length >= 2 && req.result!.hint!.includes(p.label)) : [];
     return [...said, ...filled.filter((p) => !said.includes(p))].slice(0, COLS);
   }, [t, w, type, req.result]);
-  const gapsOf = useMemo(() => {
-    const n = new Map<string, number>();
-    ont.findings.forEach((f) => { new Set([...f.affected, ...(f.anchor ? [f.anchor] : [])]).forEach((x) => n.set(x, (n.get(x) ?? 0) + 1)); });
-    return n;
-  }, [ont.findings]);
+  // 답과 같은 수(에이전트는 그 구성의 통제 공백까지)
+  const gapsOf = useMemo(() => new Map((type ? w.ofType(type) : []).map((o) => [o.id, itemGaps(w, ont.findings, o.id).length])), [w, type, ont.findings]);
   const rows = useMemo(() => {
     const all = (type ? w.ofType(type) : []).filter((o) => (scope === 'all' || inResult.has(o.id) || o.id === req.focus) &&(!q.trim() || o.title.toLowerCase().includes(q.trim().toLowerCase())));
     // 대상 줄을 맨 위에, 그다음 답이 가리킨 줄, 통제 공백 많은 순

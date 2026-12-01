@@ -66,6 +66,9 @@ const qwenAgent = agentsUsing([model('qwen3.8-27b').id]).sort((a, b) => ko(a.tit
 const ownerOfMany = ofType('Person').map((p) => ({ p, n: out(p.id, 'owns').filter((x) => typeOf(x) === 'Agent').length })).sort((a, b) => b.n - a.n)[0].p;
 const someAgent = agents.find((a) => a.title === '만기관리 Agent') ?? agents[0];
 const role = ofType('Role').find((r) => inn(r.id, 'hasRole').length > 0);
+// 사용자는 설치마다 다르고 이름은 가명이다: 데이터에서 고른다(실행한 에이전트가 가장 많은 사람, 연결이 있는 다른 사람)
+const runner = ofType('Person').map((p) => ({ p, n: out(p.id, 'ran').length })).sort((a, b) => b.n - a.n || ko(a.p.title, b.p.title))[0].p;
+const linked = ofType('Person').filter((p) => p.id !== runner.id && out(p.id).length + inn(p.id).length > 0).sort((a, b) => ko(a.title, b.title))[0];
 const outsideNode = ofType('InfraNode').find((n) => n.props.scope === 'outside' && inn(n.id, 'hostedBy').length > 0);
 
 const CASES = [
@@ -80,10 +83,10 @@ const CASES = [
   { q: 'MCP 서버를 쓰지 않는 에이전트', want: agents.filter((a) => !out(a.id, 'uses').some((x) => typeOf(x) === 'McpServer')) },
   { q: 'API 도구 사용 에이전트', want: agents.filter((a) => out(a.id, 'uses').some((x) => typeOf(x) === 'ApiTool')) },
   // 사용자 · 역할
-  { q: '사용자 #51 이 실행한 에이전트', want: out('u-51', 'ran') },
+  { q: `${runner.title} 이 실행한 에이전트`, want: out(runner.id, 'ran') },
   { q: `${ownerOfMany.title}이 소유한 에이전트`, want: out(ownerOfMany.id, 'owns').filter((x) => typeOf(x) === 'Agent') },
-  { q: '사용자 #51 의 에이전트', want: L.agentsFor(w, 'u-51').map((x) => x.id) },
-  { q: '사용자 #183', want: uniq([...out('u-183'), ...inn('u-183')]), seedOnly: true },
+  { q: `${runner.title} 의 에이전트`, want: L.agentsFor(w, runner.id).map((x) => x.id) },
+  { q: linked.title, want: uniq([...out(linked.id), ...inn(linked.id)]), seedOnly: true },
   { q: `${role.title} 의 사용자`, want: inn(role.id, 'hasRole') },
   { q: `${someAgent.title} 를 실행한 사용자`, want: inn(someAgent.id, 'ran').filter((x) => typeOf(x) === 'Person') },
   { q: `${someAgent.title} 의 소유자`, want: inn(someAgent.id, 'owns') },
@@ -101,7 +104,9 @@ const CASES = [
   { q: '토큰 한도 정책 밖 사용자', want: T.coverage(w).uncovered },
   { q: '슈퍼유저 사용자 몇 명', want: ofType('Person').filter((p) => p.props.isSuperuser === true) },
   { q: '비활성 사용자', want: ofType('Person').filter((p) => p.props.status === 'inactive') },
-  { q: '결재 필수 아닌 결재 대상 행위', want: ofType('ApprovalAction').filter((x) => x.props.required !== true) },
+  // 결재 필수 스위치가 있는(제품에 있는) 행위 가운데 꺼진 것. 제품에 없는 행위는 스위치가 없어 어느 쪽에도 넣지 않는다
+  { q: '결재 필수 아닌 결재 대상 행위', want: ofType('ApprovalAction').filter((x) => x.props.exists !== false && x.props.required === false) },
+  { q: '결재 필수가 꺼진 결재 대상 행위 결재 필수로 바꿔줘', want: ofType('ApprovalAction').filter((x) => x.props.exists !== false && x.props.required === false) },
   { q: '네트워크 정책 없는 워크로드', want: ofType('Workload').filter((x) => inn(x.id, 'protects').length === 0) },
   { q: '클러스터 밖 서빙', want: ofType('ModelServing').filter((x) => ['third-party', 'company-public'].includes(x.props.location)) },
   // 집계

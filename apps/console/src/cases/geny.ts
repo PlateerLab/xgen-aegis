@@ -638,7 +638,7 @@ const AUTH_KEYS: Obj[] = [
 ];
 
 // ── 플랫폼 사실: 제품에 없는 결재 대상 행위(자원 · 토큰 · 모델 · 공유 · 반입) ──
-const missingAct = (id: string, title: string, actKey: string) => o(id, 'ApprovalAction', title, { key: actKey, exists: false, required: false, lineLocked: false });
+const missingAct = (id: string, title: string, actKey: string) => o(id, 'ApprovalAction', title, { key: actKey, exists: false });
 const RESOURCE_ACTIONS: Obj[] = [
   missingAct('act-res-policy', '자원 기본 한도 변경', 'resource.policy'),
   missingAct('act-res-purge', '자원 삭제 · 초기화', 'resource.purge'),
@@ -924,15 +924,15 @@ const objects: Obj[] = [
   o('act-app-share', 'ApprovalAction', '앱 공유', { key: 'app.share', exists: true, required: false, lineLocked: false }),
   o('act-app-api', 'ApprovalAction', '앱 API 배포', { key: 'app.api_deploy', exists: true, required: false, lineLocked: false }),
   o('act-app-apire', 'ApprovalAction', '앱 API 재배포', { key: 'app.api_redeploy', exists: true, required: true, lineLocked: false }),
-  o('act-mcp', 'ApprovalAction', 'MCP 연결', { key: 'mcp.connect', exists: false, required: false, lineLocked: false }),
-  o('act-api', 'ApprovalAction', 'API 도구 등록', { key: 'api.register', exists: false, required: false, lineLocked: false }),
-  o('act-toolex', 'ApprovalAction', '워크플로 예외 부여', { key: 'toolperm.exception', exists: false, required: false, lineLocked: false }),
-  o('act-toolperm', 'ApprovalAction', '도구 권한 완화', { key: 'toolperm.policy', exists: false, required: false, lineLocked: false }),
-  o('act-job-create', 'ApprovalAction', '예약 작업 등록', { key: 'job.create', exists: false, required: false, lineLocked: false }),
-  o('act-ssh', 'ApprovalAction', 'SSH 서버 등록', { key: 'ssh.register', exists: false, required: false, lineLocked: false }),
+  o('act-mcp', 'ApprovalAction', 'MCP 연결', { key: 'mcp.connect', exists: false }),
+  o('act-api', 'ApprovalAction', 'API 도구 등록', { key: 'api.register', exists: false }),
+  o('act-toolex', 'ApprovalAction', '워크플로 예외 부여', { key: 'toolperm.exception', exists: false }),
+  o('act-toolperm', 'ApprovalAction', '도구 권한 완화', { key: 'toolperm.policy', exists: false }),
+  o('act-job-create', 'ApprovalAction', '예약 작업 등록', { key: 'job.create', exists: false }),
+  o('act-ssh', 'ApprovalAction', 'SSH 서버 등록', { key: 'ssh.register', exists: false }),
   // 고정 · 복제는 결재 행위가 없다. 기준안은 원본 주인이 아닌 경우만 결재로 두므로 대상 링크(gatedBy)는 두지 않고 규칙 copy-owner-shift 가 본다
-  o('act-freeze', 'ApprovalAction', '에이전트 고정', { key: 'agent.freeze', exists: false, required: false, lineLocked: false }),
-  o('act-duplicate', 'ApprovalAction', '에이전트 복제', { key: 'agent.duplicate', exists: false, required: false, lineLocked: false }),
+  o('act-freeze', 'ApprovalAction', '에이전트 고정', { key: 'agent.freeze', exists: false }),
+  o('act-duplicate', 'ApprovalAction', '에이전트 복제', { key: 'agent.duplicate', exists: false }),
   // 자원 용량 변경은 제품에 있는 행위다(실데이터 아이디는 act-agent.resources)
   o('act-resources', 'ApprovalAction', '자원 용량 변경', { key: 'agent.resources', exists: true, required: false, lineLocked: false }),
   ...RESOURCE_ACTIONS,

@@ -58,6 +58,11 @@ export function modelOf(w: World, agentId: string): Obj | undefined {
   return w.out(agentId, 'uses').find((o) => o.type === 'LlmModel');
 }
 
+/** 항목의 통제 공백: 에이전트는 그 구성까지(agentGaps), 그 밖은 그 항목에 걸린 것. 답 · 관리 화면 창 · 상세 · 표가 모두 이 수를 쓴다. */
+export function itemGaps(w: World, findings: Finding[], id: string): Finding[] {
+  return w.get(id)?.type === 'Agent' ? agentGaps(w, findings, id) : findings.filter((f) => f.affected.includes(id) || f.anchor === id);
+}
+
 /** 이 Geny 의 자원(샌드박스 · 작업 공간 · 보관본 · 기억 순). */
 export function resourcesOf(w: World, agentId: string): Obj[] {
   const all = [...w.out(agentId, 'hasResource'), ...w.out(agentId, 'storesIn')];

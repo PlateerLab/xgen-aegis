@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { OT } from '../model/schema';
 import { buildTree, countNodes, type TreeDef, type TreeNode } from '../model/trees';
 import type { Ontology } from '../useOntology';
+import { itemGaps } from '../model/lineage';
 
 interface Props {
   ont: Ontology;
@@ -32,7 +33,7 @@ export function TreeView({ ont, def, selected, onSelect }: Props) {
     const sm = ont.summaries.get(n.obj.id);
     const hasKids = n.groups.length > 0;
     const isOpen = open.has(n.key);
-    const f = findings.filter((x) => x.affected.includes(n.obj.id) || x.anchor === n.obj.id).length;
+    const f = itemGaps(ont.world, findings, n.obj.id).length;
     return (
       <div key={n.key} className="tree-node">
         <div className={`tree-row ${selected === n.obj.id ? 'on' : ''}`} style={{ paddingLeft: 8 + n.depth * 22 }}>
