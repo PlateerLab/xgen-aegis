@@ -515,7 +515,8 @@ engine('화면 계약 조작이 그래프를 바꿈(live)', () => {
 });
 engine('설치가 준 설정 선택지 · 단위로 값 입력', () => {
   const w0 = m.buildOntology(G, null).world;
-  const o = w0.ofType('Setting').find((x) => x.props.exists !== false && !MG.opsFor(w0, x.id).some((d) => d.contract));
+  // 선택지가 아직 없는 설정(제품 사실이 값 이름표를 붙인 설정은 빼고)
+  const o = w0.ofType('Setting').find((x) => x.props.exists !== false && !(Array.isArray(x.props.optionValues) && x.props.optionValues.length) && !MG.opsFor(w0, x.id).some((d) => d.contract));
   const edits = [{ obj: o.id, prop: 'optionValues', value: ['a', 'b'] }, { obj: o.id, prop: 'optionLabels', value: ['가', '나'] }];
   const w = m.buildOntology(G, null, edits).world;
   const def = MG.opsFor(w, o.id).find((d) => d.sets === 'value');

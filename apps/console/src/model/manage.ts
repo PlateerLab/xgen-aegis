@@ -890,9 +890,8 @@ const RES_LIMIT: OpRef = { api: 'PUT /api/agentflow/{workflow_id}/resources/limi
 const TQ_EDIT: OpRef = { api: 'PATCH /api/admin/user-token/policy/{id}', via: 'admin' };
 
 // 도구 통제
-/** 제품 코드가 잠근 묶음(제품 규칙: 역할 설정 · 예외 · 상한 어느 것으로도 열 수 없다). 설치 데이터에는 잠김 여부만 있고 코드 고정 표시가 없어 둔다 */
-const CODE_LOCKED = ['pgmcp'];
-const codeLocked = (o?: Obj | null) => !!o && o.props.locked === true && CODE_LOCKED.includes(str(o.props.key));
+/** 코드에서 잠근 묶음: 설치 가지의 묶음 정의(또는 판을 확인한 제품 사실)가 잠근 것(데이터의 codeLocked) */
+const codeLocked = (o?: Obj | null) => !!o && o.props.locked === true && o.props.codeLocked === true;
 const lockedReason = (o: Obj) => (o.props.locked === true ? '잠긴 묶음' : null);
 const MODE_LABEL: Record<string, string> = { unset: '설정 안 함', observe: '기록만', enforce: '막기' };
 
