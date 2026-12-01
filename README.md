@@ -2,6 +2,8 @@
 
 **AI governance, management and control in one ontology, done by chat.**
 
+![XGEN Aegis: one installation's governance on one orbit graph, asked from the bar below](docs/images/graph.png)
+
 An AI platform spreads its governance over many admin screens: who may build and share agents, which models and tools they
 use, what needs approval, token limits, policies, and what is failing right now. Aegis plugs into the platform's admin
 console through one adapter and puts all of it into **one ontology**: users, roles, agents, models, tools, data, approval
@@ -57,6 +59,25 @@ flowchart LR
   M -- propose → approve --> A
   A -- call --> H
 ```
+
+## Screens
+
+The XGEN console (`apps/console`), shown with its built-in example data (`apps/console/src/cases/geny.ts`). The UI is in Korean.
+
+**Ask.** The answer card (top right) numbers what it found, the same numbers light up on the graph, and the console's own
+screen opens over the graph with just those rows and their actions.
+
+![An answer with the console's screen opened over the graph](docs/images/answer.png)
+
+**Find gaps.** Governance rules run over the ontology; each control gap has a severity and says how it closes (a setting, a
+product change, or an operations task).
+
+![Control gaps with severity and how each one closes](docs/images/gaps.png)
+
+**See the ontology.** Object types, their properties and where each value is read from, link types, actions, rules and
+integrity checks.
+
+![The schema: object types, properties and their sources](docs/images/schema.png)
 
 ## Try it
 
