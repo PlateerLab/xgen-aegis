@@ -5,7 +5,7 @@
 // 아이디는 원본의 키에서 만든다(사람 u-<id>, Geny wf-<workflow_id>, 결재 행위 act-<action_type>, Geny 별 자원 ws- · sbx- · snap- · mem-<workflow_id>, 토큰 한도 정책 tq-<id> …).
 // 그래서 다시 읽어도 같은 대상은 같은 아이디라, 두 번 읽은 결과를 비교하면 바뀐 것만 나온다(증분).
 
-import { BUNDLE_EFFECTS, CODE_FACT_LINKS, CODE_LOCKED_BUNDLES, DEPLOY_TEMPLATES, FACT_BASIS, GENY, PLATFORM_FACT_IDS, REC_MODEL_LIMIT, SETTING_TARGETS, fillDeploy, gateLinks } from '../cases/geny';
+import { ALWAYS_ON_FAMILIES, BUNDLE_EFFECTS, CODE_FACT_LINKS, CODE_LOCKED_BUNDLES, RESOURCE_GATES, DEPLOY_TEMPLATES, FACT_BASIS, GENY, PLATFORM_FACT_IDS, REC_MODEL_LIMIT, SETTING_TARGETS, fillDeploy, gateLinks } from '../cases/geny';
 import { buildBaseline, type OrgValues } from '../model/baseline';
 import { modelCapped } from '../model/rules';
 import { ACTION_TYPES, LT, NEAR_PCT, OT, fmtValue, registerPlaces, registerSettings, registerTypes, setPolicy, type DynamicType } from '../model/schema';
@@ -33,6 +33,8 @@ export interface AdminRaw {
   urls?: Record<string, string>;
   /** 그 설치가 돌리는 프론트 판의 화면 계약(tools/scan-screens.mjs). 관리 권한에 메뉴 이름 · 화면 유무를 붙인다 */
   screens?: J;
+  /** 그 설치가 돌리는 제품 판의 도구 묶음 정의(tools/scan-kinds.py: 노드 → 묶음, 기본 도구 패밀리 → 묶음, 잠금) */
+  kinds?: J;
   /** 수집 계정: 그 계정의 로그인이 울리는 알림 규칙은 장애 알림에서 뺀다 */
   collector?: { user_id?: string | number | null; loginAlertRules?: string[] };
 }
@@ -59,7 +61,8 @@ const CODE_FACT_IDS = [
   ...PLATFORM_FACT_IDS,
 ];
 
-// 워크플로 노드 → 도구 묶음: xgen-workflow service/tool_permission/kinds.py @ a3d799e5 와 같은 두 표(정확 id → 접두어 순서로 찾음)
+// 워크플로 노드 → 도구 묶음: xgen-workflow service/tool_permission/kinds.py @ a3d799e5 와 같은 두 표(정확 id → 접두어 순서로 찾음).
+// 설치의 제품 판을 읽은 묶음 정의(raw.kinds)가 없을 때, 제품 판을 확인한 경우에만 쓴다
 const KIND_EXACT: Record<string, string> = {
   'document_loaders/CollectionIndexer': 'rag_index',
   'mcp/brave_search_mcp': 'web', 'mcp/tavily_search_mcp': 'web', 'mcp/meta_search_mcp': 'web', 'mcp/naver_news_mcp': 'web', 'mcp/naver_datalab_mcp': 'web', 'mcp/epg_daum_mcp': 'web', 'mcp/epg_naver_mcp': 'web', 'mcp/product_search_mcp': 'web', 'mcp/WebAutomationMCP': 'web',
@@ -232,10 +235,16 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   });
 
   // 도구 묶음(제품의 14개)과 역할별 허용
+  // 묶음 정의: 설치가 돌리는 제품 판의 kinds.py 를 읽은 것(scan-kinds)이 먼저, 없으면 제품 사실 표(판을 확인한 경우만)
+  const kindDefs: J[] = Array.isArray(raw.kinds?.kinds) ? raw.kinds.kinds : [];
+  const nodeKind = (fn: string): string | undefined => (kindDefs.length
+    ? (kindDefs.find((k) => (k.nodeIds ?? []).includes(fn)) ?? kindDefs.find((k) => (k.nodePrefixes ?? []).some((p: string) => fn.startsWith(p))))?.id
+    : factsVerified ? kindOf(fn) : undefined);
+  const codeLocked = (id: string) => (kindDefs.length ? !!kindDefs.find((k) => k.id === id)?.locked : factsVerified && CODE_LOCKED_BUNDLES.includes(id));
   // 묶음의 성격(읽기 · 쓰기 · 외부 전송 · 실행 …)은 제품 코드 사실이다: 표에 있고 제품 판을 확인한 경우에만 싣고, 아니면 성격 모름으로 둔다
   (d.toolPermOverview?.kinds ?? []).forEach((k: J) => {
     const fx = factsVerified ? BUNDLE_EFFECTS[k.id] : undefined;
-    o(`tb-${k.id}`, 'ToolBundle', k.name, { key: k.id, locked: !!k.locked, hitl: false, effects: fx ?? [], ...(fx ? {} : { effectsUnknown: true }), rwSplit: false, ...(factsVerified && CODE_LOCKED_BUNDLES.includes(k.id) ? { codeLocked: true } : {}) });
+    o(`tb-${k.id}`, 'ToolBundle', k.name, { key: k.id, locked: !!k.locked, hitl: false, effects: fx ?? [], ...(fx ? {} : { effectsUnknown: true }), rwSplit: false, ...(codeLocked(k.id) ? { codeLocked: true } : {}) });
   });
   Object.values(tpRoles).forEach((r: J) => (r.policy?.kinds ?? []).forEach((k: string) => roleIdByName[r.name] && l('allows', roleIdByName[r.name], `tb-${k}`)));
 
@@ -329,7 +338,8 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // 모델: 정의의 모델 칸 · 한도 정책의 대상 모델 · 모델 사용 색인이 같은 (제공사, 모델 id)를 가리키면 같은 Object 다
   const llm = (rawProvider: unknown, modelId: string) => {
     const provider = providerOf(rawProvider);
-    return o(modelIdOf(provider, modelId), 'LlmModel', brand(`${provider} · ${modelId || '기본'}`), { provider, modelId, network: SELF_HOSTED.includes(provider) ? 'closed' : 'external' });
+    // 내부 · 외부는 모델 카탈로그(provider_info.kind)가 정한다(아래). 카탈로그에 없는 모델만 제품 사실(자체 호스팅 제공사)로, 제품 판을 확인한 경우에
+    return o(modelIdOf(provider, modelId), 'LlmModel', brand(`${provider} · ${modelId || '기본'}`), filled({ provider, modelId, network: factsVerified ? (SELF_HOSTED.includes(provider) ? 'closed' : 'external') : undefined }));
   };
   const metaOf = (a: J): J => { try { return (typeof a.metadata === 'string' ? JSON.parse(a.metadata) : a.metadata) ?? {}; } catch { return {}; } };
   // RSI 노드 id 는 agents/geny-rsi(wf basic_operations.py:113 · editor/geny/contract.py:31)
@@ -401,14 +411,15 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     if (provider) l('uses', id, llm(provider, model));
     // Geny 기본 도구(server_host.py:60-95 · user_pc.py:1-17): 셸 · 파일 쓰기, 시스템 패키지, 읽기, 도구 만들기, 예약 등록, 자기 설정 변경, 앱, 사용자 PC. 기억을 켰으면 기억 쓰기
     ['gt-fs', 'gt-pkg', 'gt-read', 'gt-forge', 'gt-job', 'gt-self', 'gt-app', 'gt-device'].forEach((t) => l('callsTool', id, t));
-    // 기본 웹 도구(WebFetch · WebSearch)는 설정으로 끄지 않으면 켜져 있고 웹 묶음으로 판정된다(builtin_tools.py:61-76 · tool_permission_wrap.py:73)
-    if (factsVerified && famOn('web')) l('callsTool', id, 'tb-web');
+    // 따로 준비할 것이 없는 기본 도구 패밀리(제품 사실, 웹)는 설정으로 끄지 않으면 켜져 있고, 그 패밀리가 든 묶음으로 판정된다(묶음 정의의 geny_families)
+    const famKinds = kindDefs.length ? kindDefs.filter((k) => (k.families ?? []).some((f: string) => ALWAYS_ON_FAMILIES.includes(f) && famOn(f))).map((k) => k.id) : factsVerified && famOn('web') ? ['web'] : [];
+    famKinds.forEach((k) => l('callsTool', id, `tb-${k}`));
     l('runsIn', id, 'sbx');
     if (truthy(gp.enable_memory)) { l('callsTool', id, 'gt-memory'); l('configures', 'set-memscope', id); }
     // 연결된 도구 노드 → 묶음 · 자원
     nodes.forEach((n) => {
       const fn = String(n.fn ?? '');
-      const kind = kindOf(fn);
+      const kind = nodeKind(fn);
       if (kind) l('callsTool', id, `tb-${kind}`);
       if (TOOL_OF_NODE[fn]) l('callsTool', id, TOOL_OF_NODE[fn]);
       const res = resOf(fn);
@@ -446,7 +457,8 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const limitRows = new Map<string, J>(((d.genyLimits?.items ?? []) as J[]).map((x) => [String(x.workflow_id), x]));
   const snapshots: J | undefined = d.genySnapshots && !d.genySnapshots.error ? d.genySnapshots : undefined;
   const snapRows = new Map<string, J>(((snapshots?.entries ?? []) as J[]).filter((x) => String(x.scope ?? 'workflow') === 'workflow').map((x) => [String(x.owner), x]));
-  const snapStore = ['minio', 'local'].includes(String(snapshots?.store)) ? String(snapshots?.store) : undefined;
+  // 저장소 종류는 설치가 알려 준 그대로(스키마 선택지에 없는 값은 원문으로 보이고 알림만 낸다)
+  const snapStore = snapshots?.store ? String(snapshots.store) : undefined;
   const defaultMB = (id: string) => int(objects.find((x) => x.id === id)?.props.value);
   (d.agents?.workflows ?? []).forEach((a: J) => {
     const wid = String(a.workflow_id);
@@ -496,7 +508,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     const platform = String(c.workflow_id) === '*';
     const at = String(c.created_at ?? '').slice(0, 10);
     const rc = o(`rc-${i + 1}`, 'ResourceChange', `한도 변경 #${i + 1}`, filled({
-      target, fromMB: toMB(c.from_bytes), toMB: toMB(c.to_bytes), source: ['owner', 'admin'].includes(String(c.source)) ? String(c.source) : undefined,
+      target, fromMB: toMB(c.from_bytes), toMB: toMB(c.to_bytes), source: c.source ? String(c.source) : undefined,
       platform, at: /^\d{4}-\d{2}-\d{2}$/.test(at) ? at : undefined,
     }));
     const inst = `${target === 'workspace' ? 'ws' : 'sbx'}-${c.workflow_id}`;
@@ -514,6 +526,8 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     o(pid, 'TokenQuotaPolicy', shownName(x.name, `정책 #${x.id} · ${fmtValue('TokenQuotaPolicy', 'targetType', x.target_type)}`), filled({
       targetType: x.target_type, period: x.period_type, scope: x.scope, deployScope, tokenLimit: int(x.token_limit), onExceed: x.action_on_exceed,
       active: !!x.is_active, origin: 'synced', poolUsed: x.target_type === 'role_total' ? int(m?.pool_used_tokens) : undefined,
+      // 대상 유형이 제품 사실(토큰 관리 뎁스)에 없으면 이 정책이 누구에게 닿는지 모른다: 한도 판정이 이 정책으로 결론 내지 않는다
+      unverified: depth ? undefined : true,
     }));
     if (depth) l('atDepth', pid, depth);
     if (x.target_type === 'role' || x.target_type === 'role_total') l('limits', pid, `r-${x.target_id}`);
@@ -751,7 +765,8 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const gateOf = new Map<string, { act: string; all: boolean }[]>();
   objects.filter((x) => x.type === 'ApprovalAction').forEach((a) => {
     const key = String(a.props.key);
-    const known = ACTION_TYPES.some((t) => t.key === key);
+    // 행위 표나 자원 종류 결재 연결(제품 사실)에 있는 행위는 대상을 안다(자원 종류 연결은 gateLinks 가 잇는다)
+    const known = ACTION_TYPES.some((t) => t.key === key) || RESOURCE_GATES.some(([, k]) => k === key);
     const learned = known ? null : learnedTarget(key);
     if (learned) a.props.targetFrom = `${OT[learned]?.label ?? learned}(행위 표에 없어 같은 ${key.split('.')[0]}. 행위들의 대상을 따름)`;
     (known ? targetsOf(key) : learned ? [learned] : []).forEach((t) => gateOf.set(t, [...(gateOf.get(t) ?? []), { act: a.id, all: !known }]));

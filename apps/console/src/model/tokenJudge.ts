@@ -77,7 +77,7 @@ const TURN_CALLS = { geny: { model: 5000, tool: 20000 }, other: { model: 200, to
 
 interface Pol { obj: Obj; target: TargetType; targetId: string | null; model: string | null; deployScope: string; limit: number; warn: boolean }
 type Coverage = { uncovered: string[]; warnOnly: string[]; covered: string[] };
-interface Ctx { active: Pol[]; valid: Pol[]; zero: Pol[]; usage: Map<string, Map<string, number>>; roles: Map<string, Set<string>>; coverage?: Coverage }
+interface Ctx { active: Pol[]; valid: Pol[]; zero: Pol[]; usage: Map<string, Map<string, number>>; roles: Map<string, Set<string>>; coverage?: Coverage; unknown: string[] }
 
 // World 는 바뀌지 않는 값이라 정책 · 사용량 색인과 coverage 결과를 World 마다 한 번만 만든다
 const CTX = new WeakMap<World, Ctx>();
@@ -96,7 +96,9 @@ function ctx(w: World): Ctx {
       limit: Number(p.props.tokenLimit),
       warn: p.props.onExceed === 'warn',
     }));
-  const c: Ctx = { active, valid: active.filter((p) => p.limit >= 1), zero: active.filter((p) => !(p.limit >= 1)), usage: new Map(), roles: new Map() };
+  // 대상 유형을 모르는 활성 정책(제품 사실에 없는 유형): 이 정책이 누구에게 닿는지 몰라 한도 판정이 결론 내지 못한다(규칙은 판정 못 함)
+  const unknown = w.objects.filter((p) => p.type === 'TokenQuotaPolicy' && p.props.active === true && (p.props.unverified === true || !GROUP_ORDER.includes(p.props.targetType as TargetType))).map((p) => p.id);
+  const c: Ctx = { active, valid: active.filter((p) => p.limit >= 1), zero: active.filter((p) => !(p.limit >= 1)), usage: new Map(), roles: new Map(), unknown };
   CTX.set(w, c);
   return c;
 }
@@ -157,6 +159,8 @@ export function governing(w: World, personId: string, modelId: string | null, de
 /** 모든 모델 층 기준으로 미배포 · 배포 두 상태를 모두 본다. 돌려준 배열은 World 마다 한 벌이라 고치지 않는다. */
 export function coverage(w: World): Coverage {
   const c = ctx(w);
+  c.unknown.forEach((id) => w.get(id)); // 읽기 추적: 모르는 정책을 본 규칙은 판정 못 함
+
   if (c.coverage) return c.coverage;
   const out: Coverage = { uncovered: [], warnOnly: [], covered: [] };
   if (w.ofType('TokenDepth').length) {
@@ -235,6 +239,7 @@ function turnOf(w: World, agent: Obj | undefined, model: Obj | undefined): Token
 /** personId 는 실행한 사용자(주인 할당량 경로는 null 이어도 된다). modelId 가 null 이면 모든 모델 층만 본다. */
 export function judgeToken(w: World, personId: string | null, agentId: string, modelId: string | null, route: TokenRoute = 'login'): TokenJudgement {
   const c = ctx(w);
+  c.unknown.forEach((id) => w.get(id));
   const fact = ROUTES[route];
   const agent = w.get(agentId);
   const owner = w.in(agentId, 'owns').find((p) => p.type === 'Person')?.id ?? null;

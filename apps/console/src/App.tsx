@@ -321,7 +321,10 @@ function AppInner() {
               </span>
             ) : null}
             <ChangeChip count={mg.changes.length} pending={pendingCount} stale={staleCount} open={changesOpen} onToggle={() => { setChangesOpen(!changesOpen); setLiveOpen(false); }} />
-            <button className="live-chip" onClick={() => { setLiveOpen(!liveOpen); setChangesOpen(false); }} title="변경 이력"><span className="live-dot" />동기화 {fmtTime((live as { checkedAt?: string }).checkedAt ?? live.readAt)}</button>
+            {/* 설치를 아직 읽지 않았으면(설치 데이터 없음) 보이는 것은 예시 조직이다: 그 설치의 것처럼 보이지 않게 머리 줄에 적는다 */}
+            {live.source === '예시'
+              ? <span className="live-chip" title="설치 데이터가 없어 제품 예시를 보입니다">예시 데이터 · 설치를 읽지 않음</span>
+              : <button className="live-chip" onClick={() => { setLiveOpen(!liveOpen); setChangesOpen(false); }} title="변경 이력"><span className="live-dot" />동기화 {fmtTime((live as { checkedAt?: string }).checkedAt ?? live.readAt)}</button>}
           </div>
         </header>
 

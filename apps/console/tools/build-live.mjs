@@ -125,6 +125,8 @@ if (screensDoc) {
   screensDoc.screens = screensDoc.screens.filter((x) => !notHere.includes(x));
   raw.screens = screensDoc;
 }
+// 그 설치가 돌리는 제품 판의 도구 묶음 정의(tools/scan-kinds.py). 없으면 어댑터가 제품 사실 표를 쓴다(판을 확인한 경우만)
+if (existsSync(sidePath('kinds.json'))) raw.kinds = JSON.parse(readFileSync(sidePath('kinds.json'), 'utf8'));
 let c = A.fromAdminApis(raw, { mask: true, agentName, personName });
 // 화면 목록(screen:*)이 다른 원본과 같은 경로이고 그 원본이 이미 항목을 만들면(그 원본을 빼면 항목이 사라지면) 그 화면 목록은 뺀다(같은 자원을 두 번 올리지 않는다).
 // 경로가 다르면(같은 자원 가족이라도 이력 · 보존 정책처럼 다른 자원) 남긴다. 사용자 글 칸은 동기화가 이미 버린다(sync-xgen trim_screen)
@@ -398,7 +400,8 @@ function screenMenus(screens) {
 // 미연결: 이번 판에 읽지 못한 원본 · 일부러 읽지 않은 원본과, 그래서 판정하지 못한 규칙
 const unread = { failed: Object.fromEntries(bad), quiet, rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread, ...(u.missing?.length ? { missing: u.missing } : {}) })) };
 // 설치 구조: 이 판이 읽은 프론트 판(가지 · 커밋, 어디서 정했는지)과 설치의 권한 자원 수, 이 설치에 없어 뺀 화면
-const structure = { front: screensDoc?.ref ?? null, head: screensDoc?.head ?? null, frontFrom: screensDoc?.refFrom ?? null, rights: envRes.size, notHere: notHere.map((x) => x.title) };
+const structure = { front: screensDoc?.ref ?? null, head: screensDoc?.head ?? null, frontFrom: screensDoc?.refFrom ?? null, rights: envRes.size, notHere: notHere.map((x) => x.title),
+  kinds: raw.kinds ? { ref: raw.kinds.ref, head: raw.kinds.head, from: raw.kinds.refFrom ?? null, count: raw.kinds.kinds.length } : null };
 const snap = { readAt: raw.readAt, checkedAt: raw.readAt, source: c.source, basis: c.basis, desc: c.desc, objects: c.objects, links: c.links, menus, structure, types: c.types ?? [], unread, ...(policy ? { policy } : {}), changes };
 if (same) snap.readAt = prev.readAt; // 데이터가 같으면 「바뀐 시각」은 그대로, 「확인한 시각」만 새로
 // 정합성 검사: 오류가 있으면 올리지 않는다

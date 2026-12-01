@@ -27,6 +27,8 @@ const l = (type: string, from: string, to: string, order?: number): Link => ({ t
 
 /** 도구 묶음의 성격(xgen-workflow service/tool_permission/kinds.py). */
 export const BUNDLE_EFFECTS: Record<string, string[]> = { rag: ['read'], rag_index: ['write'], db: ['read', 'database'], file: ['read', 'write'], web: ['read', 'write', 'outbound', 'http'], msg: ['outbound'], git: ['read', 'write', 'outbound'], work: ['read', 'write', 'outbound'], api: ['read', 'write', 'outbound', 'http'], mcp: ['read', 'write', 'outbound'], image: ['write'], workflow: ['execute'], ssh: ['execute', 'remote'], pgmcp: ['read', 'write', 'database'] };
+/** 따로 준비할 것 없이 켜져 있는 Geny 기본 도구 패밀리(제품 사실: builtin_tools.py 웹 도구). */
+export const ALWAYS_ON_FAMILIES: string[] = ['web'];
 /** 코드에서 잠근 묶음(역할 설정이나 워크플로 예외로 열 수 없다, 제품 사실). */
 export const CODE_LOCKED_BUNDLES: string[] = ['pgmcp'];
 
@@ -41,7 +43,7 @@ export const RESOURCE_GATES: [string, string][] = [
   ['rk-appshare', 'app.share'], ['rk-appapi', 'app.api_deploy'], ['rk-appapi', 'app.api_redeploy'],
   ['rk-appserver', 'app.server_deploy'], ['rk-appserver', 'app.server_redeploy'],
   ['rk-release', 'agent.deploy'], ['rk-release', 'agent.redeploy'], ['rk-agentshare', 'agent.share'],
-  ['rk-apitool', 'api.register'], ['rk-voicebot', 'agent.deploy'],
+  ['rk-apitool', 'api.register'], ['rk-voicebot', 'agent.deploy'], ['rk-vm', 'agent.computer_spec'], ['rk-vm', 'agent.network'],
 ];
 
 /** 운영 설정이 닿는 대상(설정 아이디, 대상 아이디). 이 파일의 links 와 어댑터가 함께 쓰고, 양끝이 있는 것만 잇는다. */
@@ -189,11 +191,11 @@ const RESOURCE_KINDS: Obj[] = [
     evidence: 'SBX app/core/settings.py:178-184 · app/runner/terminals.py:65-80 · WF controller/workflow/endpoints/geny_ide.py:26,51',
   }),
   rk('vm', 'sandbox', 'install', '에이전트 컴퓨터(VM)', 'setting', 'na', false, {
-    limit: '관리자 설정 XGEN_SANDBOX_BACKEND 가 vm 인 경우 에이전트가 자기 컴퓨터(VM)에서 실행됩니다. 네트워크(proxy · nat · none), 나가는 통신 정책(차단 · 부분 허용 · 전체 허용), 사용자당 항상 켜 두기 한도, 앱 서빙 위치를 설정으로 정합니다. 값이 비어 있으면 기존 샌드박스를 사용합니다.',
-    changeBy: '관리자 설정으로 변경합니다. 결재 대상이 아닙니다.',
-    records: '컴퓨터 생성 · 삭제 기록은 확인하지 못했습니다(읽는 코드가 develop 에 없습니다).',
+    limit: '관리자 설정 XGEN_SANDBOX_BACKEND 가 vm 이면 모든 에이전트가, 에이전트마다 고름이면 지정된 에이전트가 자기 컴퓨터(VM)에서 실행됩니다. 네트워크(proxy · nat · none), 나가는 통신 정책(차단 · 부분 허용 · 전체 허용), 사용자당 항상 켜 두기 한도, 앱 서빙 위치를 설정으로 정합니다. 값이 비어 있으면 기존 샌드박스를 사용합니다.',
+    changeBy: '관리자 설정으로 변경합니다. 주인이 사양 · 나가는 대상을 바꿔 달라는 요청이 결재를 거치는지는 결재 연결(설치의 결재 목록)을 봅니다.',
+    records: '컴퓨터 생성 · 삭제 기록은 확인하지 못했습니다.',
     onFail: 'VM 서버에 연결하지 못한 경우 기존 샌드박스로 넘겨 실행하고, 넘어간 턴은 작업 공간 원본만으로 실행합니다(XGEN_VM_FALLBACK 을 off 로 두면 실패로 알립니다). 나가는 통신 정책이 차단 · 부분 허용인 에이전트는 넘기지 않습니다.',
-    evidence: 'CORE config/sub_config/geny_vm_config.py:28-270 · WF 브랜치 feat/vm-sandbox-backend(develop 에 없음)',
+    evidence: 'CORE config/sub_config/geny_vm_config.py:28-270',
   }),
 
   // 저장 · 기억
