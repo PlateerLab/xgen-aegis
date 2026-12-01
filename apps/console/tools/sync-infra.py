@@ -5,12 +5,14 @@
 
 읽는 길은 셋이고 되는 만큼 쓴다.
   ssh      이 머신 → 점프호스트 → 노드(설치 파일 ssh.jump · ssh.host). kubectl get · top · version 과 호스트 읽기 명령(nvidia-smi · df · free …)만.
-           점프호스트에서 200 의 22 번이 열리지 않으면 로그인 시도 없이 건너뛴다. 호스트 키는 known_hosts 와 같아야 한다.
+           점프호스트에서 노드의 22 번이 열리지 않으면 로그인 시도 없이 건너뛴다. 호스트 키는 known_hosts 와 같아야 한다.
   argocd   그 설치의 ArgoCD REST API. 저장한 토큰이 살아 있으면 로그인하지 않고(<원본 폴더>/argocd-session.json), 거부되면 로그인 1회 뒤 GET 만. ArgoCD 앱이 관리하는 자원의 live manifest 와 파드.
-           ssh 가 됐으면 건너뛴다(kubectl 이 더 넓게 본다). ArgoCD 밖 자원(xgen-system 등)은 이 길로 보이지 않는다.
-  product  그 설치의 XGEN 관리 API. 로그인 1회 뒤 GET 만. 노드 CPU · 메모리 · 디스크, GPU, xgen-model 이 올린 모델, 샌드박스 워커, 모델 주소 설정.
+           ssh 가 됐으면 건너뛴다(kubectl 이 더 넓게 본다). ArgoCD 밖 자원(데이터 서비스가 도는 플랫폼 네임스페이스 등)은 이 길로 보이지 않는다.
+  product  그 설치의 XGEN 관리 API. 로그인 1회 뒤 GET 만. 노드 CPU · 메모리 · 디스크, GPU, 제품 모델 서버가 올린 모델, 샌드박스 워커, 모델 주소 설정.
 
 주소 · 자격을 찾는 곳 · 네임스페이스 · 회사 도메인은 설치 파일에서 읽는다(tools/install.py). 자격은 출력 · 저장하지 않는다. 인증이 한 번 거절되면 그 길은 다시 시도하지 않는다.
+모델 서빙 · 데이터 서비스 · 샌드박스 러너는 이름으로 찾지 않고 설치가 말하는 것(제품 설정 · 상태 보고 · 샌드박스 응답의 주소와 파드)으로 찾는다.
+서빙 주소를 읽는 서비스는 그 설치의 이미지가 말하는 가지의 서비스 저장소 코드에서 찾는다(AEGIS_REPOS 또는 설치 파일 repos).
 비밀값은 남기지 않는다: Secret 은 이름 · 종류 · 키 이름만, ConfigMap · env · 제품 설정은 이름이 비밀값 낱말을 품으면 값 대신 "<set>".
 읽지 못한 것은 meta.missing 에 이유와 함께 적는다(0 이나 빈 목록과 구분).
 """
@@ -20,6 +22,7 @@ import ipaddress
 import json
 import re
 import ssl
+import subprocess
 import sys
 import time
 import urllib.error
@@ -36,7 +39,8 @@ HOST_IP = (install.ssh_target(INSTALL, "host") or (None, None))[0]
 ARGOCD = (INSTALL.get("argocd") or "").rstrip("/")
 PRODUCT = INSTALL["product"].rstrip("/")
 NS = INSTALL.get("namespaces") or {}
-PRODUCT_NS, PLATFORM_NS = NS.get("product", "xgen"), NS.get("platform", "xgen-system")
+# 설치 파일에 적힌 네임스페이스만 쓴다. 없으면 개발 설치의 이름으로 채우지 않는다(kubectl 은 전체 네임스페이스를 읽고, 플랫폼 네임스페이스는 데이터 서비스 주소에서 찾는다)
+PRODUCT_NS, PLATFORM_NS = NS.get("product"), NS.get("platform")
 COMPANY_DOMAINS = tuple(INSTALL.get("companyDomains") or [])
 CTX = ssl.create_default_context()
 meta = {"commands": [], "missing": [], "routes": {}, "authFailures": {}}
@@ -44,11 +48,6 @@ meta = {"commands": [], "missing": [], "routes": {}, "authFailures": {}}
 SECRET_NAME = re.compile(r"pass|secret|token|key|credential|authorization|webhook|dsn", re.I)
 URL_USERINFO = re.compile(r"://([^/\s:@]+):([^@\s/]+)@")
 ARG_SECRET = re.compile(r"(--?(?:api[-_]?key|hf[-_]?token|token|password)[= ]+)\S+", re.I)
-MODEL_IMAGE = re.compile(r"vllm|text-generation-inference|/tgi|ollama|triton|llama|whisper|xgen-model|sglang|omnivoice", re.I)
-# 제품 설정에서 모델 서빙으로 보는 묶음(config_path 첫 마디) → 종류
-MODEL_CATS = {"openai": "llm", "anthropic": "llm", "gemini": "llm", "deepseek": "llm", "openrouter": "llm", "vllm": "llm", "sgl": "llm",
-              "azure_foundry": "llm", "vertex": "llm", "aws": "llm", "xgen_router": "llm", "claude_code": "llm", "codex": "llm",
-              "embedding": "embedding", "stt": "stt", "tts": "tts", "vision_language": "vision", "guarder": "guard", "document_processor": "document-vision"}
 
 
 def missing(section, what, why):
@@ -116,9 +115,15 @@ HOST_CMDS = [
     ("gpu", "nvidia-smi --query-gpu=index,uuid,name,memory.total,memory.used,utilization.gpu,temperature.gpu --format=csv,noheader,nounits"),
     ("gpuapps", "nvidia-smi --query-compute-apps=pid,process_name,used_memory,gpu_uuid --format=csv,noheader,nounits"),
     ("gpucgroup", "for p in $(nvidia-smi --query-compute-apps=pid --format=csv,noheader); do echo \"$p $(tr '\\n' ' ' < /proc/$p/cgroup)\"; done"),
-    ("modelps", "ps -eo pid,user,args | grep -E 'vllm|text-generation|ollama|tritonserver|llama-server|llama_cpp|whisper|omnivoice|paddleocr|sglang' | grep -v grep | cut -c1-700"),
     ("listen", "ss -ltnH"),
 ]
+
+
+def host_cmds(ports):
+    """호스트 읽기 명령. 모델 서버 프로세스는 실행 파일 이름으로 찾지 않는다: GPU 를 쓰는 프로세스와,
+    제품 설정 · 카탈로그의 모델 주소가 가리키는 이 노드의 포트에서 듣는 프로세스(ports)다."""
+    listen = f"ss -ltnpH '( {' or '.join(f'sport = :{x}' for x in sorted(ports))} )' | grep -o 'pid=[0-9]*' | cut -d= -f2" if ports else "true"
+    return HOST_CMDS + [("modelps", f"for p in $( (nvidia-smi --query-compute-apps=pid --format=csv,noheader; {listen}) | sort -u); do ps -o pid=,user=,args= -p $p | cut -c1-700; done")]
 KUBE_CMDS = [
     ("version", "kubectl version -o json"),
     ("nodes", "kubectl get nodes -o json"),
@@ -128,7 +133,7 @@ KUBE_CMDS = [
     ("istio", "kubectl get gateways.networking.istio.io,virtualservices.networking.istio.io -A -o json"),
     ("cilium", "kubectl get ciliumnetworkpolicies.cilium.io,ciliumclusterwidenetworkpolicies.cilium.io -A -o json"),
     ("storage", "kubectl get persistentvolumeclaims,persistentvolumes,storageclasses -A -o json"),
-    ("config", f"kubectl get configmaps,roles,rolebindings -n {PRODUCT_NS} -o json"),
+    ("config", f"kubectl get configmaps,roles,rolebindings {'-n ' + PRODUCT_NS if PRODUCT_NS else '-A'} -o json"),
     ("hpa", "kubectl get horizontalpodautoscalers -A -o json"),
     ("secrets", "kubectl get secrets -A -o go-template=" + GO_SECRETS),
     ("topnodes", "kubectl top nodes --no-headers"),
@@ -191,11 +196,11 @@ def ssh_connect(cred):
     try:
         host.connect(HOST_IP, username=cred["host"][0], password=cred["host"][1], sock=ch, timeout=20, look_for_keys=False, allow_agent=False)
     except paramiko.AuthenticationException:
-        meta["authFailures"]["host200"] = 1
-        route["why"] = "host 200 rejected the login (1 attempt, not retried)"
+        meta["authFailures"]["host"] = 1
+        route["why"] = f"host {HOST_IP} rejected the login (1 attempt, not retried)"
         return jump, None
     except Exception as e:  # noqa: BLE001
-        route["why"] = f"host 200 session failed or host key differs from known_hosts: {type(e).__name__}"
+        route["why"] = f"host {HOST_IP} session failed or host key differs from known_hosts: {type(e).__name__}"
         return jump, None
     meta["commands"].append(f"ssh login {HOST_IP}:22 via jump -> ok")
     route["ok"] = True
@@ -264,15 +269,15 @@ def parse_host(secs, name=None, ip=None):
     return host
 
 
-def collect_ssh(cred):
-    """kubectl 목록(K8s 객체) · Secret 이름 · top · 호스트 한 칸. 길이 막히면 None."""
+def collect_ssh(cred, ports=()):
+    """kubectl 목록(K8s 객체) · Secret 이름 · top · 호스트 한 칸. 길이 막히면 None. ports: 모델 주소가 가리키는 이 노드의 포트"""
     jump = host = None
     try:
         jump, host = ssh_connect(cred)
         if not host:
             missing("route", "ssh (kubectl + host commands)", meta["routes"]["ssh"].get("why"))
             return None
-        hsecs = ssh_run(host, HOST_CMDS, 90)
+        hsecs = ssh_run(host, host_cmds(ports), 90)
         ksecs = ssh_run(host, KUBE_CMDS, 240)
     except Exception as e:  # noqa: BLE001
         meta["routes"].setdefault("ssh", {})["ok"] = False
@@ -350,7 +355,7 @@ def collect_argocd(cred, state_dir):
             route["why"] = f"login returned {st} (1 attempt, not retried)"
             missing("route", "argocd api", route["why"])
             return None
-        sess.write_text(json.dumps({"token": tok, "at": time.strftime("%Y-%m-%dT%H:%M:%S+09:00")}), encoding="utf-8")
+        sess.write_text(json.dumps({"token": tok, "at": install.stamp(INSTALL)}), encoding="utf-8")
         _st, apps = http("argocd", ARGOCD, "/api/v1/applications", tok)
     route["ok"] = True
     _st, clusters = http("argocd", ARGOCD, "/api/v1/clusters", tok)
@@ -392,19 +397,25 @@ def collect_argocd(cred, state_dir):
 
 # ---------------------------------------------------------------- product 길
 
+# 제품 길에서 읽는 것 → (그것을 읽는 관리 화면 요소의 api-client 함수 이름, 이 제품 판에서 아는 경로).
+# 경로는 이 설치의 화면 계약에서 찾고(install.api_of), 계약에 그 요소가 없으면 부르지 않는다. 함수 이름이 None 인 것은 관리 화면 계약에 없는 API(계약 밖)다
 PRODUCT_GETS = {
-    "systemStatus": "/api/admin/system/status",
-    "serverStatus": "/api/server-status",
-    "clusterServers": "/api/cluster/servers",
-    "servingStatus": "/api/model-serving/status",
-    "servingList": "/api/management/list",
-    "servingBackends": "/api/management/backends",
-    "localModels": "/api/models/local",
-    "llmStatus": "/api/llm/status",
-    "llmCatalog": "/api/admin/llm-catalog",
-    "config": "/api/config/persistent",
-    "sandboxes": "/api/agentflow/geny-resources/sandboxes",
+    "systemStatus": ("getSystemStatus", "/api/admin/system/status"),
+    "serverStatus": ("getServerStatus", "/api/server-status"),
+    "clusterServers": (None, "/api/cluster/servers"),
+    "servingStatus": (None, "/api/model-serving/status"),
+    "servingList": (None, "/api/management/list"),
+    "servingBackends": (None, "/api/management/backends"),
+    "localModels": (None, "/api/models/local"),
+    "llmStatus": (None, "/api/llm/status"),
+    "llmCatalog": (None, "/api/admin/llm-catalog"),
+    "config": ("fetchAllConfigs", "/api/config/persistent"),
+    "sandboxes": ("fetchSandboxInventory", "/api/agentflow/geny-resources/sandboxes"),
 }
+
+
+def product_miss(k, st):
+    missing("product", PRODUCT_GETS.get(k, (None, k))[1], "not in this install's screen contracts (not called)" if st == "absent" else f"HTTP {st}")
 
 
 def collect_product(cred, state_dir):
@@ -416,7 +427,7 @@ def collect_product(cred, state_dir):
             got = json.loads(saved.read_text(encoding="utf-8"))
             route.update(ok=True, via="browser session of sync-xgen", readAt=got.get("readAt"))
             for k, st in (got.get("missing") or {}).items():
-                missing("product", PRODUCT_GETS.get(k, k), f"HTTP {st}")
+                product_miss(k, st)
             meta["commands"].append(f"product read from {saved.name} ({got.get('readAt')})")
             return got.get("data") or {}
     except (OSError, ValueError):
@@ -436,12 +447,17 @@ def collect_product(cred, state_dir):
         return {}
     route["ok"] = True
     out = {}
-    for k, path in PRODUCT_GETS.items():
+    screens = install.load_screens(state_dir)
+    for k, (op, known) in PRODUCT_GETS.items():
+        path = install.api_of(screens, op, known)["path"]
+        if not path:
+            product_miss(k, "absent")
+            continue
         st, data = http("product", PRODUCT, path, tok)
         if st == 200 and data is not None:
             out[k] = data
         else:
-            missing("product", path, f"HTTP {st}")
+            product_miss(k, st)
     return out
 
 
@@ -652,7 +668,102 @@ def build_network(objs, workloads, policies, route):
                             "ingressClasses": sorted({i["class"] for i in ingresses if i["class"]})}}
 
 
-def build_storage(objs, workloads, configmaps, product):
+def addr_host(v):
+    """값이 주소(URL · 호스트:포트 · IP · 점으로 이은 호스트 이름)이면 그 호스트(소문자), 아니면 None."""
+    if not isinstance(v, str):
+        return None
+    v = v.strip()
+    if not v or v in ("<set>", "<empty>") or len(v) > 300 or any(c.isspace() for c in v):
+        return None
+    m = re.match(r"^(?:([a-z][a-z0-9+.-]*)://)?(?:[^@/]*@)?([A-Za-z0-9_.-]+)(:\d+)?(?:[/?#].*)?$", v)
+    if not m:
+        return None
+    scheme, h, port = m.groups()
+    # 판 번호(v1.7.0) · 소수(0.5) 같은 값은 주소가 아니다: 스킴 · 포트가 있거나, IP 이거나, 마지막 마디가 글자로 시작하는 이름만
+    if not (scheme or port or re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", h) or re.search(r"\.[A-Za-z][A-Za-z0-9-]*$", h)):
+        return None
+    return h.lower()
+
+
+def svc_ns(host):
+    """<서비스>.<네임스페이스>.svc… 모양이면 그 네임스페이스."""
+    m = re.match(r"^[a-z0-9-]+\.([a-z0-9-]+)\.svc(\.|$)", host or "")
+    return m.group(1) if m else None
+
+
+def workloads_of_host(host, services, workloads):
+    """주소의 호스트가 클러스터 서비스이면 그 서비스가 고르는 워크로드. <이름> 만 적힌 주소는 그 이름의 서비스가 있는 모든 네임스페이스에서 찾는다."""
+    if not host:
+        return []
+    name, ns = host.split(".")[0], svc_ns(host)
+    out = []
+    for s in services:
+        if s["name"] != name or (ns and s["namespace"] != ns) or not s.get("selector"):
+            continue
+        out += [w for w in workloads if w["namespace"] == s["namespace"] and all(w["podLabels"].get(k) == v for k, v in s["selector"].items())]
+    return list({w["id"]: w for w in out}.values())
+
+
+def build_data_services(configmaps, workloads, services, product, svc_names, node_ips):
+    """데이터 서비스: 키 이름 목록을 적지 않고 설치가 말하는 것으로 정한다.
+    1) 제품 상태 보고(/api/server-status)의 구성 요소 중 판(version)을 말하지 않는 것(제품 서비스는 자기 판을 말한다)이 데이터 서비스 엔진이다.
+       그 이름을 낱말로 품은 배포 설정 키(REDIS_HOST · MINIO_ENDPOINT …)와 마디로 품은 제품 설정 칸(vectordb.qdrant.host)의 주소가 그 엔진의 주소다.
+    2) 그 주소들이 가리키는 네임스페이스(플랫폼 네임스페이스, 설치 파일 namespaces.platform 도)를 가리키는 다른 주소도 데이터 서비스다(상태 보고에 없는 엔진, 이름은 주소의 첫 마디).
+    3) 주소를 못 찾은 엔진은 플랫폼 네임스페이스에서 그 이름으로 시작하는 서비스(kubectl 길에서만 보인다).
+    종류(DB · 캐시 · 오브젝트 · 벡터 · 그래프)는 어댑터가 엔진 · 설정 묶음 이름으로 정한다."""
+    status = {k.lower(): v for k, v in (product.get("serverStatus") or {}).items() if isinstance(v, dict)}
+    wl_names = {w["name"] for w in workloads}
+    comps = sorted((k for k, v in status.items() if not v.get("version") and k not in wl_names), key=len, reverse=True)
+    found = {}
+
+    def add(engine, value, ref=None, group=None):
+        e = found.setdefault((engine, value), {"referencedBy": set(), "configGroups": set()})
+        if ref:
+            e["referencedBy"].add(ref)
+        if group:
+            e["configGroups"].add(group)
+
+    def comp_of(words, host):
+        return next((c for c in comps if c in words or host.split(".")[0].startswith(c)), None)
+
+    rows = ((product.get("config") or {}).get("persistent_summary") or {}).get("configs") or []
+    cm_addrs = [(f"{cm['namespace']}/{cm['name']}", k, v, addr_host(v)) for cm in configmaps for k, v in cm["data"].items()]
+    cfg_addrs = [(str(r.get("config_path") or "").lower().split("."), r.get("current_value"), addr_host(r.get("current_value"))) for r in rows]
+    for ref, k, v, h in cm_addrs:
+        c = comp_of(k.lower().split("_"), h) if h else None
+        if c:
+            add(c, v, ref=ref)
+    for seg, v, h in cfg_addrs:
+        c = comp_of(seg[:-1], h) if h else None
+        if c:
+            add(c, v, group=seg[0])
+    platform = {svc_ns(addr_host(v)) for _e, v in found} - {None} | ({PLATFORM_NS} if PLATFORM_NS else set())
+    for ref, k, v, h in cm_addrs:
+        if h and svc_ns(h) in platform:
+            hit = next((key for key in found if key[1] == v), None)
+            add(*(hit or (h.split(".")[0], v)), ref=ref)
+    for seg, v, h in cfg_addrs:
+        if h and svc_ns(h) in platform:
+            hit = next((key for key in found if key[1] == v), None)
+            add(*(hit or (seg[1] if len(seg) >= 3 else h.split(".")[0], v)), group=seg[0])
+    have = {e for e, _v in found}
+    for c in [c for c in comps if c not in have]:
+        for s in services:
+            if s["namespace"] in platform and s["name"].startswith(c):
+                add(c, f"{s['name']}.{s['namespace']}.svc")
+    out = []
+    for (engine, value), e in sorted(found.items()):
+        h = addr_host(value)
+        out.append({"role": engine, "address": value, "referencedBy": sorted(e["referencedBy"]), "configGroups": sorted(e["configGroups"]),
+                    "namespace": svc_ns(h), "public": locate(value, svc_names, node_ips)["location"] == "public-internet",
+                    "productHealth": status[engine].get("health") if engine in status else None})
+    missing_engines = [c for c in comps if c not in {x["role"] for x in out}]
+    if missing_engines:
+        missing("storage", f"addresses of data services the product reports ({', '.join(missing_engines)})", "no deployment setting or product setting names them and no service in the platform namespace was read")
+    return out, sorted(platform)
+
+
+def build_storage(objs, workloads, configmaps, product, services, node_ips):
     used = {}
     for w in workloads:
         for v in w["volumes"]:
@@ -667,21 +778,10 @@ def build_storage(objs, workloads, configmaps, product):
                      "storageClass": spec.get("storageClassName"), "accessModes": spec.get("accessModes"), "phase": st.get("phase"), "volume": spec.get("volumeName"),
                      "pvPath": (pv.get("hostPath") or pv.get("local") or {}).get("path"), "reclaimPolicy": pv.get("persistentVolumeReclaimPolicy"),
                      "usedBy": used.get((md.get("namespace"), md.get("name")), [])})
-    # 데이터 서비스: 앱 ConfigMap 이 가리키는 주소(값이 주소인 칸만) + 제품이 보고한 상태
-    roles = {"MINIO_ENDPOINT": "object-storage", "MINIO_PUBLIC_ENDPOINT": "object-storage (public endpoint)", "QDRANT_HOST": "vector-db", "POSTGRES_HOST": "database",
-             "REDIS_HOST": "cache", "FUSEKI_URL": "triple-store"}
-    seen = {}
-    for cm in configmaps:
-        for k, role in roles.items():
-            v = cm["data"].get(k)
-            if v and v not in ("<set>", "<empty>"):
-                seen.setdefault((role, v), []).append(f"{cm['namespace']}/{cm['name']}")
-    health = product.get("serverStatus") or {}
-    hkey = {"object-storage": "minio", "vector-db": "qdrant", "database": "postgres", "cache": "redis"}
-    data_services = [{"role": role, "address": addr, "referencedBy": sorted(refs), "namespace": (re.search(r"\.([a-z0-9-]+)\.svc", addr) or [None, None])[1],
-                      "productHealth": (health.get(hkey.get(role)) or {}).get("health") if hkey.get(role) in health else None} for (role, addr), refs in sorted(seen.items())]
+    # 데이터 서비스: 설치가 보고 · 설정한 주소(build_data_services) + 제품이 보고한 상태
+    data_services, platform = build_data_services(configmaps, workloads, services, product, {s["name"] for s in services}, node_ips)
     return {"pvcs": pvcs, "storageClasses": sorted({p["storageClass"] for p in pvcs if p["storageClass"]}),
-            "dataServices": data_services,
+            "dataServices": data_services, "platformNamespaces": platform,
             "hostPathVolumes": [{"workload": w["id"], "path": v["detail"]} for w in workloads for v in w["volumes"] if v["type"] == "hostPath"],
             "emptyDirLimits": [{"workload": w["id"], "volume": v["name"], "limit": v["detail"]} for w in workloads for v in w["volumes"] if v["type"] == "emptyDir" and v["detail"]]}
 
@@ -704,7 +804,8 @@ def build_cluster(k8s, pods, workloads):
     for o in of_kind(k8s["objs"], "Node"):
         md, st = o.get("metadata") or {}, o.get("status") or {}
         ni, labels = st.get("nodeInfo") or {}, md.get("labels") or {}
-        pick = ("cpu", "memory", "pods", "nvidia.com/gpu", "ephemeral-storage")
+        # GPU 는 장치 회사 이름을 적지 않고 노드가 내놓은 …/gpu 자원을 모두
+        pick = ("cpu", "memory", "pods", "ephemeral-storage") + tuple(sorted(k for k in (st.get("capacity") or {}) if str(k).endswith("/gpu")))
         nodes.append({"name": md.get("name"), "roles": sorted(k.split("/", 1)[1] for k in labels if k.startswith("node-role.kubernetes.io/")) or ["<none>"],
                       "internalIP": next((a.get("address") for a in st.get("addresses") or [] if a.get("type") == "InternalIP"), None),
                       "kubeletVersion": ni.get("kubeletVersion"), "osImage": ni.get("osImage"), "kernelVersion": ni.get("kernelVersion"),
@@ -721,14 +822,14 @@ def build_cluster(k8s, pods, workloads):
         req_mem = ((mem.get("requestedByApp") or 0) + (mem.get("requestedByNeighbors") or 0)) // 1000
         nodes.append({"name": h.get("name"), "roles": None, "internalIP": ip, "kubeletVersion": si.get("kubeletVersion"), "osImage": si.get("osImage"),
                       "kernelVersion": si.get("kernelVersion"), "containerRuntime": si.get("containerRuntimeVersion"), "architecture": si.get("architecture"),
-                      "capacity": {"cpu": str((cpu.get("capacity") or 0) // 1000), "memory": str((mem.get("capacity") or 0) // 1000), "pods": None, "nvidia.com/gpu": None},
+                      "capacity": {"cpu": str((cpu.get("capacity") or 0) // 1000), "memory": str((mem.get("capacity") or 0) // 1000), "pods": None},
                       "allocatable": None,
                       "requested": {"cpuMilli": req_cpu, "memoryBytes": req_mem,
                                     "cpuPctOfCapacity": round(100 * req_cpu / cpu["capacity"], 1) if cpu.get("capacity") else None,
                                     "memoryPctOfCapacity": round(100 * req_mem * 1000 / mem["capacity"], 1) if mem.get("capacity") else None},
                       "swapBytes": (si.get("swap") or {}).get("capacity"), "labels": None, "taints": None, "conditions": None, "source": "argocd resource-tree hosts"})
-        missing("cluster", f"node {h.get('name')}: roles, labels, taints, conditions, allocatable, nvidia.com/gpu capacity", "Node objects are not readable through ArgoCD; needs kubectl")
-    gpu_req = sum(int(c["limits"].get("nvidia.com/gpu") or c["requests"].get("nvidia.com/gpu") or 0) * max(len(w["pods"]), 1) for w in workloads for c in w["containers"])
+        missing("cluster", f"node {h.get('name')}: roles, labels, taints, conditions, allocatable, GPU capacity", "Node objects are not readable through ArgoCD; needs kubectl")
+    gpu_req = sum(gpu_request(w) * max(len(w["pods"]), 1) for w in workloads)
     return {"name": INSTALL.get("cluster") or INSTALL.get("name"), "serverVersion": k8s.get("serverVersion"), "nodes": nodes, "nodeCount": len(nodes), "gpuRequestedByPods": gpu_req,
             "namespacesSeen": sorted({w["namespace"] for w in workloads if w["namespace"]}),
             "argocdCache": k8s.get("cache"), "source": "kubectl" if k8s["route"] == "ssh" else "argocd-api"}
@@ -737,7 +838,7 @@ def build_cluster(k8s, pods, workloads):
 # ---------------------------------------------------------------- 호스트 · 모델 서빙 · 샌드박스 (product 가 채우는 부분)
 
 def product_host(product, node_name, ip):
-    """ssh 가 없을 때의 호스트 한 칸: 제품이 보고한 노드 CPU · 메모리 · 디스크와 xgen-model 이 본 GPU."""
+    """ssh 가 없을 때의 호스트 한 칸: 제품이 보고한 노드 CPU · 메모리 · 디스크와 제품 모델 서버가 본 GPU."""
     ss, sv, be = product.get("systemStatus") or {}, product.get("servingStatus") or {}, product.get("servingBackends") or {}
     if not ss and not sv:
         return None
@@ -756,7 +857,7 @@ def product_host(product, node_name, ip):
                      "memoryUsedPct": round(100 * used / tot, 1) if tot and used is not None else None, "utilizationPct": None,
                      "reportedUtilizationPct": g.get("utilization_pct"), "temperatureC": None, "pciBusId": pci[i] if i < len(pci) else None})
     up = ss.get("uptime")
-    host = {"name": node_name, "ip": ip, "source": "product admin api (/api/admin/system/status as seen from the xgen-core pod, /api/model-serving/status from the xgen-model pod)",
+    host = {"name": node_name, "ip": ip, "source": "product admin api (/api/admin/system/status and /api/model-serving/status, as seen from the pods that answer them)",
             "cpuCount": cpu.get("core_count"), "cpuUsagePct": cpu.get("usage_percent"), "loadAvg": cpu.get("load_average"),
             "memory": {"totalBytes": mem.get("total"), "usedBytes": mem.get("used"), "availableBytes": mem.get("available"), "usedPct": mem.get("percent")} if mem else None,
             "disks": list(disks.values()) if ss else None,
@@ -808,103 +909,188 @@ def short_model(name):
     return f"{m.group(1)}/{m.group(2)}" if m else str(name or "").rsplit("/", 1)[-1]
 
 
+def gpu_request(w):
+    """워크로드가 요청하는 GPU 수: 컨테이너마다 자원 이름이 …/gpu 인 한도 · 요청 중 큰 값(장치 회사 이름을 적지 않는다)."""
+    def n(res):
+        return sum(int(float(v or 0)) for k, v in (res or {}).items() if str(k).endswith("/gpu"))
+    return sum(max(n(c["limits"]), n(c["requests"])) for c in w["containers"] if not c.get("init"))
+
+
+def model_config(product):
+    """제품 설정에서 모델 서빙 주소를 담는 칸을 이 설치가 말하는 것으로 가른다(묶음 이름 목록을 적지 않는다).
+    - LLM 제공사: /api/llm/status 의 제공사 이름과 모델 카탈로그의 제공사 이름. 설정 묶음(config_path 첫 마디)이 그 이름이거나 그 이름으로 시작하는 칸(aws.bedrock_*)을 가지면 그 제공사의 묶음
+    - 선택 범위: 값이 문자열인 「…provider」 칸이 있는 범위(stt · embedding.reranker …). 그 아래 마디가 주소의 제공사이고 그 칸의 값이 고른 제공사
+    - 그 밖의 묶음은 LLM 제공사 이름을 아래 마디로 품으면(vast.vllm.*) LLM 묶음, 선택 범위 아래 제공사 이름과 같으면(embedding.reranker.huggingface) 용도를 모르는 모델 묶음
+    돌려주는 값: 주소 칸 하나 → {kind, provider, statusKey, scope, selected} 를 주는 함수."""
+    rows = ((product.get("config") or {}).get("persistent_summary") or {}).get("configs") or []
+    llm = product.get("llmStatus") or {}
+    catalog = (product.get("llmCatalog") or {}).get("items") or []
+    status_keys = {str(k).lower() for k in (llm.get("providers") or {})}
+    llm_names = status_keys | {str(c.get("provider") or "").lower() for c in catalog} - {""}
+    paths = [str(r.get("config_path") or "").lower().split(".") for r in rows]
+    scopes = {}
+    for r in rows:
+        seg = str(r.get("config_path") or "").lower().split(".")
+        if len(seg) >= 2 and seg[-1].endswith("provider") and isinstance(r.get("current_value"), str):
+            scopes[".".join(seg[:-1])] = r.get("current_value")
+    sub = {p[len(sc.split("."))] for sc in scopes for p in paths if len(p) > len(sc.split(".")) + 1 and ".".join(p[:len(sc.split("."))]) == sc
+           and ".".join(p[:len(sc.split(".")) + 1]) not in scopes}
+    by_group = {}
+    for p in paths:
+        by_group.setdefault(p[0], []).append(p)
+
+    def status_key(group):
+        """묶음 → 상태 보고의 제공사 이름: 같은 이름, 없으면 묶음의 칸 이름이 「<제공사>_」 로 시작하는 것(aws.bedrock_endpoint_url → bedrock)."""
+        if group in status_keys:
+            return group
+        leaves = {p[1] for p in by_group.get(group, []) if len(p) == 2}
+        return next((k for k in sorted(status_keys) if any(f.startswith(k + "_") for f in leaves)), None)
+
+    def classify(path):
+        seg = path.lower().split(".")
+        scope = max((sc for sc in scopes if ".".join(seg[:len(sc.split("."))]) == sc and len(seg) > len(sc.split("."))), key=len, default=None)
+        if scope:
+            n = len(scope.split("."))
+            provider = seg[n] if len(seg) > n + 1 else scope.split(".")[-1]
+            sel = scopes[scope]
+            return {"kind": scope.split(".")[-1], "provider": provider, "statusKey": None, "scope": scope,
+                    "active": {"selectedProvider": sel, "selected": str(sel or "").lower() == provider or str(sel or "").lower().startswith(provider + "_")}}
+        group = seg[0]
+        sk = status_key(group)
+        if group in llm_names or sk:
+            return {"kind": "llm", "provider": group, "statusKey": sk or group, "scope": group, "active": None}
+        if any(x in llm_names for p in by_group.get(group, []) for x in p[1:-1]):
+            return {"kind": "llm", "provider": group, "statusKey": None, "scope": group, "active": None}
+        if group in sub:
+            return {"kind": "other", "provider": group, "statusKey": None, "scope": group, "active": None}
+        return None
+
+    def group_enabled(group):
+        """묶음의 켜짐 칸(…is_available · …enabled, 참거짓)이 있으면 그 값."""
+        v = next((r.get("current_value") for r in rows if str(r.get("config_path") or "").lower().split(".")[0] == group
+                  and re.fullmatch(r"(is_)?(available|enabled)", str(r.get("config_path") or "").lower().split(".")[-1]) and isinstance(r.get("current_value"), bool)), None)
+        return {"enabled": v} if v is not None else None
+
+    return classify, group_enabled, status_keys
+
+
 def build_model_serving(product, workloads, services, node_names, node_ips, host):
     out = []
     svc_names = {s["name"] for s in services}
     rows = ((product.get("config") or {}).get("persistent_summary") or {}).get("configs") or []
-    by_path = {str(r.get("config_path") or "").lower(): r for r in rows}
     catalog = (product.get("llmCatalog") or {}).get("items") or []
     llm = product.get("llmStatus") or {}
+    classify, group_enabled, status_keys = model_config(product)
+    groups = {str(r.get("config_path") or "").lower().split(".")[0] for r in rows}
 
-    def cat_ref(provider):
-        provider = {"gemini": "google", "aws": "bedrock"}.get(provider, provider)  # 설정 묶음 이름 → 카탈로그 제공자 이름
-        items = [c for c in catalog if str(c.get("provider")) == provider]
+    def cat_ref(group, status_key=None):
+        """설정 묶음 → 모델 카탈로그의 제공사. 이름이 같거나 상태 보고 이름이 같은 것, 없으면 다른 묶음 · 제공사가 차지하지 않은 카탈로그 제공사 중 모델 이름이 묶음 이름으로 시작하는 것(gemini → google)."""
+        names = {group, status_key} - {None}
+        items = [c for c in catalog if str(c.get("provider") or "").lower() in names]
+        if not items:
+            free = {str(c.get("provider")) for c in catalog if str(c.get("provider") or "").lower() not in status_keys | groups and str(c.get("model_id") or "").lower().startswith(group)}
+            items = [c for c in catalog if str(c.get("provider")) in free] if len(free) == 1 else []
+        provider = str(items[0].get("provider")) if items else group
         if not items:
             return {"source": "product admin api /api/admin/llm-catalog", "provider": provider, "catalogIds": [], "pg": None}
         return {"source": "product admin api /api/admin/llm-catalog", "provider": provider, "catalogIds": [c.get("id") for c in items],
                 "models": [{"id": c.get("id"), "model": c.get("model_id"), "enabled": c.get("enabled"), "agents": c.get("workflow_count")} for c in items],
                 "enabledModels": sum(1 for c in items if c.get("enabled")), "agents": sum(int(c.get("workflow_count") or 0) for c in items), "pg": None}
 
-    # 제품 서비스인가: 워크로드 이름이 같거나(기본 설치), 컨테이너 이미지 이름이 그 서비스다(설치가 워크로드 이름을 달리 지은 경우)
-    def is_product(w, name):
-        return w["name"] == name or any((c["image"] or "").split("@")[0].rsplit(":", 1)[0].rsplit("/", 1)[-1] == name for c in w["containers"])
-
-    # 1) 클러스터 안에서 모델을 올리는 워크로드(xgen-model 등)와 지금 올라 있는 모델
-    serving_wl = [w for w in workloads if any(MODEL_IMAGE.search(c["image"] or "") for c in w["containers"])]
-    loaded = {}
-    for name, m in ((product.get("servingList") or {}).get("models") or {}).items():
-        loaded[name] = m
+    # 1) 모델을 올리는 워크로드: 이름이 아니라 설치가 말하는 것으로 고른다.
+    #    제품 모델 서버가 보고한 파드(/api/cluster/servers)가 든 워크로드, 모델 주소(설정 · 카탈로그)가 가리키는 서비스가 고르는 워크로드, GPU 를 요청하는 워크로드
     servers = (product.get("clusterServers") or {}).get("servers") or []
-    for w in serving_wl:
-        gpu = sum(int(c["limits"].get("nvidia.com/gpu") or 0) for c in w["containers"])
-        out.append({"id": f"runtime/{w['id']}", "kind": "serving-runtime", "provider": w["name"], "model": None, "baseUrl": f"http://{w['name']}.{w['namespace']}.svc:{(w['containers'][-1]['ports'] or [None])[0]}",
-                    "location": "in-cluster", "detail": "serving workload", "runsOn": {"workload": w["id"], "nodes": w["nodes"], "pods": [p["name"] for p in w["pods"]], "gpuRequest": gpu,
-                                                                                      "runtimeClass": w["runtimeClass"], "nodeSelector": w["nodeSelector"]},
-                    "images": [c["image"] for c in w["containers"]], "args": w["containers"][-1]["args"], "source": "workload spec"})
+    by_pod = {p["name"]: w for w in workloads for p in w["pods"]}
+    model_urls = [r.get("current_value") for r in rows if isinstance(r.get("current_value"), str) and re.match(r"https?://", r["current_value"]) and classify(str(r.get("config_path") or ""))]
+    model_urls += [(c.get("capabilities") or {}).get("base_url") for c in catalog if isinstance((c.get("capabilities") or {}).get("base_url"), str)]
+    why = {}
     for s in servers:
+        if by_pod.get(s.get("pod_name")):
+            why.setdefault(by_pod[s["pod_name"]]["id"], "pod reported by the product model server (/api/cluster/servers)")
+    for u in model_urls:
+        loc = locate(u, svc_names, node_ips)
+        if loc["location"] == "in-cluster":
+            for w in workloads_of_host(loc["host"], services, workloads):
+                why.setdefault(w["id"], "a model address in the product config or catalog points at its service")
+    for w in workloads:
+        if gpu_request(w):
+            why.setdefault(w["id"], "requests GPUs")
+    serving_wl = [w for w in workloads if w["id"] in why]
+    for w in serving_wl:
+        svc = next((s for s in services if s["namespace"] == w["namespace"] and s.get("selector") and all(w["podLabels"].get(k) == v for k, v in s["selector"].items())), None)
+        port = (svc["ports"][0]["port"] if svc and svc["ports"] else None)
+        out.append({"id": f"runtime/{w['id']}", "kind": "serving-runtime", "provider": w["name"], "model": None,
+                    "baseUrl": f"http://{svc['name']}.{w['namespace']}.svc:{port}" if svc else None,
+                    "location": "in-cluster", "detail": "serving workload", "servingBecause": why[w["id"]],
+                    "runsOn": {"workload": w["id"], "nodes": w["nodes"], "pods": [p["name"] for p in w["pods"]], "gpuRequest": gpu_request(w),
+                               "runtimeClass": w["runtimeClass"], "nodeSelector": w["nodeSelector"]},
+                    "images": [c["image"] for c in w["containers"]], "args": w["containers"][-1]["args"], "source": "workload spec"})
+    loaded_rows = []
+    loaded = dict(((product.get("servingList") or {}).get("models") or {}))
+    for s in servers:
+        wl = by_pod.get(s.get("pod_name"))
         for lm in s.get("loaded_models") or []:
             full = loaded.get(lm.get("name")) or {}
-            out.append({"id": f"xgen-model/{short_model(lm.get('name'))}", "kind": lm.get("model_type"), "provider": "xgen-model", "runtime": lm.get("backend"), "model": short_model(lm.get("name")),
-                        "modelPath": lm.get("name"), "baseUrl": full.get("endpoint"), "port": full.get("port"), "location": "in-cluster", "detail": "process inside the xgen-model pod, reached through the xgen-model service",
-                        "state": lm.get("state"), "isRunning": full.get("is_running"), "maxModelLen": lm.get("max_model_len"),
-                        "startedAt": datetime.fromtimestamp(full["started_at"], timezone.utc).isoformat() if isinstance(full.get("started_at"), (int, float)) else None,
-                        "runsOn": {"node": s.get("node"), "pod": s.get("pod_name"), "workload": next((w["id"] for w in serving_wl if is_product(w, "xgen-model")), None),
-                                   "gpuIds": full.get("gpu_ids"), "podGpuCount": (s.get("gpu") or {}).get("count")},
-                        "source": "product admin api /api/cluster/servers + /api/management/list", "modelConfigRef": None})
+            e = {"id": f"{wl['name'] if wl else 'model-server'}/{short_model(lm.get('name'))}", "kind": lm.get("model_type"), "provider": wl["name"] if wl else None, "runtime": lm.get("backend"),
+                 "model": short_model(lm.get("name")), "modelPath": lm.get("name"), "baseUrl": full.get("endpoint"), "port": full.get("port"), "location": "in-cluster",
+                 "detail": "process inside the product model server pod, reached through its service",
+                 "state": lm.get("state"), "isRunning": full.get("is_running"), "maxModelLen": lm.get("max_model_len"),
+                 "startedAt": datetime.fromtimestamp(full["started_at"], timezone.utc).isoformat() if isinstance(full.get("started_at"), (int, float)) else None,
+                 "runsOn": {"node": s.get("node"), "pod": s.get("pod_name"), "workload": wl["id"] if wl else None,
+                            "gpuIds": full.get("gpu_ids"), "podGpuCount": (s.get("gpu") or {}).get("count")},
+                 "source": "product admin api /api/cluster/servers + /api/management/list", "modelConfigRef": None}
+            out.append(e)
+            loaded_rows.append(e)
     if product and not servers:
-        missing("modelServing", "models loaded by xgen-model", "product api /api/cluster/servers returned no server")
+        missing("modelServing", "models loaded by the product model server", "product api /api/cluster/servers returned no server")
 
     def on_runtime(loc, model):
         """주소가 서빙 워크로드의 서비스를 가리킬 때: 그 이름으로 올라 있는 모델과, 그 포트에서 지금 도는 모델."""
-        wl = next((w for w in serving_wl if w["name"] == loc["host"].split(".")[0]), None)
-        if not wl:
+        ids = {w["id"] for w in workloads_of_host(loc["host"], services, serving_wl)} if loc["location"] == "in-cluster" else set()
+        if not ids:
             return {}
-        mine = [e for e in out if e.get("provider") == "xgen-model" and (e.get("runsOn") or {}).get("workload") == wl["id"]]
+        mine = [e for e in loaded_rows if (e.get("runsOn") or {}).get("workload") in ids]
         by_model = next((e["id"] for e in mine if model and (e.get("modelPath") == model or e.get("model") == short_model(model))), None)
         return {"servedBy": by_model, "modelLoaded": bool(by_model), "portServes": next((e["id"] for e in mine if e.get("port") == loc["port"]), None)}
 
-    # 2) 제품 설정이 가리키는 주소(*_URL · *_ENDPOINT). 같은 묶음의 모델 이름 · 키 유무 · 지금 고른 제공자를 붙인다
-    def val(path):
-        r = by_path.get(path.lower())
-        return None if r is None else r.get("current_value")
-
-    selected = {"stt": val("stt.provider"), "tts": val("tts.provider"), "embedding": val("embedding.provider"), "vision_language": val("vision_language.model_provider"),
-                "guarder": val("guarder.provider"), "document_processor": val("document_processor.image_text_model_provider"), "embedding.reranker": val("embedding.reranker.provider")}
+    # 2) 제품 설정이 가리키는 주소(*_URL · *_ENDPOINT). 같은 묶음의 모델 이름 · 키 유무 · 지금 고른 제공사를 붙인다
+    covered = set()
     for r in rows:
         path, value = str(r.get("config_path") or ""), r.get("current_value")
-        seg = path.split(".")
-        cat = seg[0].lower()
-        if cat not in MODEL_CATS or not isinstance(value, str) or not re.match(r"https?://", value):
+        if not isinstance(value, str) or not re.match(r"https?://", value):
             continue
+        cl = classify(path)
+        if not cl:
+            continue
+        seg = path.split(".")
         parent = ".".join(seg[:-1])
         sib = [x for x in rows if str(x.get("config_path") or "").startswith(parent + ".")]
         model = next((x.get("current_value") for x in sib if re.search(r"model(_name|_default)?$|image_text_model_name$", str(x.get("config_path")).split(".")[-1])
                       and "provider" not in str(x.get("config_path")).split(".")[-1]), None)
         key = next((x for x in sib if re.search(r"api_key$", str(x.get("config_path")))), None)
-        kind = "rerank" if ".reranker." in path else MODEL_CATS[cat]
-        provider = cat if kind == "llm" else (seg[-2] if len(seg) >= 3 else cat)
-        if kind == "llm":
-            st = (llm.get("providers") or {}).get(cat) or {}
-            active = {"configured": st.get("configured"), "enabled": st.get("enabled"), "available": st.get("available"), "default": llm.get("current_provider") == cat}
+        if cl["kind"] == "llm" and cl["statusKey"] in status_keys:
+            st = {str(k).lower(): v for k, v in (llm.get("providers") or {}).items()}.get(cl["statusKey"]) or {}
+            active = {"configured": st.get("configured"), "enabled": st.get("enabled"), "available": st.get("available"), "default": str(llm.get("current_provider") or "").lower() == cl["statusKey"]}
+            covered.add(cl["statusKey"])
         else:
-            sel = selected.get("embedding.reranker" if kind == "rerank" else cat)
-            active = {"selectedProvider": sel, "selected": str(sel or "").lower() in (provider.lower(), f"{provider.lower()}_http")}
+            # 상태 보고에 없는 묶음은 그 묶음의 켜짐 칸, 없으면 모름(None)
+            active = cl["active"] or group_enabled(seg[0].lower())
         loc = locate(value, svc_names, node_ips)
         on_node = loc["host"] in node_ips
-        out.append({"id": f"config/{path}", "kind": kind, "provider": provider, "model": model or None, "baseUrl": URL_USERINFO.sub(r"://\1:<set>@", value), **loc,
+        wl = workloads_of_host(loc["host"], services, serving_wl) if loc["location"] == "in-cluster" else []
+        out.append({"id": f"config/{path}", "kind": cl["kind"], "provider": cl["provider"], "model": model or None, "baseUrl": URL_USERINFO.sub(r"://\1:<set>@", value), **loc,
                     "active": active, "apiKeySet": (mask("api_key", key.get("current_value")) == "<set>" or bool(key.get("has_value"))) if key else None,
-                    "configKey": r.get("env_name"), **on_runtime(loc, model),
+                    "configKey": r.get("env_name"), "configScope": cl["scope"], **on_runtime(loc, model),
                     "runsOn": ({"node": node_names[0] if node_names else None, "note": "process on the cluster node; which process and GPU is readable only on the host"} if on_node else
-                               ({"workload": next((w["id"] for w in serving_wl if w["name"] == loc["host"].split(".")[0]), None)} if loc["location"] == "in-cluster" and loc["host"].split(".")[0] in svc_names else None)),
+                               ({"workload": wl[0]["id"]} if wl else None)),
                     "source": "product admin api /api/config/persistent",
-                    "modelConfigRef": cat_ref(cat) if kind == "llm" else {"source": "product admin api /api/config/persistent", "configPath": parent, "pg": None}})
+                    "modelConfigRef": cat_ref(seg[0].lower(), cl["statusKey"]) if cl["kind"] == "llm" else {"source": "product admin api /api/config/persistent", "configPath": parent, "pg": None}})
     # 3) 주소가 설정에 없는 LLM 제공자(코드 기본값 · CLI)
-    have = {e["provider"] for e in out if e.get("kind") == "llm"}
     for p, st in (llm.get("providers") or {}).items():
-        if p not in have:
+        if str(p).lower() not in covered:
             out.append({"id": f"provider/{p}", "kind": "llm", "provider": p, "model": None, "baseUrl": None, "location": "unknown", "detail": "no base URL in product config (built-in default or CLI)",
                         "active": {"configured": st.get("configured"), "enabled": st.get("enabled"), "available": st.get("available"), "default": llm.get("current_provider") == p},
-                        "source": "product admin api /api/llm/status", "modelConfigRef": cat_ref(p)})
+                        "source": "product admin api /api/llm/status", "modelConfigRef": cat_ref(str(p).lower(), str(p).lower())})
     # 4) 카탈로그에 모델별로 따로 적힌 주소
     for c in catalog:
         url = (c.get("capabilities") or {}).get("base_url")
@@ -928,23 +1114,57 @@ def build_model_serving(product, workloads, services, node_names, node_ips, host
     return out
 
 
-def build_sandbox(objs, workloads, configmaps, policies, product, route):
-    control = [w for w in workloads if "sandbox" in w["name"] and w["kind"] != "Pod"]
+def node_model_ports(product):
+    """제품 설정 · 카탈로그의 모델 주소 중 ssh 로 읽는 노드(설치 파일 ssh.host)를 가리키는 포트: 그 포트에서 듣는 프로세스를 모델 서버로 본다."""
+    if not HOST_IP:
+        return set()
+    classify = model_config(product)[0]
+    rows = ((product.get("config") or {}).get("persistent_summary") or {}).get("configs") or []
+    urls = [r.get("current_value") for r in rows if isinstance(r.get("current_value"), str) and re.match(r"https?://", r["current_value"]) and classify(str(r.get("config_path") or ""))]
+    urls += [(c.get("capabilities") or {}).get("base_url") for c in (product.get("llmCatalog") or {}).get("items") or [] if isinstance((c.get("capabilities") or {}).get("base_url"), str)]
+    out = set()
+    for u in urls:
+        p = urllib.parse.urlsplit(u)
+        if p.hostname == HOST_IP:
+            out.add(p.port or (443 if p.scheme == "https" else 80))
+    return out
+
+
+def build_sandbox(objs, workloads, configmaps, policies, product, route, services):
     sb = product.get("sandboxes") or {}
-    worker_names = {p.get("pod") for p in sb.get("pods") or []}
-    live_workers = [w for w in workloads if w["kind"] == "Pod" and (w["name"] in worker_names or w["name"].startswith("xgen-sbx-"))]
+    # 러너(제어 워크로드): 이름으로 찾지 않는다. 제품 샌드박스 응답이 말하는 제어 파드가 든 워크로드,
+    # 없으면 제품의 샌드박스 주소 설정(설정 이름에 sandbox 가 든 URL: 제품 설정 · 배포 설정)이 가리키는 서비스가 고르는 워크로드
+    ctl = sb.get("pod")
+    control = [w for w in workloads if w["kind"] != "Pod" and ctl and any(p["name"] == ctl for p in w["pods"])]
+    found_by = "product sandbox response (control pod)" if control else None
+    if not control:
+        rows = ((product.get("config") or {}).get("persistent_summary") or {}).get("configs") or []
+        urls = [r.get("current_value") for r in rows if re.search("sandbox", f"{r.get('config_path')} {r.get('env_name')}", re.I) and isinstance(r.get("current_value"), str) and "://" in r["current_value"]]
+        urls += [v for cm in configmaps for k, v in cm["data"].items() if re.search("sandbox", k, re.I) and isinstance(v, str) and "://" in v]
+        hosts = {urllib.parse.urlsplit(u).hostname for u in urls} - {None}
+        control = list({w["id"]: w for h in hosts for w in workloads_of_host(h, services, workloads) if w["kind"] != "Pod"}.values())
+        found_by = "product sandbox address setting" if control else None
+    if not control:
+        missing("sandbox", "sandbox runner workload", "the product sandbox response names no control pod among the workloads read and no sandbox address setting points at a service read")
     sa = {w["serviceAccount"] for w in control}
     bindings = [o for o in of_kind(objs, "RoleBinding", "ClusterRoleBinding") if any(s.get("kind") == "ServiceAccount" and s.get("name") in sa for s in o.get("subjects") or [])]
     role_names = {(b.get("roleRef") or {}).get("name") for b in bindings}
     rules = [{"role": ref(o), "rules": [{"apiGroups": r.get("apiGroups"), "resources": r.get("resources"), "verbs": r.get("verbs")} for r in o.get("rules") or []]}
              for o in of_kind(objs, "Role", "ClusterRole") if (o.get("metadata") or {}).get("name") in role_names]
+    # 러너 자신의 설정: 러너 컨테이너가 읽는 ConfigMap 과 직접 적은 환경 값(비밀값은 이미 가려져 있다)
     cfg = {}
-    for cm in configmaps:
-        if "sandbox" in cm["name"]:
-            cfg.update({k: v for k, v in cm["data"].items() if k.startswith("SANDBOX_") or k.startswith("XGEN_")})
+    for w in control:
+        names = {e["name"] for c in w["containers"] for e in c["envFrom"] if e["kind"] == "configMap"}
+        for cm in configmaps:
+            if cm["namespace"] == w["namespace"] and cm["name"] in names:
+                cfg.update(cm["data"])
+        cfg.update({e["name"]: e["value"] for c in w["containers"] for e in c["env"] if "value" in e and e.get("value") is not None})
+    sb_workers = {p.get("pod") for p in sb.get("pods") or []}
+    live_workers = [w for w in workloads if w["kind"] == "Pod" and w["name"] in sb_workers]
     out = {
         "control": [{k: w[k] for k in ("id", "replicas", "hpa", "serviceAccount", "automountServiceAccountToken", "hostNetwork", "hostPID", "podSecurityContext", "volumes", "networkPolicies", "nodes")}
                     | {"containers": [{k: c[k] for k in ("container", "image", "requests", "limits", "securityContext")} for c in w["containers"]]} for w in control],
+        "controlFoundBy": found_by,
         "controlRbac": rules,
         "config": cfg,
         "workers": None, "workerSpec": None,
@@ -969,15 +1189,120 @@ def build_sandbox(objs, workloads, configmaps, policies, product, route):
         out["networkPoliciesSelectingWorkers"] = sorted({p["name"] for w in live_workers for p in w["networkPolicies"]})
         out["egressControl"] = "restricted by NetworkPolicy" if all(any("Egress" in p["policyTypes"] for p in w["networkPolicies"]) for w in live_workers) else "no egress NetworkPolicy selects the worker pods"
     else:
-        ns = sb.get("namespace") or (control[0]["id"].split("/")[0] if control else "xgen")
-        in_ns = [p["name"] for p in policies if p["namespace"] == ns]
-        out["networkPoliciesInWorkerNamespace"] = in_ns
-        scope = "" if route == "ssh" else " among the ArgoCD-managed resources read (a policy created outside ArgoCD would not be visible on this route)"
-        out["egressControl"] = (f"no NetworkPolicy in namespace {ns}{scope}" if not in_ns
-                                else f"namespace {ns} has NetworkPolicies {in_ns}; worker pod labels were not readable, so whether they select the workers is unknown")
+        # 워커 네임스페이스: 제품 응답, 없으면 러너 설정의 …NAMESPACE 값(하나일 때), 없으면 설치 파일 namespaces.product. 이름을 지어 채우지 않는다
+        cfg_ns = {v for k, v in cfg.items() if k.upper().endswith("NAMESPACE") and isinstance(v, str) and v not in ("<set>", "<empty>", "")}
+        ns = sb.get("namespace") or (next(iter(cfg_ns)) if len(cfg_ns) == 1 else None) or PRODUCT_NS
+        out["workerNamespace"] = ns
+        if ns:
+            in_ns = [p["name"] for p in policies if p["namespace"] == ns]
+            out["networkPoliciesInWorkerNamespace"] = in_ns
+            scope = "" if route == "ssh" else " among the ArgoCD-managed resources read (a policy created outside ArgoCD would not be visible on this route)"
+            out["egressControl"] = (f"no NetworkPolicy in namespace {ns}{scope}" if not in_ns
+                                    else f"namespace {ns} has NetworkPolicies {in_ns}; worker pod labels were not readable, so whether they select the workers is unknown")
+        else:
+            out["networkPoliciesInWorkerNamespace"] = None
+            missing("sandbox", "worker namespace", "the product sandbox response, the runner config and the install file do not say it")
         missing("sandbox", "worker pod spec (securityContext, hostNetwork, hostPath, labels)",
                 "worker pods are created by the control pod through the Kubernetes API and are outside ArgoCD; needs kubectl" if route != "ssh" else "no worker pod is running now")
     return out
+
+
+# 모델 카탈로그 표 이름(제품 판의 사실): 이 표를 읽는 서비스가 카탈로그에 적힌 모델 주소를 부른다
+CATALOG_TABLE = "llm_model_catalog"
+
+
+def git(repo, *args):
+    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return p.returncode, p.stdout
+
+
+def serving_callers(workloads, model_serving, state):
+    """서빙 주소 설정 키 → 그 키를 읽는 워크로드(주기마다 이 설치에서 다시 정한다).
+    - 서비스와 가지: 워크로드 컨테이너 이미지 <레지스트리>/<제품>/<가지>/<서비스>:<태그> 의 마지막 두 마디. 저장소 모음 폴더(AEGIS_REPOS · 설치 파일 repos)에 그 이름의 저장소가 있는 것만 제품 서비스다
+    - 그 가지의 원격 참조(없으면 같은 이름의 로컬 가지) 코드(*.py · *.rs · *.ts)에서 키 이름을 찾는다
+    - 이 설치의 화면 계약을 만든 커밋(screens.json head)을 가진 저장소는 설정을 보여 주는 화면이라 호출 서비스가 아니다
+    - 찾은 키를 모두 적고 있는 서비스는 설정 정의(설정 저장 서비스)다: 다른 서비스가 하나도 읽지 않는 키에서만 호출 서비스로 둔다
+    - 모델 카탈로그 주소는 카탈로그 표를 읽는 서비스가 부른다
+    저장소 · 가지를 읽지 못한 서비스는 앞 판(원본 폴더 infra.json)의 결과를 그대로 쓰고 kept 와 이유를 남긴다. 앞 판도 없으면 그 서비스는 빠지고 이유가 남는다."""
+    keys = sorted({m["configKey"] for m in model_serving if m.get("configKey")})
+    repos = install.repos(INSTALL)
+    try:
+        prev = (json.loads((state / "infra.json").read_text(encoding="utf-8")).get("servingCallers") or {}).get("services") or {}
+    except (OSError, ValueError):
+        prev = {}
+    try:
+        screens_head = json.loads((state / "screens.json").read_text(encoding="utf-8")).get("head")
+    except (OSError, ValueError):
+        screens_head = None
+    if not repos:
+        why = "no source repos folder (AEGIS_REPOS or install file repos)"
+        missing("modelServing", "which service code reads the serving addresses", why + ("; previous result kept" if prev else ""))
+    images = {}
+    for w in workloads:
+        for c in w["containers"]:
+            parts = str(c["name"] or "").split("/")
+            if c["init"] or len(parts) < 3:
+                continue
+            one = images.setdefault(parts[-1], {"prefix": "/".join(parts[:-2]), "branches": set(), "workloads": set()})
+            one["branches"].add(parts[-2])
+            one["workloads"].add(w["id"])
+    product_prefixes = {v["prefix"] for n, v in images.items() if repos and (repos / n / ".git").exists()}
+    services = {}
+    for name, im in sorted(images.items()):
+        repo = repos / name if repos else None
+        has_repo = bool(repo and (repo / ".git").exists())
+        # 제품 서비스가 아닌 이미지(관측 · 외부 도구): 저장소가 없고 제품 이미지 경로도 아니고 앞 판의 서비스도 아니다
+        if not has_repo and im["prefix"] not in product_prefixes and name not in prev:
+            continue
+        info = {"image": f"{im['prefix']}/<branch>/{name}", "branches": sorted(im["branches"]), "workloads": sorted(im["workloads"]), "refs": [], "keys": [], "catalog": False}
+        refs = []
+        if has_repo:
+            remotes = git(repo, "remote")[1].split()
+            for br in sorted(im["branches"]):
+                ref = next((f"{r}/{br}" for r in remotes if git(repo, "rev-parse", "--verify", "-q", f"refs/remotes/{r}/{br}")[0] == 0), None)
+                ref = ref or (br if git(repo, "rev-parse", "--verify", "-q", f"refs/heads/{br}")[0] == 0 else None)
+                if ref:
+                    refs.append(ref)
+        if refs:
+            heads = {r: git(repo, "rev-parse", r)[1].strip() for r in refs}
+            old = prev.get(name) or {}
+            if old.get("heads") == heads and old.get("searched") == keys and old.get("screensHead") == screens_head:
+                # 같은 커밋 · 같은 키 · 같은 화면 계약이면 앞 판의 찾은 결과가 그대로다(코드 검색은 저장소마다 수 초가 걸린다)
+                info.update({k: old.get(k) for k in ("refs", "keys", "catalog", "ui")})
+            else:
+                found = set()
+                for ref in refs:
+                    _rc, txt = git(repo, "grep", "-o", "-h", "-F", *[a for k in keys + [CATALOG_TABLE] for a in ("-e", k)], ref, "--", "*.py", "*.rs", "*.ts")
+                    found |= {ln.rsplit(":", 1)[-1].strip() for ln in txt.splitlines() if ln.strip()}
+                info.update(refs=[f"{r}@{heads[r][:9]} ({git(repo, 'log', '-1', '--format=%cs', r)[1].strip()})" for r in refs],
+                            keys=sorted(found & set(keys)), catalog=CATALOG_TABLE in found,
+                            ui=bool(screens_head and git(repo, "cat-file", "-e", f"{screens_head}^{{commit}}")[0] == 0))
+            info.update(heads=heads, searched=keys, screensHead=screens_head)
+        else:
+            why = ("no source repos folder (AEGIS_REPOS or install file repos)" if not repos else
+                   f"no repo {name} in the repos folder" if not has_repo else f"branch {', '.join(sorted(im['branches']))} not in repo {name}")
+            old = prev.get(name)
+            if old and old.get("refs"):
+                info.update({k: old.get(k) for k in ("refs", "keys", "catalog", "ui")}, kept=True, why=why + "; previous result kept")
+            else:
+                info.update(why=why)
+            if repos:
+                missing("modelServing", f"which code of {name} reads the serving addresses", info["why"])
+        services[name] = info
+    readers = {n: set(i["keys"]) for n, i in services.items() if not i.get("ui")}
+    every = set().union(*readers.values()) if readers else set()
+    registry = {n for n, ks in readers.items() if every and ks >= every and len(readers) > 1}
+    for n in registry:
+        services[n]["registry"] = True
+
+    def pick(names):
+        named = [n for n in names if n not in registry] or names
+        return sorted({w for n in named for w in services[n]["workloads"]})
+
+    by_key = {k: pick([n for n, ks in readers.items() if k in ks]) for k in keys}
+    catalog = pick([n for n, i in services.items() if i.get("catalog") and not i.get("ui")])
+    return {"byKey": {k: v for k, v in by_key.items() if v}, "catalog": catalog, "services": services,
+            "unmapped": [k for k in keys if not by_key.get(k)]}
 
 
 # ---------------------------------------------------------------- main
@@ -994,11 +1319,12 @@ def main():
         state = out_dir
     t0 = time.time()
     cred = creds()
+    # 제품 판을 먼저 읽는다: 호스트 명령이 모델 주소가 가리키는 노드 포트를 쓴다
+    product = collect_product(cred, state)
     # --no-ssh: 주기 실행에서는 SSH 로그인을 반복하지 않고 ArgoCD · 제품 API 만 쓴다
-    k8s = None if "--no-ssh" in sys.argv else collect_ssh(cred)
+    k8s = None if "--no-ssh" in sys.argv else collect_ssh(cred, node_model_ports(product))
     if k8s is None:
         k8s = collect_argocd(cred, state)
-    product = collect_product(cred, state)
     if k8s is None:
         k8s = {"route": "none", "objs": [], "serverVersion": None, "secrets": None, "top": None, "host": None}
         missing("cluster", "all Kubernetes objects", "neither ssh nor argocd route worked")
@@ -1030,8 +1356,9 @@ def main():
         host["documented"] = documented_host()
     network = build_network(objs, workloads, policies, k8s["route"])
     model_serving = build_model_serving(product, workloads, network["services"], node_names, node_ips, host)
-    storage = build_storage(objs, workloads, configmaps, product)
-    sandbox = build_sandbox(objs, workloads, configmaps, policies, product, k8s["route"])
+    callers = serving_callers(workloads, model_serving, state)
+    storage = build_storage(objs, workloads, configmaps, product, network["services"], node_ips)
+    sandbox = build_sandbox(objs, workloads, configmaps, policies, product, k8s["route"], network["services"])
     sb = sandbox.get("workers") or {}
     usage = {"nodes": (k8s.get("top") or {}).get("nodes"), "pods": (k8s.get("top") or {}).get("pods"),
              "node": {"cpuUsagePct": (host or {}).get("cpuUsagePct"), "loadAvg": (host or {}).get("loadAvg"), "memoryUsedPct": ((host or {}).get("memory") or {}).get("usedPct"),
@@ -1041,9 +1368,13 @@ def main():
              "sandboxWorkers": {k: sb.get(k) for k in ("countNow", "memoryUsedBytes", "memoryLimitBytes", "coresUsed", "coresLimit")} if sb else None}
     if k8s["route"] != "ssh":
         missing("usage", "kubectl top nodes / pods (per-pod CPU and memory)", "metrics API is not readable through ArgoCD or the product API; needs kubectl")
-        for what in (f"namespace {PLATFORM_NS} (PostgreSQL, MinIO, Qdrant, Valkey, Fuseki): workloads, services, PVCs, NetworkPolicies",
-                     "namespaces kube-system, istio-system, argocd and any other namespace without an ArgoCD app"):
-            missing("workloads", what, "not managed by an ArgoCD app; needs kubectl")
+        # 읽지 못한 네임스페이스: 데이터 서비스가 도는 플랫폼 네임스페이스(주소 · 설치 파일에서)와 ArgoCD 자신의 네임스페이스. 이름을 적어 두지 않고 읽은 것에서 댄다
+        seen_ns = set(cluster["namespacesSeen"])
+        for ns in [x for x in storage["platformNamespaces"] if x not in seen_ns]:
+            engines = sorted({d["role"] for d in storage["dataServices"] if d.get("namespace") == ns})
+            missing("workloads", f"namespace {ns} ({', '.join(engines) or 'data services'}): workloads, services, PVCs, NetworkPolicies", "not managed by an ArgoCD app; needs kubectl")
+        others = sorted({a.get("namespace") for a in (app_view(o) for o in of_kind(objs, "Application")) if a.get("namespace")} - seen_ns)
+        missing("workloads", f"namespaces without an ArgoCD app ({', '.join(others + ['kube-system'])} and any other)", "not managed by an ArgoCD app; needs kubectl")
     if not (state / "pg.json").is_file():
         missing("modelServing", "modelConfigRef.pg (LLM model config rows from PostgreSQL)", "pg.json was not present when this ran; the product catalog ids are filled instead")
 
@@ -1058,10 +1389,11 @@ def main():
 
     sources = {"cluster": kube, "hosts": "host" if k8s.get("host") else (prod if host else None), "workloads": kube,
                "modelServing": src(kube, prod, "host" if k8s.get("host") else None), "network": kube, "storage": src(kube, prod), "sandbox": src(kube, prod),
-               "argocd": kube, "usage": src("kubectl" if k8s.get("top") else None, "argocd" if usage["requested"] else None, "host" if k8s.get("host") else prod), "config": src(kube, prod)}
+               "argocd": kube, "usage": src("kubectl" if k8s.get("top") else None, "argocd" if usage["requested"] else None, "host" if k8s.get("host") else prod), "config": src(kube, prod),
+               "servingCallers": "service repos at the install's image branches" if any(not s.get("kept") and s.get("refs") for s in callers["services"].values()) else None}
     meta["durationSec"] = round(time.time() - t0, 1)
-    infra = {"readAt": time.strftime("%Y-%m-%dT%H:%M:%S+09:00"), "source": source, "sources": sources, "cluster": cluster, "hosts": [host] if host else [], "workloads": workloads,
-             "modelServing": model_serving, "network": network, "storage": storage, "sandbox": sandbox,
+    infra = {"readAt": install.stamp(INSTALL), "source": source, "sources": sources, "cluster": cluster, "hosts": [host] if host else [], "workloads": workloads,
+             "modelServing": model_serving, "servingCallers": callers, "network": network, "storage": storage, "sandbox": sandbox,
              "argocd": [app_view(a) for a in of_kind(objs, "Application")], "usage": usage,
              "config": {"configMaps": configmaps, "secrets": secrets,
                         "productServices": product.get("serverStatus"), "localModelFiles": [{k: m.get(k) for k in ("name", "format", "size_mb", "model_type", "path")} for m in (product.get("localModels") or {}).get("models") or []]},
@@ -1077,7 +1409,9 @@ def main():
             print(f"route {r:8s} {'ok' if meta['routes'][r].get('ok') else 'skipped: ' + str(meta['routes'][r].get('why'))}")
     print(f"nodes {cluster['nodeCount']} | gpus {len((host or {}).get('gpus') or [])} | workloads {len(workloads)} | pods {len(pods)} | modelServing {len(model_serving)}")
     print(f"services {len(network['services'])} | routes {len(network['virtualServices']) + len(network['ingresses'])} | netpol {len(policies)} | without netpol {cov['withoutPolicy']}/{cov['workloads']}")
-    print(f"pvcs {len(storage['pvcs'])} | sandbox workers {(sandbox.get('workers') or {}).get('countNow')} | argocd apps {len(infra['argocd'])} | saved {out_dir / 'infra.json'}")
+    print(f"pvcs {len(storage['pvcs'])} | data services {len(storage['dataServices'])} | sandbox runner {[c['id'] for c in sandbox['control']]} ({sandbox['controlFoundBy']}) | sandbox workers {(sandbox.get('workers') or {}).get('countNow')} | argocd apps {len(infra['argocd'])}")
+    print(f"serving callers: keys {len(callers['byKey'])} mapped, unmapped {callers['unmapped']} | catalog {callers['catalog']} | services {[(n, s.get('refs'), 'kept' if s.get('kept') else s.get('why') or 'read') for n, s in callers['services'].items()]}")
+    print(f"saved {out_dir / 'infra.json'}")
 
 
 if __name__ == "__main__":
