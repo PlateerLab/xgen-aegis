@@ -8,7 +8,7 @@
 import { BUNDLE_EFFECTS, CODE_FACT_LINKS, DEPLOY_TEMPLATES, FACT_BASIS, GENY, PLATFORM_FACT_IDS, REC_MODEL_LIMIT, SETTING_TARGETS, fillDeploy, gateLinks } from '../cases/geny';
 import { buildBaseline, type OrgValues } from '../model/baseline';
 import { modelCapped } from '../model/rules';
-import { ACTION_TYPES, LT, NEAR_PCT, OT, fmtValue, registerSettings, registerTypes, setPolicy, type DynamicType } from '../model/schema';
+import { ACTION_TYPES, LT, NEAR_PCT, OT, fmtValue, registerPlaces, registerSettings, registerTypes, setPolicy, type DynamicType } from '../model/schema';
 import { registerContractOps } from '../model/manage';
 import { World, type CaseData, type Link, type Menu, type Obj } from '../model/world';
 import { addActivity } from './activity';
@@ -253,9 +253,21 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   });
   (d.approvalPolicies?.actions ?? []).forEach((a: J) => {
     // 요청 자체가 결재인 행위(always_required)는 켜고 끔과 상관없이 결재를 받는다: 제품도 결재 필수로 세고 그 칸을 잠근다
-    o(`act-${a.action_type}`, 'ApprovalAction', a.label || a.action_type, { key: a.action_type, exists: true, required: !!(a.required || a.always_required), ...(a.always_required ? { alwaysRequired: true } : {}), lineLocked: !!a.line_locked });
-    if (a.default_line_id) l('routesTo', `act-${a.action_type}`, `line-${a.default_line_id}`);
+    const props: Obj['props'] = { key: a.action_type, exists: true, required: !!(a.required || a.always_required), ...(a.always_required ? { alwaysRequired: true } : {}), lineLocked: !!a.line_locked, ...(a.domain ? { domain: String(a.domain) } : {}) };
+    // 제품에 없다고 적은 사실도 설치 결재 목록에 그 키가 있으면 설치의 행위다(사실의 아이디는 그대로 두어 사실끼리의 링크를 잇는다)
+    const fact = objects.find((x) => x.type === 'ApprovalAction' && x.props.key === a.action_type);
+    if (fact) { ['severity', 'unverified'].forEach((k) => delete fact.props[k]); Object.assign(fact.props, props); if (a.label) fact.title = a.label; }
+    const id = fact?.id ?? o(`act-${a.action_type}`, 'ApprovalAction', a.label || a.action_type, props);
+    if (a.default_line_id) l('routesTo', id, `line-${a.default_line_id}`);
   });
+  /** 결재 행위 키 → 아이디. 제품 코드가 그 흐름을 이 행위로 결재한다고 아는데 설치 결재 목록에 없으면, 제품 판을 확인한 경우에만
+   * 「제품에 없는 행위」로 만들어 공백이 보이게 한다(판을 모르면 잇지 않는다) */
+  const aid = (key: string) => {
+    const x = objects.find((y) => y.type === 'ApprovalAction' && y.props.key === key);
+    if (x) return x.id;
+    if (factsVerified && read('approvalPolicies')) return o(`act-${key}`, 'ApprovalAction', ACTION_TYPES.find((t) => t.key === key)?.label ?? key, { key, exists: false, basis });
+    return `act-${key}`;
+  };
   // 결재선에 평가지가 걸린 양식이 기본 결재선으로 쓰이는가
   const evalInUse = links.some((x) => x.type === 'routesTo' && links.some((y) => y.type === 'usesForm' && y.from === x.to && links.some((z) => z.type === 'evaluates' && z.from === y.to)));
   if (ev) objects.find((x) => x.id === 'eval-active')!.props.inApproval = evalInUse;
@@ -301,7 +313,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const gp = String(cfg.GUARDER_PROVIDER ?? 'none');
   o('cp-guard', 'ControlPolicy', '가드레일', { policyType: 'guarder', enabled: gp !== 'none' && gp !== '', points: [], failOpen: truthy(cfg.GUARDER_FAIL_OPEN), onGeny: false, exists: true, ...cfgUnread });
   l('configures', sid('GUARDER_PROVIDER'), 'cp-guard'); l('configures', 'set-tpdefault', 'set-toolperm');
-  l('configures', sid('SHARE_POLICY'), 'act-agent.share'); l('configures', 'set-exempt', 'act-agent.deploy'); l('configures', 'set-apfail', 'act-agent.deploy');
+  l('configures', sid('SHARE_POLICY'), aid('agent.share')); l('configures', 'set-exempt', aid('agent.deploy')); l('configures', 'set-apfail', aid('agent.deploy'));
   objects.filter((x) => x.type === 'ToolBundle').forEach((b) => l('configures', 'set-toolperm', b.id));
   l('configures', sid('SMTP_ALLOWED_DOMAINS'), 'tb-msg');
 
@@ -339,7 +351,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
         l('owns', `u-${a.user_id}`, id);
         // 앱을 만드는 Geny 는 앱 도구를 쓰고 러너 샌드박스에서 실행된다(정의를 읽지 않아 다른 구성은 비운다)
         if (appCount.has(wid)) { l('callsTool', id, 'gt-app'); l('runsIn', id, 'sbx'); }
-        if (a.is_shared) { (a.share_roles ?? []).forEach((rn: string) => roleIdByName[rn] && l('sharedWith', id, roleIdByName[rn])); l('gatedBy', id, 'act-agent.share'); l('configures', 'set-sharerun', id); l('configures', 'set-defview', id); l('configures', sid('SHARE_PERMISSION_MODE'), id); }
+        if (a.is_shared) { (a.share_roles ?? []).forEach((rn: string) => roleIdByName[rn] && l('sharedWith', id, roleIdByName[rn])); l('gatedBy', id, aid('agent.share')); l('configures', 'set-sharerun', id); l('configures', 'set-defview', id); l('configures', sid('SHARE_PERMISSION_MODE'), id); }
       } else draft[`u-${a.user_id}`] = (draft[`u-${a.user_id}`] ?? 0) + 1;
       return;
     }
@@ -414,11 +426,11 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     const secrets = nodes.flatMap((n) => (n.params?.plain_secrets ?? []).map((s: string) => `${resOf(String(n.fn ?? ''))?.label ?? NODE_LABEL[String(n.fn ?? '')] ?? n.name}.${s}`));
     if (secrets.length) objects.find((x) => x.id === id)!.props.plainSecrets = secrets;
     // 결재 · 공통 동작
-    if (a.deployment_stage !== 'idle' || a.is_deployed) { l('gatedBy', id, 'act-agent.deploy'); l('gatedBy', id, 'act-agent.redeploy'); l('configures', 'set-deployfb', id); l('configures', 'set-subagent', id); }
+    if (a.deployment_stage !== 'idle' || a.is_deployed) { l('gatedBy', id, aid('agent.deploy')); l('gatedBy', id, aid('agent.redeploy')); l('configures', 'set-deployfb', id); l('configures', 'set-subagent', id); }
     // 고정 여부 조회 실패(30초 판정)가 닿는 대상: 배포된 에이전트와 고정본(freeze.py:27,77-93)
     if (stage === 'deployed' || a.is_frozen) l('configures', 'set-frozenfail', id);
     if (engine === 'geny_rsi') ['set-rsi', 'set-rsirec', 'set-quotafail'].forEach((s) => l('configures', s, id));
-    if (a.is_shared) { l('gatedBy', id, 'act-agent.share'); l('configures', 'set-sharerun', id); l('configures', 'set-defview', id); l('configures', sid('SHARE_PERMISSION_MODE'), id); }
+    if (a.is_shared) { l('gatedBy', id, aid('agent.share')); l('configures', 'set-sharerun', id); l('configures', 'set-defview', id); l('configures', sid('SHARE_PERMISSION_MODE'), id); }
     l('appliesTo', 'cp-pii', id);
     if (fwOn) l('appliesTo', 'cp-forbid', id);
   });
@@ -449,7 +461,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
       usedMB: toMB(row?.sandbox_largest_bytes), pods: int(row?.pods),
     }));
     l('hasResource', id, sb);
-    [ws, sb].forEach((r) => l('gatedBy', r, 'act-agent.resources'));
+    [ws, sb].forEach((r) => l('gatedBy', r, aid('agent.resources')));
     if (!row?.workspace_custom) l('configures', sid('AGENT_RESOURCE_WORKSPACE_DEFAULT_MB'), ws);
     if (!row?.sandbox_custom) l('configures', sid('AGENT_RESOURCE_SANDBOX_DEFAULT_MB'), sb);
     l('configures', sid('XGEN_STORAGE_ENCRYPTION_ENABLED'), ws);
@@ -605,7 +617,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // SSH 묶음을 쓰는 에이전트는 사용자 개인 SSH 서버에 접속한다
   objects.filter((x) => x.type === 'Agent' && links.some((y) => y.type === 'callsTool' && y.from === x.id && y.to === 'tb-ssh')).forEach((x) => l('uses', x.id, 'ssh-personal'));
   // 도구 게시 결재
-  l('gatedBy', 'gt-forge', 'act-tool.publish');
+  l('gatedBy', 'gt-forge', aid('tool.publish'));
 
   // 결재 문서(결재 로그 전체). target_ref 형식: agent.deploy `workflow:<id>`, db.* `db.create|connection_id=<n>`, app.* `app.share|workflow_id=<id>,item_id=share:<slug>`
   const now = Date.parse(raw.readAt) || Date.now();
@@ -854,8 +866,9 @@ export function caseFromSnapshot(s: LiveSnapshot): CaseData {
   const links = known.length === s.objects.length ? s.links : s.links.filter((x) => ids.has(x.from) && ids.has(x.to) && LT[x.type]);
   const menus = (s.menus ?? []).map((m) => ({ ...m, types: (m.types ?? []).filter((t) => OT[t]), ...(m.primary ? { primary: m.primary.filter((t) => OT[t]) } : {}) }));
   registerContractOps(menus);
-  // 운영 설정 값의 이름표 · 단위(설치의 선택지와 사실이 적은 뜻)
+  // 운영 설정 값의 이름표 · 단위(설치의 선택지와 사실이 적은 뜻)와 종류마다의 관리 화면(규칙의 조치 위치)
   registerSettings(known);
+  registerPlaces(menus);
   return {
     id: 'live', name: 'XGEN', short: 'XGEN', basis: s.basis, desc: s.desc,
     objects: known, links, baseline: buildBaseline(known, links, PUBLIC_ORG), menus, types: s.types ?? [], steps: {},

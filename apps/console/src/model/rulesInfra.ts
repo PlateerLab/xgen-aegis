@@ -2,7 +2,7 @@
 // 인프라 Object 가 없는 데이터에서는 아무것도 내지 않는다.
 
 import type { Finding, Rule } from './rules';
-import { NEAR_PCT } from './schema';
+import { NEAR_PCT, placeOfType } from './schema';
 import type { Obj, World } from './world';
 
 const DEPLOY = '배포 저장소(배포 값)';
@@ -137,7 +137,7 @@ export const INFRA_RULES: Rule[] = [
         affected: ids(hit), anchor: (third[0] ?? hit[0]).id,
         detail: `임베딩 · 비전 · 음성 같은 보조 모델 호출에는 문서 본문과 이미지 · 음성이 그대로 실립니다.${third.length ? ` 외부 제공사로 가는 호출이 ${cnt(third.length)}종 있습니다.` : ' 회사 도메인이지만 공인망을 거쳐 전송됩니다.'}`,
         fix: '클러스터 안 또는 내부망의 서빙 주소로 변경하거나, 외부 전송이 필요한 용도와 데이터 범위를 정해 승인 기록을 남깁니다.',
-        where: '환경 설정 > 전체 설정',
+        where: placeOfType('Setting'),
       }];
     },
   },
@@ -262,7 +262,7 @@ export const INFRA_RULES: Rule[] = [
         affected: ids([...hit, ...hit.flatMap((v) => w.in(v.id, 'mounts'))]), anchor: hit[0].id,
         detail: '제품의 시스템 상태 확인에서 이 저장소가 정상으로 응답하지 않습니다. 저장소가 실제로 내려갔거나 상태 확인 설정이 맞지 않는 경우입니다.',
         fix: '저장소 상태와 상태 확인 주소를 점검합니다.',
-        where: '시스템 상태',
+        where: '',
       }];
     },
   },
@@ -292,7 +292,7 @@ export const INFRA_RULES: Rule[] = [
         affected: ids([...hit, ...hit.flatMap((g) => w.in(g.id, 'usesGpu'))]), anchor: hit[0].id,
         detail: '시스템 상태 API 가 GPU 메모리 사용률만 제공하고 연산 사용률과 모델별 점유량은 제공하지 않습니다. 어느 모델이 GPU 를 얼마나 쓰는지 관리 화면에서 확인할 수 없습니다.',
         fix: '시스템 상태에 GPU 연산 사용률과 모델별 메모리 점유량을 추가합니다.',
-        where: '시스템 상태',
+        where: '',
       }];
     },
   },

@@ -2,7 +2,7 @@
 // 같은 규칙이 실데이터 · dev-Geny 예시 · 은행 사례에서 다른 결과를 내는 것이 곧 사례의 차이다.
 
 import type { Obj } from './world';
-import { fmtMB, fmtSetting, fmtValue, NEAR_PCT, usageState } from './schema';
+import { fmtMB, fmtSetting, fmtValue, NEAR_PCT, placeOfType, usageState } from './schema';
 import { World } from './world';
 import { runners } from './toolJudge';
 import { coverage, membersOf } from './tokenJudge';
@@ -53,14 +53,13 @@ export const KEY_RULES: string[] = ['auth-key', 'admin-session'];
 export const KIND_LABEL: Record<FindingKind, string> = { setting: '설정으로 해결', product: '제품 보강', ops: '운영 조치' };
 export const SEVERITY_LABEL: Record<Severity, string> = { high: '높음', mid: '보통', low: '낮음' };
 
-const HIGH_ACTIONS = ['agent.deploy', 'agent.redeploy', 'db.share', 'db.write', 'api.register', 'mcp.connect', 'app.api_deploy', 'app.api_redeploy'];
-const LOW_ACTIONS = ['collection.create', 'filestore.upload', 'filestore.embed'];
-/** 제품에 없는 결재 행위 가운데 등급이 보통인 것(그 밖은 높음). */
-const MID_MISSING_ACTIONS = ['resource.purge', 'package.install', 'tool.register', 'agent.store_publish', 'model.change', 'config.change', 'agent.self_change', 'app.create', 'teams.invite', 'agent.freeze', 'agent.duplicate'];
+/** 결재 행위의 무게: 행위 키 끝의 동사(제품의 이름 짓는 관례)로 정한다. 바깥이나 다른 사람에게 여는 행위는 높음,
+ * 만들기 · 올리기 · 고치기는 낮음, 그 밖은 보통. 설치에 새 행위가 생겨도 같은 기준을 쓴다 */
+const OPEN_VERB = /(deploy|release|share|publish|connect|register|write|network|expose)$/;
+const LIGHT_VERB = /(create|upload|update|embed)$/;
+const actionWeight = (key: string): Severity => { const verb = key.split('.').pop() ?? ''; return OPEN_VERB.test(verb) ? 'high' : LIGHT_VERB.test(verb) ? 'low' : 'mid'; };
 /** 코드에서 잠근 묶음(역할 설정이나 워크플로 예외로 열 수 없다). */
 const CODE_LOCKED = ['pgmcp'];
-const RES_MENU = 'Agent 운영 > Agent 자원 관리';
-const TQ_MENU = 'Agent 운영 > 사용자 토큰 대시보드 > 정책 설정';
 /** 배포 API 가 배포 단위 허용 범위 없이 쓰면 안 되는 바깥 묶음. */
 const OUTSIDE_BUNDLES = ['db', 'msg', 'api', 'mcp', 'ssh', 'git', 'work', 'web', 'workflow'];
 
@@ -192,11 +191,11 @@ export const RULES: Rule[] = [
       const gated = w.in(a.id, 'gatedBy');
       if (!gated.length) return [];
       return [{
-        id: `approval-missing:${a.props.key}`, rule: 'approval-missing', title: `${a.title}에 결재가 없음`, severity: MID_MISSING_ACTIONS.includes(String(a.props.key)) ? 'mid' as const : 'high' as const, kind: 'product' as const, category: 'approval' as const,
+        id: `approval-missing:${a.props.key}`, rule: 'approval-missing', title: `${a.title}에 결재가 없음`, severity: (a.props.severity as Severity | undefined) ?? actionWeight(String(a.props.key)), kind: 'product' as const, category: 'approval' as const,
         affected: ids([...gated, ...gated.flatMap((g) => w.in(g.id, 'uses')), ...gated.filter((g) => g.type === 'AgentTool').flatMap((g) => w.in(g.id, 'callsTool')), ...gated.flatMap((g) => resourceAgents(w, g))]), anchor: a.id,
         detail: `${a.title}${josa(a.title, '은', '는')} 결재를 거치는 행위로 정의되어 있지 않습니다. 승인된 것만 운영에 들어오게 하려면 이 통로에도 결재가 필요합니다.`,
         fix: `결재 대상 행위에 「${a.title}」${josa(a.title, '을', '를')} 추가하고 결재선을 지정합니다.`,
-        where: '결재 설정 > 결재 목록 설정',
+        where: placeOfType('ApprovalAction'),
       }];
     }),
   },
@@ -210,14 +209,15 @@ export const RULES: Rule[] = [
       // 첫 배포는 결재 필수가 아닌데 재배포는 결재 필수인 역전
       const pair = /deploy$/.test(key) && !/redeploy$/.test(key) ? w.action(key.replace(/deploy$/, 'redeploy')) : undefined;
       const reversed = !!pair && pair.props.exists !== false && pair.props.required === true;
-      const publicApp = key === 'app.share' && gated.some((g) => g.type === 'AgentApp' && g.props.audience === 'public');
+      // 누구나 볼 수 있게 열린 앱을 거치는 행위는 높음
+      const publicApp = gated.some((g) => g.type === 'AgentApp' && g.props.audience === 'public');
       return [{
         id: `approval-off:${key}`, rule: 'approval-off', title: `${a.title}에 결재를 설정하지 않음`,
-        severity: publicApp || HIGH_ACTIONS.includes(key) ? 'high' as const : LOW_ACTIONS.includes(key) ? 'low' as const : 'mid' as const,
+        severity: publicApp ? 'high' as const : actionWeight(key),
         kind: 'setting' as const, category: 'approval' as const, affected: ids(gated), anchor: a.id,
         detail: `${a.title}${josa(a.title, '이', '가')} 결재 없이 바로 효력을 가집니다.${reversed ? ' 재배포는 결재 필수인데 첫 배포는 결재 필수가 아닙니다.' : ''}${publicApp ? ' 누구나 볼 수 있게 공유된 앱이 있습니다.' : ''}`,
         fix: `${a.title}${josa(a.title, '을', '를')} 결재 필수로 두고 결재선을 지정합니다.`,
-        where: '결재 설정 > 결재 목록 설정',
+        where: placeOfType('ApprovalAction'),
       }];
     }),
   },
@@ -236,7 +236,7 @@ export const RULES: Rule[] = [
         affected: ids(hit), anchor: share?.id ?? s.id,
         detail: '공유 정책이 배포와 무관해서, 결재 전 에이전트도 공유로 여러 사용자가 씁니다. 공유 대신 결재를 거친 배포로 여는 것이 권고 방향입니다.',
         fix: `${s.title} 값을 「배포 승인 후 공유」로 변경해 공유가 배포 결재를 따르게 합니다.`,
-        where: '환경 설정 > 전체 설정',
+        where: placeOfType('Setting'),
       }];
     },
   },
@@ -251,7 +251,7 @@ export const RULES: Rule[] = [
         affected: ids(w.ofType('ApprovalAction').filter((a) => a.props.required)), anchor: s.id,
         detail: '슈퍼유저는 결재 필수 행위도 결재 없이 실행합니다. 관리자 계정으로 만든 에이전트는 결재 기록이 남지 않습니다.',
         fix: '슈퍼유저 면제를 해제합니다.',
-        where: '결재 설정 > 결재 목록 설정',
+        where: placeOfType('ApprovalAction'),
       }];
     },
   },
@@ -266,7 +266,7 @@ export const RULES: Rule[] = [
         affected: ids(hit), anchor: hit[0].id,
         detail: `결재 필수 행위 ${hit.length}개가 결재선을 고정하지 않았습니다. 고정하지 않으면 기본 결재선은 결재 창을 미리 채울 뿐이고, 요청자가 공용 결재선이나 직접 만든 결재선으로 변경해 상신합니다.`,
         fix: '필수 행위마다 기본 결재선을 정하고 「결재선 고정」을 켭니다.',
-        where: '결재 설정 > 결재 목록 설정',
+        where: placeOfType('ApprovalAction'),
       }];
     },
   },
@@ -281,7 +281,7 @@ export const RULES: Rule[] = [
         affected: ids(hit), anchor: hit[0].id,
         detail: `${hit.map((a) => a.title).join(', ')} 은(는) 결재가 필수인데 기본 결재선이 비어 있어, 요청마다 요청자가 결재선을 처음부터 선택합니다.`,
         fix: '행위마다 기본 결재선을 정하고 고정합니다.',
-        where: '결재 설정 > 결재 목록 설정',
+        where: placeOfType('ApprovalAction'),
       }];
     },
   },
@@ -298,7 +298,7 @@ export const RULES: Rule[] = [
         affected: ids(su), anchor: w.setting('APPROVAL_SUPERUSER_EXEMPT')?.id,
         detail: `슈퍼유저는 관리 화면 권한 검사를 건너뜁니다${ex ? '. 결재 면제가 켜져 있어 결재 필수 행위도 결재 없이 실행합니다' : ''}. 시험 계정이 슈퍼유저로 남아 있으면 결재 · 권한 설계가 그만큼 비어 있습니다.`,
         fix: '운영자 몇 명만 슈퍼유저로 두고, 나머지는 역할(거버넌스 · 시스템 관리)로 옮깁니다.',
-        where: '사용자 / 접근제어 > 사용자 관리',
+        where: placeOfType('Person'),
       }];
     },
   },
@@ -328,7 +328,7 @@ export const RULES: Rule[] = [
         affected: ids(hit),
         detail: '결재선 단계에는 특정 사용자만 지정됩니다. 담당자가 바뀌면 결재선을 하나씩 수정해야 하고 부서 · 역할 기준 결재선을 만들 수 없습니다.',
         fix: '결재선 단계를 역할 또는 대상 자원 주인으로 지정하고, 요청자는 자동 제외하며, 남는 결재자가 없는 경우 대체 역할이 결재합니다.',
-        where: '결재 설정 > 결재선 관리',
+        where: placeOfType('ApprovalLine'),
       }];
     },
   },
@@ -340,7 +340,7 @@ export const RULES: Rule[] = [
       affected: ids([s, ...w.out(s.id, 'triggers')]), anchor: w.action('agent.deploy')?.id,
       detail: '배포 결재는 그 시점의 버전을 엽니다. 예약 작업은 에이전트 원본을 실행하므로 결재 뒤 변경된 내용도 사용자 확인 없이 그대로 실행됩니다.',
       fix: '예약 작업이 승인된 발행본으로 실행되게 합니다.',
-      where: 'Agent 운영 > Agent 관리 > 작업',
+      where: placeOfType('ScheduledJob'),
     })),
   },
   {
@@ -430,7 +430,7 @@ export const RULES: Rule[] = [
           affected: ids(all), anchor: s.id,
           detail: '역할별로 에이전트가 쓸 수 있는 도구 묶음(DB · 메일 · API · MCP)을 정하고 실행 직전에 판정하는 장치가 없습니다.',
           fix: '도구 권한(역할별 허용 묶음 · 실행 직전 판정 · 사용 기록)을 추가합니다.',
-          where: '사용자 / 접근제어 > 도구 권한',
+          where: placeOfType('ToolBundle'),
         }];
       if (s.props.value === 'off')
         return [{
@@ -438,7 +438,7 @@ export const RULES: Rule[] = [
           affected: ids(all), anchor: s.id,
           detail: `판정이 꺼져 있어 누가 어떤 도구 묶음을 쓰든 판정도 기록도 하지 않습니다.${w.links.some((x) => x.type === 'allows') ? '' : ' 역할별 허용 묶음도 비어 있습니다.'} 판정이 꺼진 경우 실행자 신원이 없는 MCP · API 도구 호출은 소유 · 공유 검사도 생략합니다.`,
           fix: '판정을 켜고 역할별 허용 묶음을 지정합니다. 처음에는 기록만으로 위반을 모은 뒤 막기로 변경합니다.',
-          where: '사용자 / 접근제어 > 도구 권한',
+          where: placeOfType('ToolBundle'),
         }];
       const observe = w.ofType('Role').filter((r) => r.props.toolMode === 'observe');
       const def = w.setting('TOOL_PERMISSION_DEFAULT_MODE');
@@ -451,7 +451,7 @@ export const RULES: Rule[] = [
           affected: ids(all), anchor: s.id,
           detail: `기록만인 역할: ${observe.map((r) => r.title).join(', ') || '없음'}. 역할을 설정하지 않은 사용자에게 적용하는 기본 적용 방식: ${fmtSetting(def?.props.value)}. 허용 밖 도구 호출도 실행되고 위반(통과)으로만 남습니다.${viol.length ? ` 위반(통과)이 쌓인 묶음: ${viol.map((d) => `${bundleName(d)} ${Number(d.props.violation)}건`).join(' · ')}.` : ''}`,
           fix: '사용 기록에서 위반을 확인한 뒤 역할을 막기로 변경하고, 꼭 필요한 곳은 워크플로 예외로 엽니다.',
-          where: '사용자 / 접근제어 > 도구 권한',
+          where: placeOfType('ToolBundle'),
         }];
       }
       return [];
@@ -482,7 +482,7 @@ export const RULES: Rule[] = [
             byCode.some((b) => b.props.key !== 'pgmcp') ? '코드에 고정된 묶음을 쓰지 않게 정리합니다.' : '',
             byCeiling.length ? '회사 상한 밖 묶음을 쓰는 에이전트와 사용 중인 워크플로 예외를 먼저 정리하거나 상한을 조정합니다(도구 권한 완화 결재).' : '',
           ].filter(Boolean).join(' '),
-          where: '사용자 / 접근제어 > 도구 권한 > 사용 기록',
+          where: placeOfType('ToolDecision'),
         });
       }
       // 잠금 대상(코드에서 잠근 묶음 · 회사 상한 밖 묶음)이 잠겨 있지 않으면 역할 설정과 예외로 열 수 있게 된다
@@ -492,7 +492,7 @@ export const RULES: Rule[] = [
         affected: ids([...open, ...open.flatMap((b) => [...w.in(b.id, 'callsTool'), ...w.in(b.id, 'allows'), ...w.in(b.id, 'opens')])]), anchor: open[0].id,
         detail: `${open.map((b) => `${b.title}(${lockedBy(b)})`).join(', ')} 묶음이 잠겨 있지 않아 역할 설정과 워크플로 예외로 허용할 수 있습니다.`,
         fix: '묶음을 잠급니다.',
-        where: '사용자 / 접근제어 > 도구 권한',
+        where: placeOfType('ToolBundle'),
       });
       return out;
     },
@@ -508,7 +508,7 @@ export const RULES: Rule[] = [
         affected: ids([x, ...w.out(x.id, 'triggers')]), anchor: s.id,
         detail: '도구 권한 판정은 신원 없는 호출을 기록만이어도 막습니다. 예약 실행이 신원 없이 실행되는 경우 판정을 켠 뒤 멈춥니다.',
         fix: '판정을 켜기 전에 예약 실행이 워크플로 주인의 신원으로 실행되는지 확인합니다.',
-        where: 'Agent 운영 > Agent 관리 > 작업',
+        where: placeOfType('ScheduledJob'),
       }));
     },
   },
@@ -523,7 +523,7 @@ export const RULES: Rule[] = [
         affected: ids(hit.flatMap((x) => w.out(x.id, 'exceptionOn'))), anchor: hit[0].id,
         detail: '예외는 부여한 시점의 버전에 지정됩니다. 워크플로를 수정해 저장하면 그 예외는 쓰이지 않습니다.',
         fix: '새 버전에 다시 부여하거나 회수합니다.',
-        where: '사용자 / 접근제어 > 도구 권한 > 워크플로 예외',
+        where: placeOfType('ToolException'),
       }];
     },
   },
@@ -695,7 +695,7 @@ export const RULES: Rule[] = [
         affected: ids(hit), anchor: (def ?? s).id,
         detail: `역할이 없는 사용자 ${none}명과 도구 권한을 정하지 않은 역할만 가진 사용자 ${hit.length - none}명은 기본 적용 방식(${fmtSetting(def?.props.value)})으로 판정됩니다. 기본 적용 방식을 막기로 변경하면 이 사용자들의 묶음 호출이 모두 막힙니다.`,
         fix: '기록만 기간의 사용 기록을 확인해 역할을 지정하거나 역할에 도구 권한을 정한 뒤 막기로 변경합니다.',
-        where: '사용자 / 접근제어 > 사용자 관리',
+        where: placeOfType('Person'),
       }];
     },
   },
@@ -778,14 +778,14 @@ export const RULES: Rule[] = [
         affected: ids(applied(p)), anchor: p.id,
         detail: '개인정보 통제 정책의 사용을 중지해 적용 지점 어디에서도 개인정보를 가리지 않습니다.',
         fix: '개인정보 통제 정책을 사용으로 변경합니다.',
-        where: 'AI 거버넌스 > 통제 정책 관리',
+        where: placeOfType('ControlPolicy'),
       });
       else if (p?.props.enabled && !(hasPoint(p, 'model_input') && hasPoint(p, 'upload'))) out.push({
         id: 'pii-points', rule: 'pii-points', title: '개인정보 통제가 채팅 입력에만 적용', severity: 'mid', kind: 'setting', category: 'content',
         affected: ids(agentsUsing(w, ['DbConnection', 'ApiTool', 'Collection', 'McpServer'])), anchor: p.id,
         detail: 'DB 조회 결과 · 문서 컨텍스트 · 도구 결과가 모델에 들어갈 때와 업로드에는 개인정보 통제가 꺼져 있습니다.',
         fix: '모델 입력 마스킹과 업로드 개인정보 제거를 켭니다.',
-        where: 'AI 거버넌스 > 통제 정책 관리',
+        where: placeOfType('ControlPolicy'),
       });
       const f = policy(w, 'forbidden');
       if (f && stopped(f)) out.push({
@@ -793,7 +793,7 @@ export const RULES: Rule[] = [
         affected: ids(applied(f)), anchor: f.id,
         detail: '금칙어 통제 정책의 사용을 중지해 적용 지점 어디에서도 금칙어를 검사하지 않습니다.',
         fix: '금칙어 통제 정책을 사용으로 변경합니다.',
-        where: 'AI 거버넌스 > 통제 정책 관리',
+        where: placeOfType('ControlPolicy'),
       });
       return out;
     },
@@ -831,7 +831,7 @@ export const RULES: Rule[] = [
         affected: ids(agents(w).filter((a) => a.props.stage === 'deployed')), anchor: g.id,
         detail: g.props.enabled ? '판정 모델이 응답하지 못하면 판정 없이 통과시킵니다.' : '가드레일 제공자가 지정되지 않았습니다.',
         fix: '가드레일을 사용으로 두고 「실패한 경우 통과」를 아니요로 변경합니다.',
-        where: '환경 설정 > 가드레일',
+        where: placeOfType('ControlPolicy'),
       }];
     },
   },
@@ -879,7 +879,7 @@ export const RULES: Rule[] = [
         affected: ids(hit), anchor: w.action('agent.deploy')?.id,
         detail: '시스템 프롬프트에 조회 · 답변 범위 제한이 없는 채로 배포되었습니다. 배포 결재에서 이 항목을 확인해야 합니다.',
         fix: '범위 제한 문구를 넣고 재배포 결재를 상신합니다. 결재 양식에 확인 항목을 둡니다.',
-        where: 'Agent 운영 > Agent 관리',
+        where: placeOfType('Agent'),
       }];
     },
   },
@@ -913,14 +913,14 @@ export const RULES: Rule[] = [
         affected: [s.id, ...users], anchor: w.setting('SANDBOX_ROLE')?.id,
         detail: '공용 파드(legacy)에서는 사용자 사이의 파일 · 프로세스 격리가 없습니다.',
         fix: `${w.setting('SANDBOX_ROLE')?.title ?? '러너 역할'} 값을 「${fmtSetting('control', 'SANDBOX_ROLE')}」로 변경합니다.`,
-        where: '샌드박스 배포 값',
+        where: '',
       });
       if (s.props.confine !== 'require') out.push({
         id: `sandbox-confine:${s.id}`, rule: 'sandbox', title: s.props.confine === 'off' ? '셸 격리 꺼짐' : s.props.confine === 'unknown' ? '셸 격리 설정을 확인하지 못함' : '셸 격리가 가능한 경우에만 적용', severity: s.props.confine === 'off' ? 'high' : 'low', kind: 'setting', category: 'isolation',
         affected: [s.id], anchor: w.setting('SANDBOX_SHELL_CONFINE')?.id,
         detail: s.props.confine === 'off' ? '명령을 세션 계정 · 마운트 격리 없이 실행합니다.' : `${s.props.confine === 'unknown' ? '배포 값을 알려 주는 API 가 없어 설정 값을 확인하지 못했습니다. 기본값은 가능한 경우입니다. ' : ''}격리 도구를 쓸 수 없는 환경에서는 격리 없이 셸이 실행됩니다.`,
         fix: `${w.setting('SANDBOX_SHELL_CONFINE')?.title ?? '셸 격리'} 값을 「${fmtSetting('require', 'SANDBOX_SHELL_CONFINE')}」로 변경합니다.`,
-        where: '샌드박스 배포 값',
+        where: '',
       });
       if (!deny.includes('corp_db')) out.push({
         id: `sandbox-corpdb:${s.id}`, rule: 'sandbox', title: '샌드박스에서 회사 DB 대역 연결 가능', severity: 'high', kind: 'product', category: 'isolation',
@@ -966,7 +966,7 @@ export const RULES: Rule[] = [
         affected: ids(hit), anchor: s.id,
         detail: '허용 도메인이 비어 있어 메일 발송 노드가 사외 주소로도 보낼 수 있습니다(수신자 수 상한만 있음). 이 값은 메일 발송 노드에만 적용되고 Geny 기본 도구 gmail_send 는 대상이 아닙니다.',
         fix: `${s.title}에 사내 도메인을 추가합니다.`,
-        where: '환경 설정 > 전체 설정',
+        where: placeOfType('Setting'),
       }];
     },
   },
@@ -982,7 +982,7 @@ export const RULES: Rule[] = [
         affected: ids([...hit, ...hit.flatMap((a) => w.out(a.id, 'uses').filter((o) => o.type === 'ApiTool'))]), anchor: s.id,
         detail: '비워 두면 차단하지 않고 경고 기록만 남깁니다.',
         fix: '호출할 사내 시스템 호스트를 허용 목록에 넣습니다.',
-        where: '환경 설정 > 전체 설정',
+        where: placeOfType('Setting'),
       }];
     },
   },
@@ -1066,7 +1066,7 @@ export const RULES: Rule[] = [
             ? '에이전트 배포가 평가지 없는 결재선으로 가서, 위험 등급 없이 배포될 수 있습니다. 위험 등급이 없으면 점검 주기도 정해지지 않습니다.'
             : '위험도 평가가 배포 승인과 다른 화면에서 따로 이뤄집니다. 승인과 평가가 하나의 결재 문서로 연결되지 않습니다.',
         fix: !engine ? '결재 엔진으로 옮겨 배포 결재 마지막 단계에서 평가지를 채우게 합니다.' : required ? '에이전트 배포를 평가지가 있는 결재선에 고정합니다.' : '에이전트 배포를 결재 필수로 두고 평가지가 있는 결재선에 고정합니다.',
-        where: '결재 설정 > 결재 목록 설정',
+        where: placeOfType('ApprovalAction'),
       }];
     },
   },
@@ -1081,7 +1081,7 @@ export const RULES: Rule[] = [
         affected: ids(hit), anchor: w.ofType('EvaluationForm')[0]?.id,
         detail: '위험 등급 없이 배포되어 운영 중입니다.',
         fix: '재평가 결재를 상신해 위험 등급을 확정합니다.',
-        where: 'AI 거버넌스 > AI 서비스 변경 이력',
+        where: placeOfType('RiskAssessment'),
       }];
     },
   },
@@ -1097,7 +1097,7 @@ export const RULES: Rule[] = [
         affected: ids(hit), anchor: cats[0],
         detail: '개인정보 또는 신용정보로 분류된 자산을 쓰는 에이전트에 위험도 평가가 없습니다.',
         fix: '위험도 평가를 먼저 끝내고 배포 · 공유합니다.',
-        where: 'AI 거버넌스 > AI 서비스 변경 이력',
+        where: placeOfType('RiskAssessment'),
       }];
     },
   },
@@ -1109,7 +1109,7 @@ export const RULES: Rule[] = [
       affected: ids(w.in(i.id, 'inspectedBy')), anchor: i.id,
       detail: `${i.props.due ?? ''} 예정이던 점검이 등록되지 않았습니다.`,
       fix: '점검을 등록하고 결과를 남깁니다.',
-      where: 'AI 거버넌스 > 점검 이력 관리',
+      where: placeOfType('Inspection'),
     })),
   },
   {
@@ -1120,7 +1120,7 @@ export const RULES: Rule[] = [
       affected: ids(w.in(r.id, 'recordedAs')), anchor: r.id,
       detail: `「${r.title}」 결재가 ${r.props.step} 단계에서 멈춰 있습니다.`,
       fix: '결재자를 변경하거나 회수 후 다시 상신합니다.',
-      where: '결재 설정 > 결재 로그',
+      where: placeOfType('ApprovalRequest'),
     })),
   },
   {
@@ -1135,7 +1135,7 @@ export const RULES: Rule[] = [
         affected: ids(hit), anchor: w.action('agent.deploy')?.id,
         detail: `${hit.length}개 대상이 외부에 열려 있지만 승인된 결재 문서가 연결되어 있지 않아 누가 허락했는지 확인할 수 없습니다.`,
         fix: '결재 문서를 찾아 연결하거나 재배포 결재로 승인 기록을 남깁니다.',
-        where: '결재 설정 > 결재 로그',
+        where: placeOfType('ApprovalRequest'),
       }];
     },
   },
@@ -1155,7 +1155,7 @@ export const RULES: Rule[] = [
         affected: [p.id, ...exposed], anchor: p.id,
         detail: '비활성 사용자가 소유한 공유 에이전트 · 열린 앱과 등록한 예약 작업이 계속 열려 있습니다. 예약 실행(등록자) · 앱 공유 링크 · 앱 API 키는 계정의 활성 여부를 확인하지 않습니다.',
         fix: '다른 사용자에게 이관하거나 정지합니다.',
-        where: '사용자 / 접근제어 > 사용자 관리',
+        where: placeOfType('Person'),
       }];
     }),
   },
@@ -1170,7 +1170,7 @@ export const RULES: Rule[] = [
         affected: ids([...recs, ...recs.flatMap((r) => w.in(r.id, 'releasedAs'))]), anchor: recs[0].id,
         detail: '보관본 없이 색인만으로 고정했거나 원본 발행 · 자산 복사에 실패한 사본입니다.',
         fix: '원본에서 다시 고정하거나 재배포합니다.',
-        where: 'Agent 운영 > Agent 관리',
+        where: placeOfType('Agent'),
       }];
     },
   },
@@ -1220,7 +1220,7 @@ export const RULES: Rule[] = [
         affected: withAgents([x]), anchor: gate,
         detail: `사용량 ${fmtMB(x.props.usedMB)}, 한도 ${fmtMB(x.props.quotaMB)}입니다. ${x.type === 'AgentSandbox' ? '한도를 넘은 샌드박스는 삭제 명령만 실행합니다.' : '한도에 닿은 작업 공간은 새 파일을 저장하지 않고 보류합니다.'}`,
         fix: '용량을 정리하거나 용량 변경을 상신합니다.',
-        where: RES_MENU,
+        where: placeOfType('ResourceKind'),
       }));
       const near = inst.filter((x) => usageState(x) === 'near');
       if (near.length) out.push({
@@ -1228,7 +1228,7 @@ export const RULES: Rule[] = [
         affected: withAgents(near), anchor: gate,
         detail: `사용량이 한도의 ${NEAR_PCT}% 이상입니다. 한도를 넘으면 샌드박스는 삭제 명령만 실행하고 작업 공간은 새 파일을 저장하지 않고 보류합니다.`,
         fix: '용량을 정리하거나 용량 변경을 상신합니다.',
-        where: RES_MENU,
+        where: placeOfType('ResourceKind'),
       });
       const defaultOf = (type: string) => w.setting(type === 'AgentSandbox' ? 'AGENT_RESOURCE_SANDBOX_DEFAULT_MB' : 'AGENT_RESOURCE_WORKSPACE_DEFAULT_MB');
       const free = inst.filter((x) => x.props.quotaMB === 0);
@@ -1237,7 +1237,7 @@ export const RULES: Rule[] = [
         affected: withAgents(free), anchor: defaultOf(free[0].type)?.id ?? gate,
         detail: '제한 없음으로 둔 자원은 파드 디스크 한도까지 사용하고, 그 한도를 넘으면 같은 사용자의 모든 실행이 중단됩니다.',
         fix: '플랫폼 기본값 이하의 한도를 지정합니다.',
-        where: RES_MENU,
+        where: placeOfType('ResourceKind'),
       });
       const zero = ['AgentSandbox', 'Workspace'].map(defaultOf).filter((s): s is Obj => !!s && settingNum(s) === 0);
       if (zero.length) {
@@ -1247,7 +1247,7 @@ export const RULES: Rule[] = [
           affected: ids([...zero, ...targets, ...targets.flatMap((x) => resourceAgents(w, x))]), anchor: zero[0].id,
           detail: `${zero.map((s) => s.title).join(' · ')} 값이 제한 없음입니다. 개별 한도를 지정하지 않은 자원은 파드 디스크 한도까지 사용하고, 그 한도를 넘으면 같은 사용자의 모든 실행이 중단됩니다.`,
           fix: '기본 한도를 지정합니다.',
-          where: RES_MENU,
+          where: placeOfType('ResourceKind'),
         });
       }
       const held = w.ofType('Workspace').filter((x) => Number(x.props.heldFiles) > 0);
@@ -1256,7 +1256,7 @@ export const RULES: Rule[] = [
         affected: withAgents(held), anchor: gate,
         detail: `한도에 닿아 작업 공간에 저장하지 않고 보류한 파일이 ${held.reduce((n, x) => n + Number(x.props.heldFiles), 0).toLocaleString('ko-KR')}개 있습니다. 보류한 파일은 삭제되지 않으며 용량을 확보한 뒤 다시 저장됩니다.`,
         fix: '용량을 정리하거나 용량 변경을 상신합니다.',
-        where: RES_MENU,
+        where: placeOfType('ResourceKind'),
       });
       return out;
     },
@@ -1329,7 +1329,7 @@ export const RULES: Rule[] = [
       affected: [k.id], anchor: k.id,
       detail: '에이전트가 삭제된 뒤에도 자원이 남아 있습니다.',
       fix: '비활성 자원 정리를 실행합니다.',
-      where: RES_MENU,
+      where: placeOfType('ResourceKind'),
     })),
   },
   {
@@ -1345,7 +1345,7 @@ export const RULES: Rule[] = [
         affected: ids([...w.out(s.id, 'configures'), ...sbs.flatMap((x) => w.in(x.id, 'runsIn')).filter((a) => a.type === 'Agent')]), anchor: s.id,
         detail: `${empty ? '' : '값이 설정됐는지 알려 주는 API 가 없어 설정 여부를 확인하지 못했습니다. '}빈 값인 경우 러너 API 와 내부 색인 API 가 인증 없이 열려, 같은 파드의 앱 · 셸이 다른 소유자의 작업 트리를 읽고 삭제할 수 있습니다.`,
         fix: '러너 · 워커 · workflow 에 같은 토큰 값을 설정합니다.',
-        where: '샌드박스 배포 값',
+        where: '',
       }];
     },
   },
@@ -1362,7 +1362,7 @@ export const RULES: Rule[] = [
         affected: ids(pkg ? kindAgents(w, [pkg]) : []), anchor: s.id,
         detail: open ? '에이전트가 설치하는 패키지를 공용 저장소에서 그대로 받습니다.' : '패키지 저장소 주소를 확인하지 못했습니다. 주소를 지정하지 않은 경우 에이전트가 설치하는 패키지를 공용 저장소에서 그대로 받습니다.',
         fix: '사내 미러 주소를 설정합니다.',
-        where: '샌드박스 배포 값',
+        where: '',
       }];
     },
   },
@@ -1397,7 +1397,7 @@ export const RULES: Rule[] = [
         affected: ids([...w.out(s.id, 'configures'), ...w.ofType('Workspace'), ...w.ofType('Snapshot')]), anchor: s.id,
         detail: '작업 공간 파일과 보관본이 평문으로 저장됩니다. 켠 뒤에 쓰는 객체부터 암호화됩니다.',
         fix: '저장소 암호화를 켭니다.',
-        where: '환경 설정 > 전체 설정',
+        where: placeOfType('Setting'),
       }];
     },
   },
@@ -1414,7 +1414,7 @@ export const RULES: Rule[] = [
         affected: ids([...people, ...people.flatMap((p) => w.out(p.id, 'owns')).filter((a) => a.type === 'Agent')]), anchor: w.ofType('TokenDepth').find((d) => d.props.key === 'all_users')?.id,
         detail: `${onlySuper ? '「모든 비 관리자」 정책은 슈퍼유저에게 적용되지 않습니다. ' : ''}정책이 없는 사용자의 실행은 한도 판정을 통과합니다. 배포 · 앱 호출은 주인 할당량으로 잡히므로 주인이 한도 밖이면 외부 호출도 한도가 없습니다.`,
         fix: '「모든 사용자」 차단 정책을 등록합니다.',
-        where: TQ_MENU,
+        where: placeOfType('TokenQuotaPolicy'),
       }];
     },
   },
@@ -1426,7 +1426,7 @@ export const RULES: Rule[] = [
       affected: [p.id, ...new Set(membersOf(w, p.id).filter((m) => m.included).map((m) => m.person))], anchor: p.id,
       detail: '한도를 넘어도 실행을 막지 않고 알림만 남깁니다. 이 정책이 지배하는 사용자에게는 아래 뎁스의 차단 정책이 적용되지 않습니다.',
       fix: '초과한 경우를 차단으로 변경합니다.',
-      where: TQ_MENU,
+      where: placeOfType('TokenQuotaPolicy'),
     })),
   },
   {
@@ -1439,7 +1439,7 @@ export const RULES: Rule[] = [
         affected: ids(all ? [p, all] : [p]), anchor: p.id,
         detail: '한도가 0 인 활성 정책이 하나라도 있으면 대상이 아닌 사용자까지 모든 실행이 판정 불가로 중단됩니다.',
         fix: '한도를 1 이상으로 변경하거나 정책을 비활성으로 둡니다.',
-        where: TQ_MENU,
+        where: placeOfType('TokenQuotaPolicy'),
       }));
     },
   },
@@ -1502,7 +1502,7 @@ export const RULES: Rule[] = [
         affected: ids(w.ofType('TokenDepth').filter((d) => d.props.key === 'all_users')), anchor: s.id,
         detail: `${s.props.value === 'off' ? '사용자가' : '게스트가 아닌 사용자가'} AI Chat 으로 쓴 토큰은 한도 판정과 사용량 집계에 들어가지 않습니다.`,
         fix: '적용 대상을 모든 사용자로 변경합니다.',
-        where: '환경 설정 > 전체 설정',
+        where: placeOfType('Setting'),
       }];
     },
   },
@@ -1518,7 +1518,7 @@ export const RULES: Rule[] = [
         affected: ids([m, ...users]), anchor: m.id,
         detail: '대화 내용 · 도구 결과 · 기억이 외부 제공사로 전송됩니다. 허용 역할을 지정하지 않아 모든 사용자가 이 모델을 선택할 수 있습니다.',
         fix: '허용 역할을 지정합니다.',
-        where: '환경 설정 > LLM',
+        where: placeOfType('Setting'),
       }];
     }),
   },
@@ -1536,7 +1536,7 @@ export const RULES: Rule[] = [
           affected: ids([m, ...users]), anchor: m.id,
           detail: '이 모델의 사용량에는 모델별 한도가 없어 전체 한도 안에서 제한 없이 쓰입니다.',
           fix: '모델별 제어 정책을 등록합니다.',
-          where: TQ_MENU,
+          where: placeOfType('TokenQuotaPolicy'),
         }];
       });
     },
@@ -1552,7 +1552,7 @@ export const RULES: Rule[] = [
         affected: ids([m, ...users]), anchor: m.id,
         detail: '에이전트가 카탈로그에서 쓸 수 없는 모델을 가리킵니다.',
         fix: '모델을 다시 지정합니다.',
-        where: '환경 설정 > LLM',
+        where: placeOfType('Setting'),
       }];
     }),
   },
@@ -1567,7 +1567,7 @@ export const RULES: Rule[] = [
         affected: ids([...hit, ...hit.flatMap((a) => w.out(a.id, 'uses')).filter((x) => x.type === 'LlmModel')]), anchor: kindOf(w, 'model')?.id,
         detail: '노드에 주소를 직접 넣으면 카탈로그가 정한 서빙 주소와 허용 범위를 거치지 않습니다.',
         fix: '카탈로그에 등록된 모델로 변경합니다.',
-        where: 'Agent 운영 > Agent 관리',
+        where: placeOfType('Agent'),
       }];
     },
   },
@@ -1583,7 +1583,7 @@ export const RULES: Rule[] = [
         affected: key ? [key.id] : [], anchor: s.id,
         detail: '키가 에이전트별로 나뉘지 않아 청구 · 회수 · 한도를 키 단위로 구분할 수 없습니다.',
         fix: '이름 붙인 LLM 키를 켜고 에이전트에 키를 지정합니다.',
-        where: '환경 설정 > LLM',
+        where: placeOfType('Setting'),
       }];
     },
   },
@@ -1649,7 +1649,7 @@ export const RULES: Rule[] = [
         affected: ids(w.out(idle.id, 'configures')), anchor: idle.id,
         detail: '자리를 비운 세션이 만료되지 않습니다.',
         fix: '비활동 만료를 30분으로 설정합니다.',
-        where: '환경 설정 > 전체 설정',
+        where: placeOfType('Setting'),
       });
       const imp = w.setting('SUPERUSER_IMPERSONATION_ENABLED');
       if (imp && String(imp.props.value) === 'true') out.push({
@@ -1657,7 +1657,7 @@ export const RULES: Rule[] = [
         affected: ids(w.out(imp.id, 'configures')), anchor: imp.id,
         detail: '슈퍼유저가 다른 사용자로 로그인할 수 있습니다.',
         fix: '대리 로그인을 끕니다.',
-        where: '환경 설정 > 전체 설정',
+        where: placeOfType('Setting'),
       });
       const rot = w.setting('REFRESH_ROTATION_MODE');
       if (rot && rot.props.exists !== false && String(rot.props.value) === 'off') out.push({
@@ -1665,7 +1665,7 @@ export const RULES: Rule[] = [
         affected: ids(w.out(rot.id, 'configures')), anchor: rot.id,
         detail: 'refresh 토큰을 갱신해도 새 토큰으로 바꾸지 않아 탈취된 토큰이 다시 쓰여도 탐지하지 못합니다.',
         fix: 'refresh 토큰 회전을 브라우저 로그인 이상으로 켭니다.',
-        where: '환경 설정 > 전체 설정',
+        where: placeOfType('Setting'),
       });
       return out;
     },
@@ -1685,7 +1685,7 @@ export const RULES: Rule[] = [
         affected: ids([...(rw.length ? rw : shared), ...w.out(s.id, 'configures')]), anchor: s.id,
         detail: '읽기 · 쓰기 공유를 받은 사용자는 워크플로 내용을 수정할 수 있고 그 Geny 의 기억 노트 · 작업 파일 · 도구가 함께 바뀝니다. 배포된 에이전트를 수정하면 배포가 해제될 수 있습니다.',
         fix: '공유 권한 범위를 읽기만으로 둡니다.',
-        where: '환경 설정 > 전체 설정',
+        where: placeOfType('Setting'),
       }];
     },
   },
@@ -1704,14 +1704,14 @@ export const RULES: Rule[] = [
         affected: ids(unset), anchor: s?.id,
         detail: '부서용 · 개인형 구분이 없어 구분별 결재선과 공유 범위를 적용할 수 없습니다.',
         fix: '에이전트마다 용도 구분을 지정합니다.',
-        where: 'Agent 운영 > Agent 관리',
+        where: placeOfType('Agent'),
       });
       if (personal.length) out.push({
         id: 'agent-scope:personal', rule: 'agent-scope', title: `배포 · 공유된 개인형 Geny ${personal.length}개`, severity: 'high', kind: 'ops', category: 'approval',
         affected: ids(personal), anchor: s?.id,
         detail: '개인형 에이전트는 소유자만 사용하는 용도인데 배포되거나 공유되어 다른 사용자가 실행할 수 있습니다.',
         fix: '부서용으로 변경해 결재를 거치거나 공유 · 배포를 해제합니다.',
-        where: 'Agent 운영 > Agent 관리',
+        where: placeOfType('Agent'),
       });
       return out;
     },
@@ -1734,7 +1734,7 @@ export const RULES: Rule[] = [
         affected: ids([fallback, ...(kind ? [kind] : []), ...w.ofType('Sandbox')]), anchor: fallback.id,
         detail: '넘어간 턴은 바깥 연결 차단 설정이 없는 파드 샌드박스에서 작업 공간 원본만으로 실행됩니다.',
         fix: '넘기지 않음으로 두거나 나가는 통신 정책을 차단 · 부분 허용으로 둡니다.',
-        where: '환경 설정 > 전체 설정',
+        where: placeOfType('Setting'),
       });
       const open = mode === 'open' || (mode === '' && net?.props.value === 'nat');
       const anchor = mode === 'open' ? egress : net;
@@ -1743,7 +1743,7 @@ export const RULES: Rule[] = [
         affected: ids([anchor, ...(kind ? [kind] : [])]), anchor: anchor.id,
         detail: '에이전트 컴퓨터의 나가는 통신이 모든 공인 주소로 열려 있습니다.',
         fix: '나가는 통신 정책을 부분 허용으로 두고 허용 템플릿을 지정합니다.',
-        where: '환경 설정 > 전체 설정',
+        where: placeOfType('Setting'),
       });
       return out;
     },
@@ -1774,6 +1774,8 @@ export function judge(w: World): { findings: Finding[]; unjudged: Unjudged[] } {
     else if (!result.length && missing.length) unjudged.push({ rule: r.id, title: r.title, unread: [], missing });
     else findings.push(...result);
   });
+  // 조치 위치를 적지 않은 공백은 기준 항목이 있는 화면(그 항목의 메뉴, 없으면 그 종류의 관리 화면)
+  findings.forEach((f) => { if (!f.where && f.anchor) { const a = w.get(f.anchor); f.where = String(a?.props.menu ?? '') || placeOfType(a?.type ?? ''); } });
   findings.sort((a, b) => SEV[a.severity] - SEV[b.severity] || ORDER[a.kind] - ORDER[b.kind]);
   return { findings, unjudged };
 }

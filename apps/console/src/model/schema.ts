@@ -372,6 +372,8 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'required', label: '결재 필수', type: 'bool', source: 'approval_action_policies.required' },
       { key: 'alwaysRequired', label: '요청 자체가 결재', type: 'bool', readonly: true, source: 'approval_action_policies.always_required', desc: '주인이 올리는 요청이라 켜고 끔과 상관없이 결재를 받습니다(제품도 결재 필수 칸을 잠급니다)' },
       { key: 'lineLocked', label: '결재선 고정', type: 'bool', source: 'approval_action_policies.line_locked' },
+      { key: 'severity', label: '없을 때 심각도', type: 'enum', readonly: true, options: { high: '높음', mid: '보통', low: '낮음' }, desc: '제품에 없는 행위의 공백 심각도(제품 사실)' },
+      { key: 'domain', label: '분야', type: 'string', readonly: true, source: 'approval/policies domain' },
       { key: 'approverRule', label: '결재자 지정', type: 'enum', options: { line: '결재선', owner: '대상 자원 주인' }, desc: '대상 자원 주인인 경우 요청자를 제외하고, 남는 결재자가 없으면 운영 관리자가 결재합니다' },
       { key: 'targetFrom', label: '대상 판단', type: 'string', readonly: true, desc: '제품 결재 목록에 새로 생겨 행위 표에 없는 행위는 같은 접두의 아는 행위들이 가장 많이 대상으로 삼는 종류에 잇습니다' },
     ],
@@ -1101,6 +1103,15 @@ export function fmtTokens(n: unknown): string {
   const v = n === null || n === undefined || n === '' ? NaN : Number(n);
   return Number.isFinite(v) ? v.toLocaleString('ko-KR') : '-';
 }
+
+// 종류 → 그 종류의 관리 화면(설치의 화면 계약에서 찾은 대표 화면 menus[].primary). caseFromSnapshot 이 등록한다.
+// 규칙의 조치 위치는 메뉴 이름 대신 이것으로 정한다(그 설치에 그 종류의 화면이 없으면 빈 칸)
+const TYPE_PLACE = new Map<string, string>();
+export function registerPlaces(menus: { menu: string; primary?: string[] }[]): void {
+  TYPE_PLACE.clear();
+  menus.forEach((m) => (m.primary ?? []).forEach((t) => { if (!TYPE_PLACE.has(t)) TYPE_PLACE.set(t, m.menu); }));
+}
+export const placeOfType = (type: string): string => TYPE_PLACE.get(type) ?? '';
 
 // 운영 설정 값의 이름표 · 단위: 설치의 설정 카탈로그(선택지 · 이름표)와 제품 사실이 적은 선택지 · 단위를 설정 키마다 모은다.
 // 키마다 손으로 적은 표는 두지 않는다(caseFromSnapshot 이 그 설치의 설정으로 등록한다)
