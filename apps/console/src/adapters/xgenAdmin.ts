@@ -407,7 +407,8 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     (a.share_roles ?? []).forEach((rn: string) => roleIdByName[rn] && l('sharedWith', id, roleIdByName[rn]));
     // 쓰는 모델
     const provider = String(gp.provider ?? '');
-    const model = String(gp[`${provider}_model`] ?? gp.azure_deployment ?? '').trim();
+    // 모델 칸: <제공사>_model, 없으면 <제공사>_deployment, 그것도 없으면 값이 있는 …_deployment 칸(제공사 이름이 칸 이름과 다른 노드)
+    const model = String(gp[`${provider}_model`] ?? gp[`${provider}_deployment`] ?? Object.entries(gp ?? {}).find(([k, v]) => /_deployment$/.test(k) && typeof v === 'string' && v.trim())?.[1] ?? '').trim();
     if (provider) l('uses', id, llm(provider, model));
     // Geny 기본 도구(server_host.py:60-95 · user_pc.py:1-17): 셸 · 파일 쓰기, 시스템 패키지, 읽기, 도구 만들기, 예약 등록, 자기 설정 변경, 앱, 사용자 PC. 기억을 켰으면 기억 쓰기
     ['gt-fs', 'gt-pkg', 'gt-read', 'gt-forge', 'gt-job', 'gt-self', 'gt-app', 'gt-device'].forEach((t) => l('callsTool', id, t));
@@ -834,7 +835,7 @@ export interface LiveSnapshot {
   /** 실데이터에서 생긴 종류(제품 화면 목록 줄) */
   types?: DynamicType[];
   /** 미연결: 이번 판에 읽지 못한 원본(응답 코드), 일부러 읽지 않은 원본, 그래서 판정하지 못한 규칙 */
-  unread?: { failed: Record<string, number | string>; quiet: string[]; rules: { rule: string; title: string; objects: string[]; missing?: string[] }[] };
+  unread?: { failed: Record<string, number | string>; quiet: string[]; absent?: string[]; rules: { rule: string; title: string; objects: string[]; missing?: string[] }[] };
   /** 운영 정책(설치 파일의 policy): 한도 임박 기준 · 슈퍼유저 비율 · 결재 대기 일수 */
   policy?: Record<string, number>;
   changes: LiveChange[];

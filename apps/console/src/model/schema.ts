@@ -638,7 +638,7 @@ export const OBJECT_TYPES: ObjectType[] = [
     source: '배포 저장소의 Deployment · DaemonSet · 샌드박스 파드 재고', desc: '서버에서 실행되는 서비스 단위(제품 서비스 · 모델 서빙 · 샌드박스 · 관측)',
     props: [
       { key: 'namespace', label: '구역', type: 'string', readonly: true },
-      { key: 'kind', label: '종류', type: 'enum', readonly: true, options: { Deployment: '디플로이먼트', DaemonSet: '데몬셋', StatefulSet: '스테이트풀셋', WorkerPod: '사용자별 워커 파드' } },
+      { key: 'kind', label: '종류', type: 'enum', readonly: true, options: { Deployment: '디플로이먼트', DaemonSet: '데몬셋', StatefulSet: '스테이트풀셋', Pod: '파드', Job: '잡', CronJob: '크론잡', WorkerPod: '사용자별 워커 파드' } },
       { key: 'role', label: '역할', type: 'enum', readonly: true, options: { product: '제품 서비스', serving: '모델 서빙', sandbox: '샌드박스', hosting: '앱 호스팅', observability: '관측' } },
       { key: 'ready', label: '준비된 파드', type: 'int', readonly: true },
       { key: 'desired', label: '목표 파드', type: 'int', readonly: true },

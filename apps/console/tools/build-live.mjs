@@ -24,8 +24,10 @@ const installPath = process.env.AEGIS_INSTALL ?? resolve(HOME, 'install.json');
 const policy = existsSync(installPath) ? (JSON.parse(readFileSync(installPath, 'utf8')).policy ?? undefined) : undefined;
 S.setPolicy(policy);
 // 읽지 못한 원본(응답 코드)과 일부러 읽지 않은 원본('quiet': 읽기만 해도 제품에 기록이 남는 경로)
-const bad = Object.entries(raw.status).filter(([, s]) => s !== 200 && s !== 'quiet');
+// 'absent': 이 설치의 화면 계약에 그 원본을 읽는 요소가 없어 부르지 않은 원본(이 설치에 없는 기능, 실패가 아니다)
+const bad = Object.entries(raw.status).filter(([, s]) => s !== 200 && s !== 'quiet' && s !== 'absent');
 const quiet = Object.entries(raw.status).filter(([, s]) => s === 'quiet').map(([k]) => k);
+const absent = Object.entries(raw.status).filter(([, s]) => s === 'absent').map(([k]) => k);
 // 에이전트 이름은 보이게, 사용자 이름은 가린다. 에이전트 이름 속에 든 사람 이름과 바꾸기 목록(원본 폴더의 redact.json: 고객사 이름 등)은 바꿔서 낸다.
 // 사람 이름은 글자 종류와 상관없이 그 설치의 사용자 목록에서 온다: 전체 이름, 띄어 쓴 이름의 각 낱말, 한글 3~4자 이름의 이름 부분, 아이디 · 메일 앞부분.
 // 계정 표시로 흔한 말(게스트 · 테스트 · admin …)은 사람 이름이 아니다. 시험 · 서비스 계정 이름에 든 제품 낱말(Gateway · security …)도 아니다:
@@ -398,7 +400,7 @@ function screenMenus(screens) {
   return out;
 }
 // 미연결: 이번 판에 읽지 못한 원본 · 일부러 읽지 않은 원본과, 그래서 판정하지 못한 규칙
-const unread = { failed: Object.fromEntries(bad), quiet, rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread, ...(u.missing?.length ? { missing: u.missing } : {}) })) };
+const unread = { failed: Object.fromEntries(bad), quiet, ...(absent.length ? { absent } : {}), rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread, ...(u.missing?.length ? { missing: u.missing } : {}) })) };
 // 설치 구조: 이 판이 읽은 프론트 판(가지 · 커밋, 어디서 정했는지)과 설치의 권한 자원 수, 이 설치에 없어 뺀 화면
 const structure = { front: screensDoc?.ref ?? null, head: screensDoc?.head ?? null, frontFrom: screensDoc?.refFrom ?? null, rights: envRes.size, notHere: notHere.map((x) => x.title),
   kinds: raw.kinds ? { ref: raw.kinds.ref, head: raw.kinds.head, from: raw.kinds.refFrom ?? null, count: raw.kinds.kinds.length } : null };

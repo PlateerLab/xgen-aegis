@@ -16,7 +16,6 @@
 비밀값은 남기지 않는다: Secret 은 이름 · 종류 · 키 이름만, ConfigMap · env · 제품 설정은 이름이 비밀값 낱말을 품으면 값 대신 "<set>".
 읽지 못한 것은 meta.missing 에 이유와 함께 적는다(0 이나 빈 목록과 구분).
 """
-import hashlib
 from http.cookiejar import CookieJar
 import ipaddress
 import json
@@ -432,33 +431,10 @@ def collect_product(cred, state_dir):
             return got.get("data") or {}
     except (OSError, ValueError):
         pass
-    if not cred["product"]:
-        route["why"] = "product account not found in the credentials file"
-        missing("route", "product admin api", route["why"])
-        return {}
-    # 브라우저 로그인(쿠키 세션). 응답에 토큰은 없고 세션 쿠키가 온다(제품 api-client auth.ts login)
-    st, body = http("product", PRODUCT, "/api/auth/browser/login", body={"email": cred["product"][0], "password": hashlib.sha256(cred["product"][1].encode()).hexdigest()})
-    tok = None
-    if st != 200 or not (body or {}).get("success"):
-        if st in (400, 401, 403):
-            meta["authFailures"]["product"] = 1
-        route["why"] = f"login returned {st} (1 attempt, not retried)"
-        missing("route", "product admin api", route["why"])
-        return {}
-    route["ok"] = True
-    out = {}
-    screens = install.load_screens(state_dir)
-    for k, (op, known) in PRODUCT_GETS.items():
-        path = install.api_of(screens, op, known)["path"]
-        if not path:
-            product_miss(k, "absent")
-            continue
-        st, data = http("product", PRODUCT, path, tok)
-        if st == 200 and data is not None:
-            out[k] = data
-        else:
-            product_miss(k, st)
-    return out
+    # 인프라 수집은 제품에 로그인하지 않는다(쓰기 요청 0): 데이터 동기화(sync-xgen, GET 만)가 저장한 판이 없거나 2시간이 넘었으면 읽지 못한 것으로 둔다
+    route["why"] = "no recent product read from sync-xgen (product-infra.json missing or older than 2 h); infra sync never logs in"
+    missing("route", "product admin api", route["why"])
+    return {}
 
 
 # ---------------------------------------------------------------- K8s 객체 → 보기
