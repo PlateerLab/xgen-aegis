@@ -10,7 +10,7 @@ import { INFRA_RULES } from './rulesInfra';
 
 export type Severity = 'high' | 'mid' | 'low';
 export type FindingKind = 'setting' | 'product' | 'ops';
-export type Category = 'approval' | 'tool' | 'content' | 'isolation' | 'evidence' | 'budget';
+export type Category = 'approval' | 'tool' | 'content' | 'isolation' | 'evidence' | 'budget' | 'access';
 
 export interface Finding {
   id: string;
@@ -41,6 +41,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   isolation: '샌드박스 · 외부 전송 · 외부 노출',
   evidence: '평가 · 점검 · 기록 누락',
   budget: '자원 · 토큰 한도 누락',
+  access: '관리 권한 분리 누락',
 };
 
 /** 화면이 통제 공백을 주제별로 세는 규칙 묶음(자원 · 토큰 한도 · 모델 · 인증 토큰과 키). */
@@ -719,6 +720,26 @@ export const RULES: Rule[] = [
         where: '사용자 / 접근제어 > 사용자 관리',
       }];
     },
+  },
+  {
+    id: 'grant-open', title: '권한을 나눠 줄 수 있는 일반 사용자', category: 'access',
+    when: '관리 권한을 바꾸는 권한(그 설치 화면 계약에서 관리 권한을 바꾸는 API 가 요구하는 권한)을 슈퍼유저가 아닌 활성 사용자가 역할로 가진 경우',
+    // 어느 권한이 권한을 바꾸는지는 적어 두지 않는다: 관리 권한(ManageRight)을 바꾸는 통제(governs)로 이어진 권한이 그것이다
+    run: (w) => w.ofType('ManageRight').filter((r) => w.out(r.id, 'governs').some((x) => x.type === 'ManageRight')).flatMap((r) => {
+      const roles = w.in(r.id, 'mayChange').filter((x) => x.type === 'Role');
+      const held = new Set(roles.map((x) => x.id));
+      const people = w.ofType('Person').filter((p) => p.props.status === 'active' && p.props.isSuperuser !== true && w.out(p.id, 'hasRole').some((x) => held.has(x.id)));
+      if (!people.length) return [];
+      const used = roles.filter((x) => people.some((p) => w.out(p.id, 'hasRole').some((y) => y.id === x.id)));
+      return [{
+        id: `grant-open:${r.id}`, rule: 'grant-open', title: `${r.title}${josa(r.title, '을', '를')} 가진 일반 사용자 ${people.length}명`,
+        severity: 'high' as Severity, kind: 'setting' as FindingKind, category: 'access' as Category,
+        affected: ids([...people, ...used]), anchor: r.id,
+        detail: `${r.title}${josa(r.title, '이', '가')} 있으면 자기 역할에 어떤 관리 권한이든 더할 수 있어 결재 · 통제 정책 · 도구 권한을 스스로 풀 수 있습니다. 이 권한을 가진 역할 ${used.length}개를 슈퍼유저가 아닌 활성 사용자 ${people.length}명이 가지고 있습니다.`,
+        fix: '이 권한은 운영 관리자만 가진 역할에 두고 다른 역할에서는 뺍니다.',
+        where: String(r.props.menu || '사용자 / 접근제어 > 역할/권한 관리'),
+      }];
+    }),
   },
   {
     id: 'fail-open', title: '판단하지 못한 경우 통과하는 동작', category: 'approval',

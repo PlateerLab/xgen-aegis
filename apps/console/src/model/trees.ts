@@ -73,11 +73,13 @@ export const TREES: TreeDef[] = [
     ],
   },
   {
-    id: 'permission', label: '권한 계층', desc: '역할 → 사용자 · 허용 도구 묶음 · 열람 허용 데이터 분류 · 공유 자원, 워크플로 예외',
+    id: 'permission', label: '권한 계층', desc: '역할 → 사용자 · 바꾸는 · 보는 관리 권한 · 허용 도구 묶음 · 열람 허용 데이터 분류 · 공유 자원, 워크플로 예외',
     roots: (w) => [...w.ofType('Role'), ...w.ofType('ToolException')],
     levels: [
       [
         { link: 'hasRole', dir: 'in', label: '역할 보유 사용자' },
+        { link: 'mayChange', dir: 'out', label: '바꿀 수 있는 관리 권한' },
+        { link: 'mayView', dir: 'out', label: '볼 수 있는 관리 권한' },
         { link: 'allows', dir: 'out', label: '허용 도구 묶음' },
         { link: 'grantedTo', dir: 'in', label: '열람 허용 데이터 분류' },
         { link: 'sharedWith', dir: 'in', label: '공유받은 에이전트 · DB 연결' },

@@ -93,6 +93,34 @@ const agentName = (name) => {
 const infraPath = rawPath.replace(/[^/\\]+$/, 'infra.json');
 const infraText = existsSync(infraPath) ? readFileSync(infraPath, 'utf8') : '';
 if (infraText) raw.infra = JSON.parse(infraText);
+// 경로 맞추기: 화면 계약의 경로 변수({id} · ${id} · :id)는 아무 마디와 맞는다
+const segs = (p) => p.split('?')[0].replace(/\/+$/, '').split('/');
+const param = (s) => /^(\{.*\}|\$\{.*\}|:\w+|<.*>|\[.*\])$/.test(s);
+// 같은 자원을 다루는 API: 원본 경로와 마지막 마디만 다르거나(목록 · 단건) 그 아래. 「/api/<영역>」 만 같은 것은 빼고 본다
+const kin = (tpl, path) => {
+  const a = segs(tpl), b = segs(path);
+  let n = 0;
+  while (n < Math.min(a.length, b.length) && (a[n] === b[n] || param(a[n]))) n++;
+  return n >= Math.max(b.length - 1, 4);
+};
+// 항목마다 그 항목을 만들거나 값을 보태는 원본 키(그 키를 빼면 사라지거나 바뀌는 항목). 바꾸는 통제의 권한을 API 단위로 좁힐 때 쓴다
+const feedersOf = new Map();
+// 그중 그 키를 빼면 항목이 아예 사라지는 키(항목을 만드는 원본)
+const makersOf = new Map();
+// 관리 화면 목록: 그 설치가 돌리는 프론트 판의 화면 계약(tools/scan-screens.mjs → screens.json). 설치가 정의한 권한 목록을 읽었으면
+// 그 목록에 권한 자원이 없는 화면은 이 설치에 없는 화면이다(프론트 판이 백엔드보다 앞서거나 다른 가지). 빼고 남긴다
+const screensPath = rawPath.replace(/[^/\\]+$/, 'screens.json');
+const screensDoc = existsSync(screensPath) ? JSON.parse(readFileSync(screensPath, 'utf8')) : null;
+const envRes = new Set([
+  ...Object.keys(raw.data.permissions?.defined ?? {}),
+  ...(raw.data.permissions?.db ?? []).map((x) => x.resource),
+  ...Object.values(raw.data.rolePermissions ?? {}).flat().map((p) => String(p).replace(/:[^:]*$/, '')),
+].filter(Boolean));
+const notHere = screensDoc && envRes.size ? screensDoc.screens.filter((x) => x.resource && !envRes.has(x.resource)) : [];
+if (screensDoc) {
+  screensDoc.screens = screensDoc.screens.filter((x) => !notHere.includes(x));
+  raw.screens = screensDoc;
+}
 let c = A.fromAdminApis(raw, { mask: true, agentName, personName });
 // 화면 목록(screen:*)이 다른 원본과 같은 경로이고 그 원본이 이미 항목을 만들면(그 원본을 빼면 항목이 사라지면) 그 화면 목록은 뺀다(같은 자원을 두 번 올리지 않는다).
 // 경로가 다르면(같은 자원 가족이라도 이력 · 보존 정책처럼 다른 자원) 남긴다. 사용자 글 칸은 동기화가 이미 버린다(sync-xgen trim_screen)
@@ -119,6 +147,51 @@ let c = A.fromAdminApis(raw, { mask: true, agentName, personName });
 // 앞 판은 그때의 바꾸기 목록으로 만든 것이라, 목록에 말이 늘어난 경우 지금 목록으로 한 번 더 바꾼다(이력의 이전 값에 바꾼 말이 남지 않게)
 const scrub = (text) => words.reduce((s, [from, to]) => s.replace(new RegExp(esc(from), 'gi'), to), text);
 const prev = existsSync(PUB) ? JSON.parse(scrub(readFileSync(PUB, 'utf8'))) : null;
+const menus = screensDoc && raw.urls ? screenMenus(screensDoc.screens) : prev?.menus ?? [];
+// 바꾸는 통제: 통제 항목마다 그 항목을 다루는 관리 화면(설정은 그 설정의 화면, 나머지는 그 종류의 대표 화면)에서 그 항목을 바꾸는 데 드는 권한.
+// 그 항목을 만드는 원본과 같은 자원의 쓰기 API 가 있으면 그 API 들이 요구하는 권한으로 좁히고, 없으면 그 화면에서 바꾸는 데 드는 권한 전부
+{
+  const byId = new Map((screensDoc?.screens ?? []).map((x) => [x.id, x]));
+  const byMenu = new Map(menus.map((m) => [m.menu, m]));
+  const home = new Map();
+  menus.forEach((m) => (m.primary ?? []).forEach((t) => { if (!home.has(t)) home.set(t, m); }));
+  const rights = new Set(c.objects.filter((o) => o.type === 'ManageRight').map((o) => o.id));
+  const to = new Set(S.LT.governs?.to ?? []);
+  const have = new Set(c.links.map((x) => `${x.type}|${x.from}|${x.to}`));
+  let n = 0;
+  // 제품에 없는 통제(제품 보강 대상)는 바꿀 화면이 없다
+  // 그 원본 경로를 바꾸는 쓰기 API: 같은 경로이거나 그 경로의 한 건(…/{id})인 API 가 있으면 그것만, 없으면 같은 자원의 API(마지막 마디만 다른 것까지)
+  const same = (tpl, p) => { const a = segs(tpl), b = segs(p); return (a.length === b.length || (a.length === b.length + 1 && param(a[a.length - 1]))) && b.every((x, i) => x === a[i] || param(a[i])); };
+  const writesTo = (sc, keys) => keys.map((k) => raw.urls?.[k]).filter(Boolean).map((p) => {
+    const w = sc.apis.filter((a) => a.method !== 'GET' && a.action !== 'read');
+    const exact = w.filter((a) => same(a.path, p));
+    return new Set((exact.length ? exact : w.filter((a) => kin(a.path, p))).flatMap((a) => a.perms ?? []));
+  }).filter((x) => x.size);
+  // 원본마다 그 원본 자원을 바꾸는 API 의 권한. 항목을 만드는 원본이 있으면 그 원본으로, 없으면 값을 보태는 원본들로 본다.
+  // 원본이 여럿이면 모든 원본에 공통인 권한(넓은 원본 때문에 넓어지지 않게), 공통이 없으면 합친다
+  const rightsAt = (sc, o) => {
+    const made = writesTo(sc, makersOf.get(o.id) ?? []);
+    const per = made.length ? made : writesTo(sc, feedersOf.get(o.id) ?? []);
+    const common = per.length ? [...per[0]].filter((r) => per.every((x) => x.has(r))) : [];
+    return common.length ? common : [...new Set(per.flatMap((x) => [...x]))];
+  };
+  const screenOf = (m) => m && byId.get(/view=([\w-]+)/.exec(m.route ?? '')?.[1]);
+  c.objects.filter((o) => to.has(o.type) && o.props.exists !== false).forEach((o) => {
+    // 운영 설정은 한 설정 저장소의 같은 쓰기 API 를 여러 화면이 같이 쓴다(경로로는 어느 화면의 권한인지 모른다): 그 설정의 화면(없으면 종류의 대표 화면) 하나만 본다.
+    // 운영 설정의 「화면」 은 그 설정을 바꾸는 화면이다(관리 권한의 「제품 메뉴」 는 그 권한을 쓰는 화면이라 쓰지 않는다).
+    // 그 밖의 통제는 대표 화면과, 그 종류를 보이며 그 항목의 원본을 바꾸는 API 가 있는 다른 화면들
+    const shared = o.type === 'Setting' || o.type === 'SettingGroup';
+    const main = screenOf((o.type === 'Setting' && typeof o.props.menu === 'string' && byMenu.get(o.props.menu)) || home.get(o.type));
+    const others = shared ? [] : menus.filter((m) => (m.types ?? []).includes(o.type)).map(screenOf).filter((sc) => sc && sc !== main);
+    const rs = new Set([...(main ? (rightsAt(main, o).length ? rightsAt(main, o) : main.rights ?? []) : []), ...others.flatMap((sc) => rightsAt(sc, o))]);
+    [...rs].map((r) => `mr-${r}`).filter((r) => rights.has(r) && !have.has(`governs|${r}|${o.id}`)).forEach((r) => {
+      c.links.push({ type: 'governs', from: r, to: o.id });
+      have.add(`governs|${r}|${o.id}`);
+      n++;
+    });
+  });
+  console.log(`설치 구조: 프론트 ${screensDoc?.ref ?? '?'}@${String(screensDoc?.head ?? '').slice(0, 8)} · 권한 자원 ${envRes.size} · 관리 권한 ${rights.size} · 바꾸는 통제 ${n} · 이 설치에 없는 화면 ${notHere.length}${notHere.length ? `(${notHere.map((x) => x.title).join(', ')})` : ''}`);
+}
 // 판정하지 못한 규칙(원본 미연결 항목을 본 규칙)은 열림 · 닫힘을 세지 않는다: 앞 판의 그 규칙 공백은 이번 판에 닫힌 것이 아니다
 const judged = R.judge(new W.World(c.objects, c.links));
 const unjudged = new Set(judged.unjudged.map((u) => u.rule));
@@ -163,6 +236,10 @@ function screenMenus(screens) {
       continue;
     }
     feeds[k] = Object.keys(base.all).filter((t) => n.all[t] !== base.all[t]);
+    base.item.forEach((j, id) => {
+      if (n.item.get(id) !== j) feedersOf.set(id, [...(feedersOf.get(id) ?? []), k]);
+      if (!n.item.has(id)) makersOf.set(id, [...(makersOf.get(id) ?? []), k]);
+    });
     lost[k] = Object.fromEntries(Object.entries(base.ids).map(([t, xs]) => [t, [...xs].filter((x) => !n.ids[t]?.has(x)).length]).filter(([, v]) => v > 0));
     rows[k] = Object.fromEntries(feeds[k].map((t) => [t, [...base.ids[t]].filter((x) => n.item.get(x) !== base.item.get(x)).length / base.ids[t].size]));
   }
@@ -181,19 +258,9 @@ function screenMenus(screens) {
     } catch { /* 인프라 없이 못 돌면 가르지 않는다 */ }
   }
   const fromInfra = (t) => (infraLost[t] ?? 0) * 2 >= base.ids[t].size && (infraLost[t] ?? 0) > Math.max(0, ...Object.keys(feeds).map((k) => lost[k]?.[t] ?? 0));
-  // 경로 맞추기: 화면 계약의 경로 변수({id} · ${id} · :id)는 아무 마디와 맞는다
-  const segs = (p) => p.split('?')[0].replace(/\/+$/, '').split('/');
-  const param = (s) => /^(\{.*\}|\$\{.*\}|:\w+|<.*>|\[.*\])$/.test(s);
   const hit = (tpl, path) => { const a = segs(tpl), b = segs(path); return a.length === b.length && a.every((s, i) => s === b[i] || param(s)); };
   // 그 원본 경로 아래(하위 자원)
   const under = (tpl, path) => { const a = segs(tpl), b = segs(path); return a.length > b.length && b.every((x, i) => x === a[i] || param(a[i])); };
-  // 같은 자원을 다루는 API: 원본 경로와 마지막 마디만 다르거나(목록 · 단건) 그 아래. 「/api/<영역>」 만 같은 것은 빼고 본다
-  const kin = (tpl, path) => {
-    const a = segs(tpl), b = segs(path);
-    let n = 0;
-    while (n < Math.min(a.length, b.length) && (a[n] === b[n] || param(a[n]))) n++;
-    return n >= Math.max(b.length - 1, 4);
-  };
   // 고르는 칸(선택 · 필터 · 검색)이 부르는 GET: 그 화면에 표 · 영역 같은 목록이 따로 있으면 고를 거리를 읽는 것이다(목록이 그것뿐이면 그 화면의 목록이다.
   // 제품 계약은 목록 GET 에 검색 칸 · 선택 칸 역할을 붙이기도 한다)
   const pickGet = (a) => a.method === 'GET' && PICK_ROLES.has(String(a.role ?? ''));
@@ -324,11 +391,11 @@ function screenMenus(screens) {
   console.log(`관리 화면 ${out.length}(제품 화면 계약 ${screens.length}) · 원본 키 ${Object.keys(feeds).length} · 화면 있는 종류 ${out.reduce((a, m) => a + (m.primary?.length ?? 0), 0)}/${Object.keys(base.all).length} · 조작 ${nActions}(줄 ${out.reduce((n, m) => n + (m.actions ?? []).filter((a) => a.types.length).length, 0)})`);
   return out;
 }
-const screensPath = rawPath.replace(/[^/\\]+$/, 'screens.json');
-const menus = existsSync(screensPath) && raw.urls ? screenMenus(JSON.parse(readFileSync(screensPath, 'utf8')).screens) : prev?.menus ?? [];
 // 미연결: 이번 판에 읽지 못한 원본 · 일부러 읽지 않은 원본과, 그래서 판정하지 못한 규칙
 const unread = { failed: Object.fromEntries(bad), quiet, rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread })) };
-const snap = { readAt: raw.readAt, checkedAt: raw.readAt, source: c.source, basis: c.basis, desc: c.desc, objects: c.objects, links: c.links, menus, types: c.types ?? [], unread, changes };
+// 설치 구조: 이 판이 읽은 프론트 판(가지 · 커밋, 어디서 정했는지)과 설치의 권한 자원 수, 이 설치에 없어 뺀 화면
+const structure = { front: screensDoc?.ref ?? null, head: screensDoc?.head ?? null, frontFrom: screensDoc?.refFrom ?? null, rights: envRes.size, notHere: notHere.map((x) => x.title) };
+const snap = { readAt: raw.readAt, checkedAt: raw.readAt, source: c.source, basis: c.basis, desc: c.desc, objects: c.objects, links: c.links, menus, structure, types: c.types ?? [], unread, changes };
 if (same) snap.readAt = prev.readAt; // 데이터가 같으면 「바뀐 시각」은 그대로, 「확인한 시각」만 새로
 // 정합성 검사: 오류가 있으면 올리지 않는다
 const checked = C.runChecks(new W.World(c.objects, c.links));

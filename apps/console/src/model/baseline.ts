@@ -208,6 +208,16 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
   set(setting('SHARE_POLICY'), 'value', 'DEPLOY_GATED', ENV, 'setting');
   // B3c 공유 권한은 읽기만(읽기 · 쓰기 공유를 받은 사용자가 워크플로 · 기억 · 작업 파일을 변경한다)
   if (setting('SHARE_PERMISSION_MODE')?.props.value === 'READ_WRITE_ALLOWED') setValue('SHARE_PERMISSION_MODE', 'READ_ONLY', ENV);
+  // B3d 권한을 바꾸는 권한(관리 권한을 바꾸는 통제로 이어진 권한)은 슈퍼유저만 가진 역할에만 남긴다
+  const plain = (role: Obj) => w.in(role.id, 'hasRole').some((p) => p.type === 'Person' && p.props.status === 'active' && p.props.isSuperuser !== true);
+  w.ofType('ManageRight').filter((r) => w.out(r.id, 'governs').some((x) => x.type === 'ManageRight')).forEach((r) => {
+    w.in(r.id, 'mayChange').filter((x) => x.type === 'Role' && plain(x)).forEach((role) => {
+      const k = `mayChange|${role.id}|${r.id}`;
+      if (before(k, 'setting', true) === false) return;
+      record(k, 'setting', false);
+      out.push({ op: 'remove', link: { type: 'mayChange', from: role.id, to: r.id }, label: `${role.title}에서 ${r.title} 빼기`, kind: 'setting', where: String(r.props.menu || '사용자 / 접근제어 > 역할/권한 관리'), ...meta() });
+    });
+  });
   // B3b 슈퍼유저 결재 면제 해제(문서 n16 · x1936326657: 고객사 운영은 끄는 것을 기본으로)
   set(setting('APPROVAL_SUPERUSER_EXEMPT'), 'value', 'false', AP, 'setting');
   // B4 도구 권한 판정 켜기(먼저 잠긴 묶음 · 예약 실행 신원 정리)

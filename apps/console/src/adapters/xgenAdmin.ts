@@ -8,11 +8,12 @@
 import { ADMIN_SETTINGS, BUNDLE_EFFECTS, CODE_FACT_LINKS, GENY, PLATFORM_FACT_IDS, REC_MODEL_LIMIT, SETTING_TARGETS, gateLinks, workerPodLimit } from '../cases/geny';
 import { buildBaseline, type OrgValues } from '../model/baseline';
 import { modelCapped } from '../model/rules';
-import { ACTION_TYPES, DEPLOY_LIMIT_MB, NEAR_PCT, OT, fmtValue, registerTypes, type DynamicType } from '../model/schema';
+import { ACTION_TYPES, DEPLOY_LIMIT_MB, LT, NEAR_PCT, OT, fmtValue, registerTypes, type DynamicType } from '../model/schema';
 import { registerContractOps } from '../model/manage';
 import { World, type CaseData, type Link, type Menu, type Obj } from '../model/world';
 import { addActivity } from './activity';
 import { addInfra, brand, type InfraRaw } from './infra';
+import { addRights, addSettingGroups } from './rights';
 import { addIncidents } from './incidents';
 import { addScreenLists } from './screens';
 import { addUsage } from './usage';
@@ -28,6 +29,8 @@ export interface AdminRaw {
   infra?: InfraRaw;
   /** 원본 키별 응답 코드(200 · 404 · 'quiet' 읽지 않기로 한 경로 …) */
   status?: Record<string, number | string>;
+  /** 그 설치가 돌리는 프론트 판의 화면 계약(tools/scan-screens.mjs). 관리 권한에 메뉴 이름 · 화면 유무를 붙인다 */
+  screens?: J;
   /** 수집 계정: 그 계정의 로그인이 울리는 알림 규칙은 장애 알림에서 뺀다 */
   collector?: { user_id?: string | number | null; loginAlertRules?: string[] };
 }
@@ -651,6 +654,9 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // 따로 옮기는 어댑터가 없는 제품 관리 화면의 목록 줄(그 화면 이름의 종류). 만든 종류 정의는 스냅숏에 실어 보낸다
   const accounts = new Set<string>(((d.users?.users ?? []) as J[]).flatMap((u) => [u.full_name, u.username, u.email]).filter((x): x is string => typeof x === 'string' && x.trim().length >= 3).map((x) => x.trim()));
   const screenTypes = addScreenLists(d, { o, l, has: (id) => has.has(id), scrub: (s) => (opt.agentName ? opt.agentName(s) : s), short, accounts, named: !opt.mask });
+  // 설치의 관리 구조: 관리 권한(정의 · 역할 부여)과 운영 설정 전부(설치의 분류대로). 설치가 알려 주는 대로 옮긴다
+  addRights(d, { o, l, has: (id) => has.has(id), objects, screens: raw.screens });
+  addSettingGroups(d, { o, l, has: (id) => has.has(id), objects, screens: raw.screens });
 
   // 코드 사실끼리의 링크(오브젝트를 다 만든 뒤). 설정이 닿는 대상과 자원 종류의 결재 행위는 양끝이 있는 것만 이어진다
   CODE_FACT_LINKS.forEach((x) => l(x.type, x.from, x.to));
@@ -794,9 +800,14 @@ export const isEmptyChange = (c: LiveChange) => !c.added.length && !c.removed.le
 export function caseFromSnapshot(s: LiveSnapshot): CaseData {
   // 데이터와 함께 온 종류와 화면 계약의 조작을 먼저 등록한다(새로 고침마다 불려도 같은 id 는 한 번만)
   registerTypes(s.types ?? []);
-  registerContractOps(s.menus ?? []);
+  // 이 화면 판이 모르는 종류(데이터가 화면 판보다 새 것)는 빼고 보인다: 화면을 다시 올리기 전까지 그 종류만 안 보이고 나머지는 그대로
+  const known = s.objects.filter((x) => OT[x.type]);
+  const ids = new Set(known.map((x) => x.id));
+  const links = known.length === s.objects.length ? s.links : s.links.filter((x) => ids.has(x.from) && ids.has(x.to) && LT[x.type]);
+  const menus = (s.menus ?? []).map((m) => ({ ...m, types: (m.types ?? []).filter((t) => OT[t]), ...(m.primary ? { primary: m.primary.filter((t) => OT[t]) } : {}) }));
+  registerContractOps(menus);
   return {
     id: 'live', name: 'XGEN', short: 'XGEN', basis: s.basis, desc: s.desc,
-    objects: s.objects, links: s.links, baseline: buildBaseline(s.objects, s.links, PUBLIC_ORG), menus: s.menus ?? [], types: s.types ?? [], steps: {},
+    objects: known, links, baseline: buildBaseline(known, links, PUBLIC_ORG), menus, types: s.types ?? [], steps: {},
   };
 }

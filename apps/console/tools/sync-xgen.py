@@ -64,6 +64,8 @@ FIXED = {
     "config": "/api/config/persistent",
     "users": "/api/admin/user/all-users?page_size=500",
     "roles": "/api/admin/roles",
+    # 이 설치가 정의한 관리 권한(자원 · 행위 · 설명). 설치의 버전마다 다르다: 화면 · 조작이 이 설치에 있는지를 여기서 가른다
+    "permissions": "/api/admin/permissions",
     "piis": "/api/config/piis/list",
     "forbiddenWords": "/api/config/forbidden-words/list",
     "riskAgents": "/api/admin/governance/monitoring/agentflows",
@@ -234,6 +236,8 @@ TRIM = {
     "warnLogs": trim_logs,
     # 알람 규칙: 이름 · 분류 · 심각도만(수신자 · 일정은 버린다)
     "alertSettings": lambda b: {"rules": [only(r, "id", "name", "category", "severity", "notification_enabled") for r in b.get("rules") or []]},
+    # 관리 권한: 정의된 권한(자원 → [행위, 설명])과 저장된 권한 줄(id · 자원 · 행위 · 설명)
+    "permissions": lambda b: {"defined": b.get("defined_permissions") or {}, "db": [only(x, "id", "resource", "action", "description") for x in b.get("db_permissions") or []]},
     # 서비스 응답: 이름 → 응답 · 버전
     "serverStatus": lambda b: {k: only(v, "health", "version") for k, v in b.items() if isinstance(v, dict)},
 }
@@ -272,9 +276,14 @@ def screen_lists(have):
         screens = json.loads((OUT / "screens.json").read_text(encoding="utf-8"))["screens"]
     except (OSError, ValueError, KeyError):
         return []
+    # 이 설치가 정의한 권한 자원(읽었으면): 그 목록에 없는 권한의 화면은 이 설치에 없는 화면이라 부르지 않는다
+    perm = data.get("permissions") or {}
+    here = set(perm.get("defined") or {}) | {x.get("resource") for x in perm.get("db") or []}
     out = []
     for sc in screens:
         if sc.get("scope") != "admin" or not sc.get("menu"):
+            continue
+        if here and sc.get("resource") and sc["resource"] not in here:
             continue
         cands = [a for a in sc["apis"] if a["method"] == "GET" and "{" not in a["path"] and "$" not in a["path"] and ":" not in a["path"] and not _SKIP_PATH.search(a["path"])]
         cands.sort(key=lambda a: _ROLE_ORDER.get(a.get("role"), 9))
@@ -351,7 +360,8 @@ def trimmed(k, body):
 
 
 # 설정 이름이 이 낱말을 포함하면 값을 남기지 않는다(저장소 암호화 키는 설정 API 에 가려지지 않고 온다)
-SECRET_NAME = re.compile(r"API_KEY|SECRET|PASSWORD|TOKEN|ACCESS_KEY|CREDENTIALS|WEBHOOK_URL|ENCRYPTION_KEY")
+# 인증서 · 개인키(PEM) 도 값 대신 있는지만
+SECRET_NAME = re.compile(r"API_KEY|SECRET|PASSWORD|TOKEN|ACCESS_KEY|CREDENTIALS|WEBHOOK_URL|ENCRYPTION_KEY|CERT|PEM|PRIVATE")
 
 
 def scrub_config(cfg):
@@ -526,6 +536,17 @@ with sync_playwright() as p:
         s, body = fetch(f"/api/admin/approval/forms/{f['id']}", "formDetails")
         if body:
             data["formDetails"][str(f["id"])] = body
+    # 역할마다 부여된 관리 권한(「자원:행위」). 권한이 하나도 없는 역할은 부르지 않는다
+    data["rolePermissions"], codes = {}, []
+    for r in [x for x in (data.get("roles") or {}).get("roles", []) if x.get("id") is not None]:
+        if not r.get("permission_count"):
+            data["rolePermissions"][str(r["id"])] = []
+            continue
+        s, body = fetch(f"/api/admin/roles/{r['id']}/permissions", "rolePermissions")
+        codes.append(s)
+        if isinstance(body, dict):
+            data["rolePermissions"][str(r["id"])] = sorted({f"{x.get('resource')}:{x.get('action')}" for x in body.get("permissions") or [] if x.get("resource")})
+    status["rolePermissions"] = next((c for c in codes if c != 200), 200)
     # 토큰 한도 정책(꺼진 정책 포함, 200건씩 끝까지). 대상 이름 · 메모 · 만든 사람은 버린다
     policies, page, st = [], 1, None
     while page <= 20:
