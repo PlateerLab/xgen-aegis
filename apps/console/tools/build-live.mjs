@@ -89,10 +89,16 @@ users.forEach((u) => nameBits(u).forEach((b) => { if (!ownerOfBit.has(b)) ownerO
 const peopleRe = people.map((x) => [wordRe(x), ownerOfBit.has(x) ? personName(ownerOfBit.get(x)) : '사용자']);
 const redactPath = rawPath.replace(/[^/\\]+$/, 'redact.json');
 const words = existsSync(redactPath) ? Object.entries(JSON.parse(readFileSync(redactPath, 'utf8')).replace ?? {}).sort((a, b) => b[0].length - a[0].length) : [];
+const wordsRe = words.map(([from, to]) => [new RegExp(esc(from), 'gi'), to]);
+// 같은 글은 같은 결과라 한 번만 바꾼다(어댑터가 글 칸마다 부르고, 원본 출처를 가리느라 어댑터를 원본 수만큼 다시 돌린다)
+const shown = new Map();
 const agentName = (name) => {
-  let s = name.trim();
+  let s = shown.get(name);
+  if (s !== undefined) return s;
+  s = name.trim();
   peopleRe.forEach(([re, to]) => { s = s.replace(re, to); });
-  words.forEach(([from, to]) => { s = s.replace(new RegExp(esc(from), 'gi'), to); });
+  wordsRe.forEach(([re, to]) => { s = s.replace(re, to); });
+  shown.set(name, s);
   return s;
 };
 // 인프라 원본(tools/sync-infra.py)이 원본 옆에 있으면 함께 옮긴다
@@ -609,6 +615,8 @@ if (leaks.length) { console.log('[error] 공개 파일에 원본 이름이 남�
 
 mkdirSync(dirname(PUB), { recursive: true });
 writeFileSync(PUB, pub, 'utf8');
+// 판 정보: 화면은 이 작은 파일만 1분마다 보고 판이 바뀌었을 때만 live.json 을 받는다(live.json 을 쓴 뒤에 쓴다)
+writeFileSync(PUB.replace(/\.json$/, '-meta.json'), JSON.stringify({ readAt: snap.readAt, checkedAt: snap.checkedAt }), 'utf8');
 const k = { setting: 0, product: 0, ops: 0 };
 judged.findings.forEach((f) => { k[f.kind] += 1; });
 console.log(`live 오브젝트 ${c.objects.length} 링크 ${c.links.length} | 공백 설정 ${k.setting} · 보강 ${k.product} · 운영 ${k.ops} | 판정 못 한 규칙 ${unjudged.size} | 원본 실패 ${bad.map(([n, s]) => `${n}:${s}`).join(',') || '없음'} | 읽지 않음 ${quiet.length}`);

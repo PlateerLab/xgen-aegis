@@ -574,22 +574,49 @@ with sync_playwright() as p:
         if not got or len(alerts) >= int((body or {}).get("total") or 0):
             break
     status["alertHistory"], data["alertHistory"] = st, {"items": alerts}
+    # 목록 줄마다 따로 부르는 상세(양식 상세 · 역할 권한 · 모델별 Geny · 에이전트 정의)는 수가 많다. 목록 줄의 변경 표시(수정 시각 · 수)가
+    # 앞 판과 같으면 앞 판의 상세를 그대로 쓰고 부르지 않는다. 한 시간에 한 번은 모두 다시 읽는다(표시가 놓친 변경이 한 시간을 넘게 남지 않게).
+    # 그때 표시는 같은데 상세가 달랐던 수를 원본별로 남긴다(raw.details.missed: 0 이 아니면 그 원본의 표시를 믿을 수 없다)
+    prev_det = prev.get("details") or {}
+    det_all = time.time() - (prev_det.get("readAt") or 0) >= 3600
+    details = {"readAt": time.time() if det_all else prev_det["readAt"], "marks": {}, "missed": {} if det_all else dict(prev_det.get("missed") or {})}
+
+    def detail(k, item_id, mark, read):
+        """원본 k 의 상세 하나. read() → (상태, 옮긴 값 또는 None). 표시가 앞 판과 같으면 부르지 않고 (200, 앞 판 값)"""
+        iid = str(item_id)
+        old = ((prev.get("data") or {}).get(k) or {}).get(iid)
+        same = old is not None and ((prev_det.get("marks") or {}).get(k) or {}).get(iid) == mark
+        details["marks"].setdefault(k, {})[iid] = mark
+        if same and not det_all:
+            urls.setdefault(k, urlparse(src(k, item_id)).path)
+            return 200, old
+        st, val = read()
+        if same and val is not None and val != old:
+            details["missed"][k] = details["missed"].get(k, 0) + 1
+        return st, val
+
     # 양식 상세(단계 · 블록: 평가지가 들어 있는지)
     data["formDetails"] = {}
     for f in [x for x in (data.get("approvalForms") or {}).get("forms", []) if x.get("id") is not None and src("formDetails")]:
-        s, body = fetch(src("formDetails", f["id"]), "formDetails")
+        s, body = detail("formDetails", f["id"], [f.get("updated_at"), f.get("block_count"), f.get("line_count"), f.get("approver_steps")],
+                         lambda: fetch(src("formDetails", f["id"]), "formDetails"))
         if body:
             data["formDetails"][str(f["id"])] = body
     # 역할마다 부여된 관리 권한(「자원:행위」). 권한이 하나도 없는 역할은 부르지 않는다
     data["rolePermissions"], codes = {}, [] if src("rolePermissions") else ["absent"]
+
+    def role_perms(r):
+        s, body = fetch(src("rolePermissions", r["id"]), "rolePermissions")
+        return s, sorted({f"{x.get('resource')}:{x.get('action')}" for x in body.get("permissions") or [] if x.get("resource")}) if isinstance(body, dict) else None
+
     for r in [x for x in (data.get("roles") or {}).get("roles", []) if x.get("id") is not None and src("rolePermissions")]:
         if not r.get("permission_count"):
             data["rolePermissions"][str(r["id"])] = []
             continue
-        s, body = fetch(src("rolePermissions", r["id"]), "rolePermissions")
+        s, perms = detail("rolePermissions", r["id"], [r.get("updated_at"), r.get("permission_count")], lambda: role_perms(r))
         codes.append(s)
-        if isinstance(body, dict):
-            data["rolePermissions"][str(r["id"])] = sorted({f"{x.get('resource')}:{x.get('action')}" for x in body.get("permissions") or [] if x.get("resource")})
+        if perms is not None:
+            data["rolePermissions"][str(r["id"])] = perms
     status["rolePermissions"] = next((c for c in codes if c != 200), 200)
     # 토큰 한도 정책(꺼진 정책 포함, 200건씩 끝까지). 대상 이름 · 메모 · 만든 사람은 버린다
     policies, page, st = [], 1, None if src("tokenPolicies") else "absent"
@@ -655,11 +682,17 @@ with sync_playwright() as p:
     geny_ids = {a.get("workflow_id") for a in wf}
     data["llmCatalogWorkflows"], codes = {}, [] if src("llmCatalogWorkflows") else ["absent"]
     used = [x for x in (data.get("llmCatalog") or {}).get("items", []) if int(x.get("workflow_count") or 0) > 0 and x.get("id") is not None and src("llmCatalogWorkflows")]
-    for it in sorted(used, key=lambda x: -int(x.get("workflow_count") or 0))[:60]:
+
+    def model_agents(it):
         s, body = fetch(src("llmCatalogWorkflows", it["id"]), "llmCatalogWorkflows")
+        return s, sorted({w.get("workflow_id") for w in body.get("workflows") or [] if w.get("workflow_id") in geny_ids}) if isinstance(body, dict) else None
+
+    for it in sorted(used, key=lambda x: -int(x.get("workflow_count") or 0))[:60]:
+        s, ids = detail("llmCatalogWorkflows", it["id"], [it.get("workflow_count")], lambda: model_agents(it))
         codes.append(s)
-        if isinstance(body, dict):
-            data["llmCatalogWorkflows"][str(it["id"])] = sorted({w.get("workflow_id") for w in body.get("workflows") or [] if w.get("workflow_id") in geny_ids})
+        if ids is not None:
+            # 앞 판 값이면 지금 Geny 목록에 없는 것은 뺀다
+            data["llmCatalogWorkflows"][str(it["id"])] = [w for w in ids if w in geny_ids]
     status["llmCatalogWorkflows"] = next((c for c in codes if c != 200), 200)
     # 결재 · 공유 · 도구 판정에 걸리는 Geny 만 정의를 읽는다(쓰는 모델 · 연결된 도구 노드 · 기억 사용)
     seen = {x.get("workflow_id") for x in (data.get("toolPermLogs") or {}).get("logs", [])}
@@ -674,37 +707,44 @@ with sync_playwright() as p:
     seen |= set(hot[:40])
     pick = [a for a in wf if a.get("workflow_id") and (a.get("deployment_stage") != "idle" or a.get("is_shared") or a.get("is_frozen") or a.get("workflow_id") in seen)]
     data["definitions"] = {}
-    for a in pick if src("definitions") else ():
+
+    def definition(a):
         s, body = fetch(src("definitions", a["workflow_id"], query=f"user_id={a.get('user_id') or ''}"), "definitions")
-        if body:
-            content = body.get("content") or {}
-            # 정의 전체는 크고 프롬프트 · 비밀값이 들어 있어 노드 이름 · 자원 식별자 · 연결만 남긴다.
-            # 비밀값(password · api_key 등)은 값을 버리고 「평문으로 채워져 있는 칸 이름」만 남긴다.
-            # 모델 칸은 제공사 이름을 적지 않고 모양으로 고른다(<제공사>_model · <제공사>_deployment · model_name 등, 값이 글자인 칸): 새 제공사 노드의 모델 칸도 남는다
-            keep = ("provider", "enable_memory", "enable_self_evolution", "tool_exposure", "max_iterations", "cli_max_budget_usd",
-                    "context_window", "enable_compaction", "max_tokens", "output_length_mode",
-                    "collection_name", "tool_id", "connection_id", "session_id", "host", "database", "smtp_host", "preset", "search_method")
-            model_field = re.compile(r"(^|_)(model|deployment)(_name|_id)?$", re.I)
-            secret = re.compile(r"(password|passwd|api_key|apikey|secret|token)$", re.I)
+        if not body:
+            return s, None
+        content = body.get("content") or {}
+        # 정의 전체는 크고 프롬프트 · 비밀값이 들어 있어 노드 이름 · 자원 식별자 · 연결만 남긴다.
+        # 비밀값(password · api_key 등)은 값을 버리고 「평문으로 채워져 있는 칸 이름」만 남긴다.
+        # 모델 칸은 제공사 이름을 적지 않고 모양으로 고른다(<제공사>_model · <제공사>_deployment · model_name 등, 값이 글자인 칸): 새 제공사 노드의 모델 칸도 남는다
+        keep = ("provider", "enable_memory", "enable_self_evolution", "tool_exposure", "max_iterations", "cli_max_budget_usd",
+                "context_window", "enable_compaction", "max_tokens", "output_length_mode",
+                "collection_name", "tool_id", "connection_id", "session_id", "host", "database", "smtp_host", "preset", "search_method")
+        model_field = re.compile(r"(^|_)(model|deployment)(_name|_id)?$", re.I)
+        secret = re.compile(r"(password|passwd|api_key|apikey|secret|token)$", re.I)
 
-            def pick_params(ps):
-                out = {pp.get("id"): pp.get("value") for pp in ps if pp.get("id") in keep
-                       or (model_field.search(str(pp.get("id") or "")) and not isinstance(pp.get("value"), (bool, int, float)))}
-                if any(pp.get("id") == "recipient" for pp in ps):
-                    rcpt = next(str(pp.get("value") or "") for pp in ps if pp.get("id") == "recipient")
-                    out["recipient_domains"] = sorted({x.split("@")[-1].strip() for x in re.split(r"[,; ]+", rcpt) if "@" in x})
-                out["plain_secrets"] = [pp.get("id") for pp in ps if secret.search(str(pp.get("id") or "")) and str(pp.get("value") or "").strip()]
-                # 모델 주소는 값 대신 채워졌는지만
-                if any(pp.get("id") == "base_url" for pp in ps):
-                    out["base_url_set"] = any(pp.get("id") == "base_url" and str(pp.get("value") or "").strip() for pp in ps)
-                return out
+        def pick_params(ps):
+            out = {pp.get("id"): pp.get("value") for pp in ps if pp.get("id") in keep
+                   or (model_field.search(str(pp.get("id") or "")) and not isinstance(pp.get("value"), (bool, int, float)))}
+            if any(pp.get("id") == "recipient" for pp in ps):
+                rcpt = next(str(pp.get("value") or "") for pp in ps if pp.get("id") == "recipient")
+                out["recipient_domains"] = sorted({x.split("@")[-1].strip() for x in re.split(r"[,; ]+", rcpt) if "@" in x})
+            out["plain_secrets"] = [pp.get("id") for pp in ps if secret.search(str(pp.get("id") or "")) and str(pp.get("value") or "").strip()]
+            # 모델 주소는 값 대신 채워졌는지만
+            if any(pp.get("id") == "base_url" for pp in ps):
+                out["base_url_set"] = any(pp.get("id") == "base_url" and str(pp.get("value") or "").strip() for pp in ps)
+            return out
 
-            nodes = [{"id": n.get("id"), "fn": (n.get("data") or {}).get("id"), "name": (n.get("data") or {}).get("nodeName"),
-                      "params": pick_params((n.get("data") or {}).get("parameters") or [])}
-                     for n in content.get("nodes", [])]
-            edges = [{"from": (e.get("source") or {}).get("nodeId"), "to": (e.get("target") or {}).get("nodeId"), "port": (e.get("target") or {}).get("portId")}
-                     for e in content.get("edges", [])]
-            data["definitions"][a["workflow_id"]] = {"nodes": nodes, "edges": edges}
+        nodes = [{"id": n.get("id"), "fn": (n.get("data") or {}).get("id"), "name": (n.get("data") or {}).get("nodeName"),
+                  "params": pick_params((n.get("data") or {}).get("parameters") or [])}
+                 for n in content.get("nodes", [])]
+        edges = [{"from": (e.get("source") or {}).get("nodeId"), "to": (e.get("target") or {}).get("nodeId"), "port": (e.get("target") or {}).get("portId")}
+                 for e in content.get("edges", [])]
+        return s, {"nodes": nodes, "edges": edges}
+
+    for a in pick if src("definitions") else ():
+        _s, defn = detail("definitions", a["workflow_id"], [a.get("updated_at"), a.get("node_count"), a.get("edge_count")], lambda: definition(a))
+        if defn is not None:
+            data["definitions"][a["workflow_id"]] = defn
     # 활동 기록(최근 ACT_DAYS 일): 관리 대시보드 「전체 로그」(로그인 · 결재 · 정책 감지 · 경보 · 관리자 감사 · 오류 · 에이전트 실패 · CLI 실패 · 문의 · 피드백)를
     # 하루씩 옮겨 가며 읽어 앞 판 위에 쌓는다. 지난 날은 끝난 뒤 한 번 다 읽으면 다시 읽지 않고, 오늘은 주기마다 새 줄만(앞 판에 있는 줄이 나올 때까지) 읽는다.
     # 창은 하루씩 민다(ACT_DAYS 를 넘은 날은 버린다). 이 API 는 조회만 한다(xgen-core dashboardLogController, 쓰기 없음).
@@ -862,7 +902,7 @@ def learn_quiet():
 
 
 new_quiet = learn_quiet()
-raw = {"readAt": install.stamp(INSTALL), "usageReadAt": usage_at, "base": BASE, "install": INSTALL.get("name"), "collector": collector,
+raw = {"readAt": install.stamp(INSTALL), "usageReadAt": usage_at, "details": details, "base": BASE, "install": INSTALL.get("name"), "collector": collector,
        "status": status, "urls": urls, "badPaths": bad_paths,
        # 원본마다 이 설치의 어느 경로로 읽었나(화면 계약의 요소 · 계약 밖 · 이 설치에 없음)
        "sources": WHERE, "quietLearned": sorted(QUIET_LEARNED.get("paths") or {}) + new_quiet, "data": data}

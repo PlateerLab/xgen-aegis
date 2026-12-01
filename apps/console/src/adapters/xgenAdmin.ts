@@ -176,8 +176,12 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const objects: Obj[] = [];
   const links: Link[] = [];
   const has = new Set<string>();
+  const linkKeys = new Set<string>();
   const o = (id: string, type: string, title: string, props: Obj['props'] = {}) => { if (!has.has(id)) { has.add(id); objects.push({ id, type, title, props }); } return id; };
-  const l = (type: string, from: string, to: string, order?: number) => { if (has.has(from) && has.has(to) && !links.some((x) => x.type === type && x.from === from && x.to === to)) links.push({ type, from, to, order }); };
+  const l = (type: string, from: string, to: string, order?: number) => {
+    const k = `${type}\u0000${from}\u0000${to}`;
+    if (has.has(from) && has.has(to) && !linkKeys.has(k)) { linkKeys.add(k); links.push({ type, from, to, order }); }
+  };
   const cfg: Record<string, J> = Object.fromEntries(((d.config?.persistent_summary?.configs) ?? []).map((c: J) => [c.env_name, c.current_value]));
 
   // 코드에서 확인한 동작 · 내장 도구 · 샌드박스 · 외부 노출 경로(이들끼리의 링크는 오브젝트를 다 만든 뒤 CODE_FACT_LINKS 로)
@@ -778,21 +782,21 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     if (learned) a.props.targetFrom = `${OT[learned]?.label ?? learned}(행위 표에 없어 같은 ${key.split('.')[0]}. 행위들의 대상을 따름)`;
     (known ? targetsOf(key) : learned ? [learned] : []).forEach((t) => gateOf.set(t, [...(gateOf.get(t) ?? []), { act: a.id, all: !known }]));
   });
-  objects.forEach((x) => (gateOf.get(x.type) ?? []).filter((g) => g.all || OT[x.type]?.group === 'asset').forEach(({ act }) => {
-    if (!links.some((y) => y.type === 'gatedBy' && y.from === x.id && y.to === act)) l('gatedBy', x.id, act);
-  }));
+  objects.forEach((x) => (gateOf.get(x.type) ?? []).filter((g) => g.all || OT[x.type]?.group === 'asset').forEach(({ act }) => l('gatedBy', x.id, act)));
   const linked = new Set(links.flatMap((x) => [x.from, x.to]));
-  const lonely = objects.filter((x) => (x.type === 'Person' && !linked.has(x.id) && !x.props.draftGeny && x.props.status !== 'active')
-    || (x.type === 'Exposure' && !links.some((y) => y.type === 'exposes' && y.from === x.id))
-    || (PRUNE_UNLINKED.includes(x.type) && !linked.has(x.id))).map((x) => x.id);
-  const keep = objects.filter((x) => !lonely.includes(x.id));
-  const roleLonely = keep.filter((x) => x.type === 'Role' && !links.some((y) => (y.from === x.id || y.to === x.id))).map((x) => x.id);
-  const final = keep.filter((x) => !roleLonely.includes(x.id));
+  const exposing = new Set(links.filter((y) => y.type === 'exposes').map((y) => y.from));
+  const lonely = new Set(objects.filter((x) => (x.type === 'Person' && !linked.has(x.id) && !x.props.draftGeny && x.props.status !== 'active')
+    || (x.type === 'Exposure' && !exposing.has(x.id))
+    || (PRUNE_UNLINKED.includes(x.type) && !linked.has(x.id))).map((x) => x.id));
+  const keep = objects.filter((x) => !lonely.has(x.id));
+  const roleLonely = new Set(keep.filter((x) => x.type === 'Role' && !linked.has(x.id)).map((x) => x.id));
+  const final = keep.filter((x) => !roleLonely.has(x.id));
 
   const nUsers = users.length;
   const nSuper = users.filter((u) => u.is_superuser).length;
   const agentsAll = (d.agents?.workflows ?? []).length;
-  const finalLinks = links.filter((x) => !lonely.includes(x.from) && !lonely.includes(x.to) && !roleLonely.includes(x.from) && !roleLonely.includes(x.to));
+  const gone = (id: string) => lonely.has(id) || roleLonely.has(id);
+  const finalLinks = links.filter((x) => !gone(x.from) && !gone(x.to));
   return {
     id: 'live',
     name: 'XGEN',
@@ -824,6 +828,8 @@ export interface LiveChange {
 
 export interface LiveSnapshot {
   readAt: string;
+  /** 마지막으로 원본을 확인한 시각(데이터가 그대로면 readAt 은 그대로, 이것만 새로) */
+  checkedAt?: string;
   /** 데이터 원본 이름(동기화한 주소의 첫 마디) */
   source?: string;
   basis: string;
