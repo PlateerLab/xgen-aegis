@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""설치 파일: 어느 XGEN 설치를 읽는가. 설치마다 다른 값(주소 · 자격을 찾는 곳 · 서버 · 네임스페이스 · 회사 도메인)은 이 파일로만 온다.
+"""설치 파일: 어느 XGEN 설치를 읽는가. 설치마다 다른 값(주소 · 자격을 찾는 곳 · 서버 · 네임스페이스 · 회사 도메인 · 시간대 · 서비스 저장소 폴더)은 이 파일로만 온다.
+적지 않은 값은 개발 설치의 값으로 채우지 않는다: 설치에서 찾거나(수집기마다) 읽지 못한 것으로 남긴다.
 
     --install <설치 파일>  또는  환경 변수 AEGIS_INSTALL, 없으면 <설치 폴더(AEGIS_HOME, 없으면 지금 폴더)>/install.json
 
@@ -10,6 +11,7 @@ import json
 import os
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 
@@ -41,6 +43,83 @@ def args(argv=None):
         elif not a.startswith("--"):
             out.append(a)
     return out
+
+
+def now(inst):
+    """지금 시각(설치의 시간대). 설치 파일 timezone(IANA 이름)이 있으면 그것, 없으면 이 머신의 시간대.
+    이름이 틀리면 여기서 멈춘다(다른 시간대로 바꿔 채우지 않는다). 날짜 창 · 시각 표기가 모두 이것을 쓴다."""
+    name = (inst or {}).get("timezone")
+    if name:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(name))
+    return datetime.now().astimezone()
+
+
+def stamp(inst):
+    """지금 시각 표기(초까지, 오프셋 포함)."""
+    return now(inst).isoformat(timespec="seconds")
+
+
+def repos(inst):
+    """제품 서비스 저장소 모음 폴더(AEGIS_REPOS, 없으면 설치 파일 repos). 없으면 None(코드에서 읽는 사실은 읽지 않은 채로 둔다)."""
+    p = os.environ.get("AEGIS_REPOS") or (inst or {}).get("repos")
+    return Path(p) if p and Path(p).is_dir() else None
+
+
+# ---------------------------------------------------------------- 화면 계약(screens.json)으로 원본 경로 찾기
+
+_PARAM = re.compile(r"^(\{.*\}|\$\{.*\}|:\w+|<.*>|\[.*\])$")
+
+
+def _segs(p):
+    return str(p).split("?")[0].rstrip("/").split("/")
+
+
+def same_api(a, b):
+    """경로가 같은가(경로 변수 이름은 따지지 않는다: …/{id} 와 …/{form_id} 는 같다)."""
+    x, y = _segs(a), _segs(b)
+    return len(x) == len(y) and all(p == q or (_PARAM.match(p) and _PARAM.match(q)) for p, q in zip(x, y))
+
+
+def fits(tpl, path):
+    """실제 경로가 틀(경로 변수는 아무 마디)에 맞는가."""
+    x, y = _segs(tpl), _segs(path)
+    return len(x) == len(y) and all(p == q or _PARAM.match(p) for p, q in zip(x, y))
+
+
+def load_screens(folder):
+    """원본 폴더의 화면 계약. 못 읽으면 None."""
+    try:
+        return json.loads((Path(folder) / "screens.json").read_text(encoding="utf-8"))["screens"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def api_of(screens, op, known):
+    """원본 하나를 이 설치의 어느 경로로 읽는가: {path, from, screen, op}.
+    op 는 그 원본을 읽는 화면 요소(api-client 함수 이름)다. 이 설치의 화면 계약에 그 요소가 있으면 그 요소가 부르는 경로를 쓴다(판마다 경로가 바뀌어도 따라간다).
+    함수 이름이 바뀌었어도 아는 경로가 계약의 GET 에 있으면 그 경로. 둘 다 없으면 이 설치에 없는 원본이라 path 가 None(from absent, 부르지 않는다).
+    op 가 없는 원본(관리 화면이 부르지 않는 API)은 이 제품 판에서 아는 경로이고 from named(계약 밖), 계약을 못 읽었으면 from contract-unread."""
+    if op is None:
+        return {"path": known, "from": "named", "screen": None, "op": None}
+    if screens is None:
+        return {"path": known, "from": "contract-unread", "screen": None, "op": op}
+    gets = [(sc.get("id"), a) for sc in screens for a in sc.get("apis") or [] if a.get("method") == "GET"]
+    hits = [(sid, a) for sid, a in gets if a.get("operation") == op]
+    src = "contract"
+    if not hits:
+        hits, src = [(sid, a) for sid, a in gets if same_api(a.get("path"), known)], "contract-path"
+    if not hits:
+        return {"path": None, "from": "absent", "screen": None, "op": op}
+    # 같은 함수가 화면마다 다른 경로를 부르면 아는 경로와 같은 것, 없으면 아는 경로와 앞 마디가 가장 많이 같은 것
+    def near(h):
+        x, y = _segs(h[1]["path"]), _segs(known)
+        n = 0
+        while n < min(len(x), len(y)) and (x[n] == y[n] or (_PARAM.match(x[n]) and _PARAM.match(y[n]))):
+            n += 1
+        return (not same_api(h[1]["path"], known), -n, h[1]["path"], h[0])
+    sid, a = sorted(hits, key=near)[0]
+    return {"path": str(a["path"]).split("?")[0], "from": src, "screen": sid, "op": op}
 
 
 def _lines(inst):

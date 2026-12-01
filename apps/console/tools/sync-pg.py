@@ -5,6 +5,8 @@
 
 길: 이 머신 → 점프호스트 → 노드(둘 다 SSH, 설치 파일 ssh) → PostgreSQL 서비스로 가는 SSH 터널. 파드에 들어가지 않고 kubectl 은 get 만 쓴다.
 SSH 주소 · 자격을 찾는 곳은 설치 파일(tools/install.py)에서, DB 계정은 클러스터 시크릿에서 실행할 때 읽고 출력 · 저장하지 않는다.
+DB 자리(네임스페이스 · 서비스 · 시크릿)는 설치 파일 namespaces.platform · postgres 에 있으면 그것, 없으면 클러스터의 CloudNativePG Cluster 에서 찾고, 못 찾으면 멈춘다.
+날짜 창은 설치의 시간대(설치 파일 timezone, 없으면 이 머신의 UTC 오프셋)로 센다.
 세션은 읽기 전용 · 문장 제한 15초. 이름이 비밀값인 칸은 값 대신 「있는가」만, 긴 글 · JSON 칸은 고른 것만 가져온다.
 호스트 키가 known_hosts 와 다르거나 인증이 거부되면 다시 시도하지 않고 끝낸다(pg.json 을 쓰지 않는다).
 SYNC_PG_DSN 을 주면 SSH 없이 그 DB 에 바로 붙는다(쿼리 시험용. 원본 폴더를 꼭 준다).
@@ -33,8 +35,9 @@ import install  # noqa: E402  설치 파일(tools/install.py)
 INSTALL = install.load()
 JUMP = install.ssh_target(INSTALL, "jump")
 HOST = install.ssh_target(INSTALL, "host")
-NS = (INSTALL.get("namespaces") or {}).get("platform", "xgen-system")
-SERVICE, SECRET = (INSTALL.get("postgres") or {}).get("service", "cnpg-cluster-rw"), (INSTALL.get("postgres") or {}).get("secret", "cnpg-cluster-app")
+# 설치 파일에 적힌 DB 자리만 쓴다. 빠진 값은 개발 설치의 이름으로 채우지 않고 클러스터에서 찾는다(find_pg)
+NS = (INSTALL.get("namespaces") or {}).get("platform")
+SERVICE, SECRET = (INSTALL.get("postgres") or {}).get("service"), (INSTALL.get("postgres") or {}).get("secret")
 DSN = os.environ.get("SYNC_PG_DSN")
 _pos = install.args()
 if DSN and not _pos:
@@ -49,7 +52,13 @@ SECRET_NAME = r"API_KEY|SECRET|PASSWORD|PASSWD|TOKEN|ACCESS_KEY|CREDENTIAL|WEBHO
 SECRET_VALUE = r"^(sk-|eyJ|ghp_|glpat-|xox[abp]-|AKIA|-----BEGIN)"
 CONFIG_RELATED = r"approval|share|tool_?perm|sandbox|guard|pii|forbidden|smtp|mail|storage|encrypt|token|quota|governance|risk|deploy|limit|retention|audit|workspace|policy"
 D30, D90 = "now() - interval '30 days'", "now() - interval '90 days'"
-KST30, KST90 = ("to_char((now() AT TIME ZONE 'Asia/Seoul')::date - %d, 'YYYY-MM-DD')" % n for n in (30, 90))
+# 하루 단위 표(usage_date)의 창: 설치의 시간대로 오늘을 센다. 설치 파일 timezone(IANA 이름)이 있으면 그 이름, 없으면 이 머신의 UTC 오프셋
+_TZ = INSTALL.get("timezone")
+if _TZ and not re.fullmatch(r"[A-Za-z0-9_/+-]+", _TZ):
+    sys.exit(f"설치 파일 timezone 값이 시간대 이름이 아닙니다: {_TZ!r}")
+_off = int(install.now(INSTALL).utcoffset().total_seconds() // 60)
+ZONE = f"'{_TZ}'" if _TZ else f"INTERVAL '{'+' if _off >= 0 else '-'}{abs(_off) // 60:02d}:{abs(_off) % 60:02d}'"
+DAY30, DAY90 = (f"to_char((now() AT TIME ZONE {ZONE})::date - {n}, 'YYYY-MM-DD')" for n in (30, 90))
 FULL_SCAN_MAX = 3_000_000
 
 
@@ -135,6 +144,25 @@ class Tunnel(threading.Thread):
                     pass
 
 
+def find_pg(host):
+    """설치 파일에 없는 DB 자리를 클러스터에서 찾는다: CloudNativePG Cluster(설치 파일 네임스페이스가 있으면 그 안)가 하나면
+    그 쓰기 서비스(status.writeService, 없으면 운영자 규칙 <이름>-rw)와 앱 계정 시크릿(spec.bootstrap.initdb.secret.name, 없으면 <이름>-app).
+    없거나 여럿이면 멈춘다(다른 이름으로 채우지 않는다). 설치 파일에 적힌 값은 그대로 둔다."""
+    _in, out, err = host.exec_command("kubectl get clusters.postgresql.cnpg.io -A -o json", timeout=40)
+    text = out.read().decode("utf-8", "replace")
+    try:
+        items = (json.loads(text).get("items") or []) if out.channel.recv_exit_status() == 0 else []
+    except ValueError:
+        items = []
+    items = [c for c in items if not NS or (c.get("metadata") or {}).get("namespace") == NS]
+    if len(items) != 1:
+        stop(f"설치 파일에 DB 자리(namespaces.platform · postgres.service · postgres.secret)가 없고, 클러스터에서 CloudNativePG Cluster 를 하나로 찾지 못했습니다({len(items)}개). "
+             "설치 파일에 적어 주세요. " + err.read().decode("utf-8", "replace").strip()[:160])
+    md, spec, st = items[0].get("metadata") or {}, items[0].get("spec") or {}, items[0].get("status") or {}
+    app_secret = (((spec.get("bootstrap") or {}).get("initdb") or {}).get("secret") or {}).get("name")
+    return NS or md.get("namespace"), SERVICE or st.get("writeService") or f"{md.get('name')}-rw", SECRET or app_secret or f"{md.get('name')}-app"
+
+
 def open_db():
     """(연결, 길 설명, 닫을 것들). 인증 실패는 한 번으로 끝낸다."""
     opts = "-c default_transaction_read_only=on -c statement_timeout=15000"
@@ -147,10 +175,11 @@ def open_db():
     except Exception as exc:
         stop(f"점프호스트에서 {HOST[0]}:{HOST[1]} 로 가는 길이 막혀 있습니다(인증 시도 없음): {type(exc).__name__} {exc}")
     host, host_user = ssh("host", sock=chan)
-    ip = remote(host, f"kubectl -n {NS} get svc {SERVICE} -o jsonpath='{{.spec.clusterIP}}'")
-    enc = remote(host, f"kubectl -n {NS} get secret {SECRET} -o jsonpath='{{.data.username}} {{.data.password}} {{.data.dbname}}'").split()
+    ns, service, secret = (NS, SERVICE, SECRET) if NS and SERVICE and SECRET else find_pg(host)
+    ip = remote(host, f"kubectl -n {ns} get svc {service} -o jsonpath='{{.spec.clusterIP}}'")
+    enc = remote(host, f"kubectl -n {ns} get secret {secret} -o jsonpath='{{.data.username}} {{.data.password}} {{.data.dbname}}'").split()
     if not re.fullmatch(r"[0-9.]+", ip) or len(enc) != 3:
-        stop(f"서비스 {SERVICE} 의 주소나 시크릿 {SECRET} 의 username · password · dbname 을 읽지 못했습니다.")
+        stop(f"서비스 {service} 의 주소나 시크릿 {secret} 의 username · password · dbname 을 읽지 못했습니다.")
     user, pw, db = (base64.b64decode(x).decode("utf-8") for x in enc)
     tunnel = Tunnel(host.get_transport(), (ip, 5432))
     tunnel.start()
@@ -162,7 +191,8 @@ def open_db():
             stop("PostgreSQL 인증이 거부되어 멈춥니다. 다시 시도하지 않았습니다.")
         stop(f"PostgreSQL 연결 실패: {text} | 터널: {tunnel.error or 'ok'}")
     route = {"via": "ssh-tunnel", "jump": f"{jump_user}@{JUMP[0]}:{JUMP[1]}", "host": f"{host_user}@{HOST[0]}",
-             "service": f"{SERVICE}.{NS} ({ip}:5432)", "database": db, "user": user, "credentialSource": f"secret {NS}/{SECRET}"}
+             "service": f"{service}.{ns} ({ip}:5432)", "database": db, "user": user, "credentialSource": f"secret {ns}/{secret}",
+             "foundBy": "install file" if NS and SERVICE and SECRET else "CloudNativePG Cluster"}
     return conn, route, [host, jump]
 
 
@@ -319,14 +349,14 @@ def collect(c):
           f"FROM {io} WHERE created_at >= {D90} AND user_id IS NOT NULL GROUP BY 1, 2, 3, 4 ORDER BY total_tokens_90d DESC",
           needs=[f"{io}.input_tokens", f"{io}.output_tokens", f"{io}.provider", f"{io}.model_name"], limit=20000)
     day = lambda col, since=None: f"COALESCE(sum({col})" + (f" FILTER (WHERE usage_date >= {since})" if since else "") + ", 0)"
-    daily = ", ".join(f"{day(col, since)} AS {name}_{label}" for label, since in (("90d", None), ("30d", KST30))
+    daily = ", ".join(f"{day(col, since)} AS {name}_{label}" for label, since in (("90d", None), ("30d", DAY30))
                       for col, name in (("interaction_count", "interactions"), ("input_tokens", "input_tokens"), ("output_tokens", "output_tokens"),
                                         ("tool_tokens", "tool_tokens"), ("total_tokens", "total_tokens"), ("total_tokens_deployed", "total_tokens_deployed")))
     daily_needs = ["usage_date", "interaction_count", "input_tokens", "output_tokens", "tool_tokens", "total_tokens", "total_tokens_deployed"]
-    c.run("tokenUsageDaily", f"SELECT user_id, {daily}, max(usage_date) AS last_usage_date FROM token_usage_daily WHERE usage_date >= {KST90} GROUP BY user_id ORDER BY 2 DESC",
+    c.run("tokenUsageDaily", f"SELECT user_id, {daily}, max(usage_date) AS last_usage_date FROM token_usage_daily WHERE usage_date >= {DAY90} GROUP BY user_id ORDER BY 2 DESC",
           needs=[f"token_usage_daily.{x}" for x in daily_needs], limit=20000)
     c.run("tokenUsageDailyModel", f"SELECT user_id, model_provider, model_id, {daily}, max(usage_date) AS last_usage_date FROM token_usage_daily_model "
-          f"WHERE usage_date >= {KST90} GROUP BY 1, 2, 3 ORDER BY 4 DESC", needs=[f"token_usage_daily_model.{x}" for x in daily_needs + ["model_provider", "model_id"]], limit=20000)
+          f"WHERE usage_date >= {DAY90} GROUP BY 1, 2, 3 ORDER BY 4 DESC", needs=[f"token_usage_daily_model.{x}" for x in daily_needs + ["model_provider", "model_id"]], limit=20000)
     c.dump("tokenQuotaPolicies", "token_quota_policies")
     c.run("tokenQuotaAuditByAction", f"SELECT action, count(*) AS n, count(*) FILTER (WHERE created_at >= {D30}) AS n_30d, max(created_at) AS last_at "
           "FROM token_quota_audit_logs GROUP BY action ORDER BY n DESC", needs=["token_quota_audit_logs.action"], full_scan="token_quota_audit_logs")
@@ -455,7 +485,7 @@ def main():
     conn.close()
     for x in closers:
         x.close()
-    raw = {"readAt": time.strftime("%Y-%m-%dT%H:%M:%S+09:00"), "source": "postgres", "tables": c.tables,
+    raw = {"readAt": install.stamp(INSTALL), "source": "postgres", "tables": c.tables,
            "meta": {"route": route, "server": server, "sql": c.sql, "rowCounts": c.counts, "missing": c.missing, "errors": c.errors, "capped": c.capped,
                     "skippedColumns": c.skipped, "columns": {t: c.cols[t] for t in sorted(c.used) if t in c.cols}, "tableEstimates": c.estimates,
                     "seconds": round(time.time() - started, 1)}}
