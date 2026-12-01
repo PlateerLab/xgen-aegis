@@ -3,9 +3,9 @@
 // 오류 등급 위반, 수준 단조(강화할수록 공백이 늘지 않음) 위반, 판정 사례 실패, 관리 엔진 시험 실패가 하나라도 있으면 실패로 끝난다. 사용: pnpm run check
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createServer } from 'vite';
+import { ssrServer } from './ssr.mjs';
 
-const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+const server = await ssrServer();
 // 화면 데이터: 설치 폴더(AEGIS_HOME)의 public/data/live.json, 없으면 제품 예시(화면과 같은 규칙)
 const livePath = resolve(process.env.AEGIS_HOME ?? '.', 'public/data/live.json');
 (await server.ssrLoadModule('/src/cases/live.ts')).putLive(existsSync(livePath) ? JSON.parse(readFileSync(livePath, 'utf8')) : null);

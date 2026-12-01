@@ -28,8 +28,11 @@ async function getJson<T>(name: string, cache: RequestCache): Promise<T | null> 
   }
 }
 
-/** 설치 데이터 전체. 서버가 판이 같다고 하면(304) 브라우저에 있는 사본을 쓴다 */
-export const fetchLive = () => getJson<LiveSnapshot>('live.json', 'no-cache');
-
 /** 판 정보(바뀐 시각 · 확인한 시각). 이 파일이 없는 사이트면 null */
 export const fetchLiveMeta = () => getJson<Pick<LiveSnapshot, 'readAt' | 'checkedAt'>>('live-meta.json', 'no-store');
+
+/** 설치 데이터 전체와 그 판을 확인한 시각(판 정보에만 있다). 서버가 판이 같다고 하면(304) 브라우저에 있는 사본을 쓴다 */
+export async function fetchLive(): Promise<LiveSnapshot | null> {
+  const [s, m] = await Promise.all([getJson<LiveSnapshot>('live.json', 'no-cache'), fetchLiveMeta()]);
+  return s && m?.readAt === s.readAt ? { ...s, checkedAt: m.checkedAt } : s;
+}

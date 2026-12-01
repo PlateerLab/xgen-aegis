@@ -5,13 +5,13 @@
 //   종료 코드: 0 = 바뀜, 3 = 그대로(배포할 필요 없음)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { createServer } from 'vite';
+import { ssrServer } from './ssr.mjs';
 import { PICK_ROLES } from './roles.mjs';
 
 const HOME = resolve(process.env.AEGIS_HOME ?? '.');
 const rawPath = process.argv[2] ?? resolve(HOME, '.live-raw/raw.json');
 const PUB = resolve(HOME, 'public/data/live.json');
-const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+const server = await ssrServer();
 const A = await server.ssrLoadModule('/src/adapters/xgenAdmin.ts');
 const R = await server.ssrLoadModule('/src/model/rules.ts');
 const W = await server.ssrLoadModule('/src/model/world.ts');
@@ -564,8 +564,13 @@ const unread = { failed: Object.fromEntries(bad), quiet, ...(absent.length ? { a
 // 설치 구조: 이 판이 읽은 프론트 판(가지 · 커밋, 어디서 정했는지)과 설치의 권한 자원 수, 이 설치에 없어 뺀 화면
 const structure = { front: screensDoc?.ref ?? null, head: screensDoc?.head ?? null, frontFrom: screensDoc?.refFrom ?? null, rights: envRes.size, notHere: notHere.map((x) => x.title),
   kinds: raw.kinds ? { ref: raw.kinds.ref, head: raw.kinds.head, from: raw.kinds.refFrom ?? null, count: raw.kinds.kinds.length } : null };
-const snap = { readAt: raw.readAt, checkedAt: raw.readAt, source: c.source, basis: c.basis, desc: c.desc, objects: c.objects, links: c.links, menus, structure, types: c.types ?? [], unread, ...(policy ? { policy } : {}), changes };
-if (same) snap.readAt = prev.readAt; // 데이터가 같으면 「바뀐 시각」은 그대로, 「확인한 시각」만 새로
+const snap = { readAt: raw.readAt, source: c.source, basis: c.basis, desc: c.desc, objects: c.objects, links: c.links, menus, structure, types: c.types ?? [], unread, ...(policy ? { policy } : {}), changes };
+// 판이 같으면(통제 · 활동 기록 · 관리 화면 · 설치 구조 · 미연결 · 운영 정책이 모두 같으면) 공개 파일은 앞 판 그대로 둔다: 글자 하나 바뀌지 않아
+// 사이트에 다시 올릴 것도, 화면이 다시 받을 것도 없다. 확인한 시각은 판 정보(live-meta.json)에만 쓴다.
+// 관측 값(네트워크 누계 같은)과 동기화 시각 글귀만 바뀐 것은 다음 판에 같이 실린다
+const restOf = (s) => JSON.stringify([s.source, s.desc, s.menus, s.structure, s.types, s.unread, s.policy ?? null]);
+const unchanged = same && restOf(prev) === restOf(snap);
+const out = unchanged ? (({ checkedAt: _old, ...p }) => p)(prev) : snap;
 // 정합성 검사: 오류가 있으면 올리지 않는다
 const checked = C.runChecks(new W.World(c.objects, c.links));
 checked.filter((r) => r.level === 'warn' && r.id === 'enum' && r.violations.length).forEach((r) => console.log(`[warn] ${r.label}: ${r.violations.slice(0, 5).map((v) => `${v.obj} ${v.msg}`).join(' | ')}`));
@@ -576,7 +581,7 @@ if (errs.length) {
   process.exit(2);
 }
 // 공개 파일에 사람 이름 · 메일과 바꾸기로 한 말이 남지 않았는지: 하나라도 있으면 멈춘다(에이전트 이름은 일부러 보인다)
-const pub = JSON.stringify(snap);
+const pub = JSON.stringify(out);
 // 계정 표시 이름 · 아이디가 값 전체로 남았는지도 본다. 에이전트 이름과 글자가 같은 것(test 같은 흔한 이름)은 에이전트 이름으로 보인 것이라 뺀다
 const agentNames = new Set((raw.data.agents?.workflows ?? []).map((a) => agentName(String(a.workflow_name ?? ''))));
 const leaks = [
@@ -614,12 +619,13 @@ leaks.push(...infraNames.filter((x) => pubLower.includes(x.toLowerCase())));
 if (leaks.length) { console.log('[error] 공개 파일에 원본 이름이 남음', leaks.length, '건', process.env.LEAK_DEBUG ? leaks.map((x) => [x.length, snap.objects.filter((o) => JSON.stringify(o).includes(`"${x}"`)).map((o) => o.type + '.' + Object.entries({ title: o.title, ...o.props }).find(([, v]) => JSON.stringify(v).includes(x))?.[0])]) : ''); await server.close(); process.exit(2); }
 
 mkdirSync(dirname(PUB), { recursive: true });
-writeFileSync(PUB, pub, 'utf8');
+// 같은 글이면 쓰지 않는다(판이 같을 때 파일이 그대로 남는다)
+if (!existsSync(PUB) || readFileSync(PUB, 'utf8') !== pub) writeFileSync(PUB, pub, 'utf8');
 // 판 정보: 화면은 이 작은 파일만 1분마다 보고 판이 바뀌었을 때만 live.json 을 받는다(live.json 을 쓴 뒤에 쓴다)
-writeFileSync(PUB.replace(/\.json$/, '-meta.json'), JSON.stringify({ readAt: snap.readAt, checkedAt: snap.checkedAt }), 'utf8');
+writeFileSync(PUB.replace(/\.json$/, '-meta.json'), JSON.stringify({ readAt: out.readAt, checkedAt: raw.readAt }), 'utf8');
 const k = { setting: 0, product: 0, ops: 0 };
 judged.findings.forEach((f) => { k[f.kind] += 1; });
 console.log(`live 오브젝트 ${c.objects.length} 링크 ${c.links.length} | 공백 설정 ${k.setting} · 보강 ${k.product} · 운영 ${k.ops} | 판정 못 한 규칙 ${unjudged.size} | 원본 실패 ${bad.map(([n, s]) => `${n}:${s}`).join(',') || '없음'} | 읽지 않음 ${quiet.length}`);
-console.log(same ? 'SAME' : govSame ? `CHANGED 활동 기록만 ${histNext.size}` : `CHANGED +${change.added.length} -${change.removed.length} ~${change.changed.length} 링크 +${change.links.added} -${change.links.removed} 공백 열림 ${change.opened.length} 닫힘 ${change.closed.length}`);
+console.log(unchanged ? 'SAME' : same ? 'CHANGED 관리 화면 · 구조만' : govSame ? `CHANGED 활동 기록만 ${histNext.size}` : `CHANGED +${change.added.length} -${change.removed.length} ~${change.changed.length} 링크 +${change.links.added} -${change.links.removed} 공백 열림 ${change.opened.length} 닫힘 ${change.closed.length}`);
 await server.close();
-process.exit(same ? 3 : 0);
+process.exit(unchanged ? 3 : 0);

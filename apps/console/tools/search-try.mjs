@@ -3,9 +3,9 @@
 // 사용: (사이트 루트에서) node tools/search-try.mjs            시험 전체, 하나라도 틀리면 종료 코드 1
 //       node tools/search-try.mjs "질문" ...                    답과 목록만 출력
 import { readFileSync } from 'node:fs';
-import { createServer } from 'vite';
+import { ssrServer } from './ssr.mjs';
 
-const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+const server = await ssrServer();
 const R = await server.ssrLoadModule('/src/model/rules.ts');
 const W = await server.ssrLoadModule('/src/model/world.ts');
 const L = await server.ssrLoadModule('/src/model/lineage.ts');

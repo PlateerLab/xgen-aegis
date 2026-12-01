@@ -3,11 +3,11 @@
 // 사용: (사이트 루트에서) node tools/export-search.mjs [출력 경로]   기본 .live-raw/search-graph.json
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createServer } from 'vite';
+import { ssrServer } from './ssr.mjs';
 
 const HOME = resolve(process.env.AEGIS_HOME ?? '.');
 const OUT = process.argv[2] ?? resolve(HOME, '.live-raw/search-graph.json');
-const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+const server = await ssrServer();
 try {
   const S = await server.ssrLoadModule('/src/model/schema.ts');
   const R = await server.ssrLoadModule('/src/model/rules.ts');

@@ -1,6 +1,6 @@
 // 고립 Object(링크가 하나도 없는 것)를 통제 수준별로 출력한다. 사용: node tools/orphans.mjs
-import { createServer } from 'vite';
-const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+import { ssrServer } from './ssr.mjs';
+const server = await ssrServer();
 const m = await server.ssrLoadModule('/src/useOntology.ts');
 const C = await server.ssrLoadModule('/src/model/checks.ts');
 const data = m.MODEL.data;

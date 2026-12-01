@@ -1,9 +1,9 @@
 // 인프라 · 사용량 점검: 지금 스냅숏(public/data/live.json)의 인프라 Object 수, 인프라 통제 공백, 사용량이 채워진 수를 출력한다.
 // 사용: node tools/infra-report.mjs
 import { readFileSync } from 'node:fs';
-import { createServer } from 'vite';
+import { ssrServer } from './ssr.mjs';
 
-const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+const server = await ssrServer();
 const R = await server.ssrLoadModule('/src/model/rules.ts');
 const I = await server.ssrLoadModule('/src/model/rulesInfra.ts');
 const W = await server.ssrLoadModule('/src/model/world.ts');
