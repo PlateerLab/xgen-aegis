@@ -112,7 +112,7 @@ export function Overview({ ont, onGo, onSelect }: Props) {
           </table>
           {findings.length > 10 && <div className="muted sm ov-more">외 {(findings.length - 10).toLocaleString('ko-KR')}건</div>}
           {unjudged.length > 0 && (
-            <div className="muted sm ov-more">원본을 읽지 못해(미연결) 이번 판에 판정하지 않은 규칙 {unjudged.length}개: {unjudged.map((u) => u.title).join(' · ')}</div>
+            <div className="muted sm ov-more">이번 판에 판정하지 않은 규칙 {unjudged.length}개: {unjudged.map((u) => `${u.title}(${u.missing?.length && !u.unread.length ? `이 설치에 없는 ${u.missing.map((x) => x.replace(/^[a-z]+:/, '')).join(', ')}` : '원본을 읽지 못했거나 제품 판 확인 안 됨'})`).join(' · ')}</div>
           )}
           <div className="card-foot">
             <button className="btn primary" onClick={() => onGo('setup')}>체계 수립 시작</button>
