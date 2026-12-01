@@ -1017,7 +1017,8 @@ const settingNext = (v: Values, c: OpCtx) => (settingKind(c) === 'number' ? Stri
 
 export const OPS: OpDef[] = [
   // 1.1 결재 정책
-  toggle('approval.required', 'approval', 'ApprovalAction', 'required', ['결재 필수 켜기', '결재 필수 끄기'], { menu: MENU.AP, api: AP_API, via: 'admin' }, { when: exists }),
+  // 요청 자체가 결재인 행위는 제품이 결재 필수 칸을 잠근다: 끄는 조작을 내지 않는다
+  toggle('approval.required', 'approval', 'ApprovalAction', 'required', ['결재 필수 켜기', '결재 필수 끄기'], { menu: MENU.AP, api: AP_API, via: 'admin' }, { when: (c) => exists(c) && c.target?.props.alwaysRequired !== true }),
   {
     id: 'approval.line.set', area: 'approval', types: ['ApprovalAction'], when: exists,
     label: (c) => (c.w.out(tgt(c).id, 'routesTo').length ? '기본 결재선 변경' : '기본 결재선 지정'),

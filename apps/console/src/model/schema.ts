@@ -368,8 +368,10 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'key', label: '행위 키', type: 'string', required: true },
       { key: 'exists', label: '제품에 있음', type: 'bool' },
       { key: 'required', label: '결재 필수', type: 'bool', source: 'approval_action_policies.required' },
+      { key: 'alwaysRequired', label: '요청 자체가 결재', type: 'bool', readonly: true, source: 'approval_action_policies.always_required', desc: '주인이 올리는 요청이라 켜고 끔과 상관없이 결재를 받습니다(제품도 결재 필수 칸을 잠급니다)' },
       { key: 'lineLocked', label: '결재선 고정', type: 'bool', source: 'approval_action_policies.line_locked' },
       { key: 'approverRule', label: '결재자 지정', type: 'enum', options: { line: '결재선', owner: '대상 자원 주인' }, desc: '대상 자원 주인인 경우 요청자를 제외하고, 남는 결재자가 없으면 운영 관리자가 결재합니다' },
+      { key: 'targetFrom', label: '대상 판단', type: 'string', readonly: true, desc: '제품 결재 목록에 새로 생겨 행위 표에 없는 행위는 같은 접두의 아는 행위들이 가장 많이 대상으로 삼는 종류에 잇습니다' },
     ],
   },
   {

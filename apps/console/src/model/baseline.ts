@@ -2,6 +2,7 @@
 // 오브젝트는 아이디가 아니라 키(행위 키 · 설정 키 · 묶음 키 · 정책 종류 · 노출 경로)로 찾는다. 설치마다 다른 것은 조직 값(OrgValues)뿐이다.
 // 대상이 없거나 값이 이미 같으면 패치를 만들지 않는다. 배열 순서: 기준안 설정 → 기준안 제품 보강 → 강화(STRICT_OPTIONS 순서, 각 옵션 안에서 설정 → 제품 보강).
 
+import { ACTION_TYPES } from './schema';
 import { World, type Baseline, type Link, type Obj, type Patch, type StrictOption, type Tier, type Val } from './world';
 
 export interface OrgValues {
@@ -43,6 +44,9 @@ const PR = '제품 보강';
 
 /** 기준안에서 결재 필수 · 결재선 고정으로 두는 행위(퍼지는 행위). */
 const REQUIRED_KEYS = ['agent.deploy', 'agent.redeploy', 'agent.share', 'agent.resources', 'db.create', 'db.share', 'db.write', 'collection.create', 'collection.upload', 'collection.update', 'tool.publish', 'app.share', 'app.api_deploy', 'app.api_redeploy', 'app.server_deploy', 'app.server_redeploy'];
+/** 행위 표에 없는 새 행위(제품 결재 목록에 새로 생긴 것)도 기준안에서 결재 필수로 둔다: 무엇이 퍼지는지 모르는 행위는 막는 쪽으로 */
+const KNOWN_ACTIONS = new Set(ACTION_TYPES.map((t) => t.key));
+const mustRequire = (key: unknown) => REQUIRED_KEYS.includes(String(key)) || !KNOWN_ACTIONS.has(String(key));
 
 /** 제품에 없는 결재 행위 중 강화 선택이 추가하는 것(행위 키 → 강화 선택). 나머지는 기준안 제품 보강이 추가한다. */
 const STRICT_ACTION: Record<string, string> = { 'resource.purge': 'resource', 'package.install': 'resource', 'model.change': 'model', 'chat.share': 'share', 'env.promote': 'promotion' };
@@ -190,14 +194,14 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
   // ── 기준안 · 설정 ──
   // B1 퍼지는 행위는 결재 필수
   const live = actions.filter((a) => a.props.exists !== false);
-  live.filter((a) => REQUIRED_KEYS.includes(String(a.props.key)) && a.props.required !== true).forEach((a) => set(a, 'required', true, AP, 'setting'));
+  live.filter((a) => mustRequire(a.props.key) && a.props.required !== true).forEach((a) => set(a, 'required', true, AP, 'setting'));
   // B2a 배포는 위험도 평가지가 있는 결재선으로
   if (deployAct && deployAct.props.exists !== false && evalLine && curDeploy?.id !== evalLine.id) {
     route(deployAct, evalLine, `${deployAct.title} → 위험도 평가지가 있는 결재선`, 'setting');
     routed.add(deployAct.id);
   }
   // B2b 필수가 될 행위 중 기본 결재선이 없는 것 → 배포 결재선, B2c 결재선 고정
-  const mustGate = live.filter((a) => a.props.required === true || REQUIRED_KEYS.includes(String(a.props.key)));
+  const mustGate = live.filter((a) => a.props.required === true || mustRequire(a.props.key));
   if (deployLine) mustGate.filter((a) => !routed.has(a.id) && !w.out(a.id, 'routesTo').length).forEach((a) => add('routesTo', a.id, deployLine.id, `${a.title} → ${deployLine.title}`, AP, 'setting'));
   mustGate.filter((a) => a.props.lineLocked !== true).forEach((a) => set(a, 'lineLocked', true, AP, 'setting'));
   // B3 공유는 배포 결재를 따름

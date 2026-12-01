@@ -199,7 +199,8 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     if (ln.form_id) l('usesForm', `line-${ln.id}`, `form-${ln.form_id}`);
   });
   (d.approvalPolicies?.actions ?? []).forEach((a: J) => {
-    o(`act-${a.action_type}`, 'ApprovalAction', a.label || a.action_type, { key: a.action_type, exists: true, required: !!a.required, lineLocked: !!a.line_locked });
+    // 요청 자체가 결재인 행위(always_required)는 켜고 끔과 상관없이 결재를 받는다: 제품도 결재 필수로 세고 그 칸을 잠근다
+    o(`act-${a.action_type}`, 'ApprovalAction', a.label || a.action_type, { key: a.action_type, exists: true, required: !!(a.required || a.always_required), ...(a.always_required ? { alwaysRequired: true } : {}), lineLocked: !!a.line_locked });
     if (a.default_line_id) l('routesTo', `act-${a.action_type}`, `line-${a.default_line_id}`);
   });
   // 결재선에 평가지가 걸린 양식이 기본 결재선으로 쓰이는가
@@ -569,6 +570,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     o(id, 'ApprovalRequest', opt.mask ? `${objects.find((x) => x.id === act)?.title} 요청 #${r.id}` : r.title, {
       status: REQ[r.status] ?? 'unknown', step: `${r.current_step_order ?? 0}/${r.step_count ?? 0}`,
       waitDays: r.status === 'pending' ? Math.max(0, Math.round((now - Date.parse(r.created_at)) / 86400000)) : 0,
+      action: r.action_type,
     });
     // 요청자와 작성 양식(둘 다 결재 로그에 있다)
     if (r.requester_id !== undefined && r.requester_id !== null) l('requestedBy', id, `u-${r.requester_id}`);
@@ -668,13 +670,27 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // 워크로드를 직접 관리하지 않는 배포 앱(앱 묶음), 대상 워크로드가 수집되지 않은 네트워크 정책.
   const PRUNE_UNLINKED = ['ApprovalForm', 'ModelServing', 'DeployApp', 'NetPolicy'];
   // ── 자산의 결재: 자산 항목마다 그 종류가 대상인 결재 대상 행위(스키마 행위 표의 대상 종류)에 잇는다 ──
-  const gateOf = new Map<string, string[]>();
+  // 행위 표에 없는 새 행위(제품 결재 목록에 새로 생긴 것)는 같은 접두(agent. · app. …)의 아는 행위들이 가장 많이 대상으로 삼는 종류를 배운다.
+  // 어느 항목에만 걸리는지는 모르므로 그 종류의 항목 전부에 잇고 「대상 판단」에 남긴다. 한 종류로 갈리지 않으면 잇지 않는다
+  const targetsOf = (key: string) => (ACTION_TYPES.find((t) => t.key === key)?.target ?? '').split(' · ').map((t) => t.trim()).filter(Boolean);
+  const learnedTarget = (key: string) => {
+    const pre = `${key.split('.')[0]}.`;
+    const n = new Map<string, number>();
+    ACTION_TYPES.filter((t) => t.key.startsWith(pre)).flatMap((t) => targetsOf(t.key)).filter((t) => t !== 'ResourceKind').forEach((t) => n.set(t, (n.get(t) ?? 0) + 1));
+    const top = Math.max(0, ...n.values());
+    const lead = [...n].filter(([, c]) => c === top).map(([t]) => t);
+    return top > 0 && lead.length === 1 ? lead[0] : null;
+  };
+  const gateOf = new Map<string, { act: string; all: boolean }[]>();
   objects.filter((x) => x.type === 'ApprovalAction').forEach((a) => {
-    const at = ACTION_TYPES.find((t) => t.key === a.props.key);
-    (at?.target ?? '').split(' · ').map((t) => t.trim()).filter(Boolean).forEach((t) => gateOf.set(t, [...(gateOf.get(t) ?? []), a.id]));
+    const key = String(a.props.key);
+    const known = ACTION_TYPES.some((t) => t.key === key);
+    const learned = known ? null : learnedTarget(key);
+    if (learned) a.props.targetFrom = `${OT[learned]?.label ?? learned}(행위 표에 없어 같은 ${key.split('.')[0]}. 행위들의 대상을 따름)`;
+    (known ? targetsOf(key) : learned ? [learned] : []).forEach((t) => gateOf.set(t, [...(gateOf.get(t) ?? []), { act: a.id, all: !known }]));
   });
-  objects.filter((x) => OT[x.type]?.group === 'asset').forEach((x) => (gateOf.get(x.type) ?? []).forEach((a) => {
-    if (!links.some((y) => y.type === 'gatedBy' && y.from === x.id && y.to === a)) l('gatedBy', x.id, a);
+  objects.forEach((x) => (gateOf.get(x.type) ?? []).filter((g) => g.all || OT[x.type]?.group === 'asset').forEach(({ act }) => {
+    if (!links.some((y) => y.type === 'gatedBy' && y.from === x.id && y.to === act)) l('gatedBy', x.id, act);
   }));
   const linked = new Set(links.flatMap((x) => [x.from, x.to]));
   const lonely = objects.filter((x) => (x.type === 'Person' && !linked.has(x.id) && !x.props.draftGeny && x.props.status !== 'active')
