@@ -86,7 +86,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "not found"})
         try:
             i = idx()
-            self._json(200, {"ok": True, "items": len(i.node), "edges": len(i.edges), "readAt": i.read_at, "llm": bool(G.llm_config()[2]), "model": G.llm_config()[1]})
+            self._json(200, {"ok": True, "items": len(i.node), "edges": len(i.edges), "readAt": i.read_at, "llm": not G.llm_missing(), "model": G.llm_config()[1],
+                             **({"missing": G.llm_missing()} if G.llm_missing() else {})})
         except Exception as e:  # missing or broken graph file
             self._json(503, {"ok": False, "error": type(e).__name__})
 
@@ -102,8 +103,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": f"q must be 1..{MAX_Q} characters"})
         if self.path == "/search":
             return self._json(200, search(q))
-        if not G.llm_config()[2]:
-            return self._json(503, {"error": "no LLM key configured"})
+        if G.llm_missing():
+            return self._json(503, {"error": "LLM not configured, set " + ", ".join(G.llm_missing())})
         if not allowed(self.client_address[0]):
             return self._json(429, {"error": "too many questions"})
         try:

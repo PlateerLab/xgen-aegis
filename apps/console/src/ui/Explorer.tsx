@@ -342,7 +342,8 @@ export function RootList({ ont, root, onRoot, onCollapse }: { ont: Ontology; roo
   const depts = [...new Set(people.map(grp))].sort((a, b) => (a.startsWith('결재') ? 1 : 0) - (b.startsWith('결재') ? 1 : 0));
   const p0 = (p: { id: string }) => (w.ofType('Person').length > 30 ? agentsFor(w, p.id).length : 0);
   const agents = w.ofType('Agent').filter((a) => match(a.title));
-  const controls = w.objects.filter((o) => ['ApprovalAction', 'ApprovalLine', 'ControlPolicy', 'ToolException', 'Setting'].includes(o.type) && match(o.title));
+  // 통제: 스키마 분류가 「통제」 인 종류 전부(설치가 가진 설정 · 권한까지 숨기지 않는다)
+  const controls = w.objects.filter((o) => OT[o.type]?.group === 'control' && match(o.title));
   // 모델: 사용 Geny 많은 순. 통제 공백은 그 모델이 기준인 것
   const models = tab === 'model' ? w.ofType('LlmModel').filter((m) => match(m.title)).map((m) => ({ m, users: w.in(m.id, 'uses').length, gaps: findings.filter((f) => f.anchor === m.id).length })).sort((a, b) => b.users - a.users) : [];
   return (

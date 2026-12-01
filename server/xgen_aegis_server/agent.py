@@ -2,6 +2,7 @@
 may propose actions; it never changes anything. Proposals go back to the chat, a person opens the host screen and approves.
 
 Works with any OpenAI-compatible /chat/completions endpoint (AEGIS_LLM_URL, AEGIS_LLM_MODEL, AEGIS_LLM_KEY or OPENAI_API_KEY).
+All three are required to call the LLM and have no defaults; llm_missing() names the ones not set.
 The answer has the same shape as the graph-only answer in @xgen-aegis/core: text, found, list, findings, proposals.
 """
 from __future__ import annotations
@@ -282,11 +283,21 @@ def honest(answer: str, s: "Session", idx: I.GraphIndex) -> str:
 
 
 def llm_config() -> Tuple[str, str, str]:
-    return (os.getenv("AEGIS_LLM_URL", "https://api.openai.com/v1"), os.getenv("AEGIS_LLM_MODEL", "gpt-5.4"),
+    """Endpoint, model and key from the environment. No defaults: an unset value stays empty (see llm_missing)."""
+    return (os.getenv("AEGIS_LLM_URL", "").strip(), os.getenv("AEGIS_LLM_MODEL", "").strip(),
             os.getenv("AEGIS_LLM_KEY") or os.getenv("OPENAI_API_KEY") or "")
 
 
+def llm_missing() -> List[str]:
+    """Names of the LLM settings that are not set (empty when the LLM can be called)."""
+    url, model, key = llm_config()
+    return [n for n, v in (("AEGIS_LLM_URL", url), ("AEGIS_LLM_MODEL", model), ("AEGIS_LLM_KEY or OPENAI_API_KEY", key)) if not v]
+
+
 def chat(messages: List[Dict[str, Any]], tools: bool) -> Dict[str, Any]:
+    missing = llm_missing()
+    if missing:
+        raise RuntimeError("LLM not configured, set " + ", ".join(missing))
     url, model, key = llm_config()
     body: Dict[str, Any] = {"model": model, "messages": messages, "max_completion_tokens": MAX_OUT}
     if tools:

@@ -3,7 +3,8 @@
 // 색은 문제 값에만 쓰고, 용량 막대는 서버 · GPU 구역에만 둔다.
 
 import { useMemo, useState, type MouseEvent, type ReactNode } from 'react';
-import { fmtValue } from '../model/schema';
+import { OT, fmtValue } from '../model/schema';
+import { OUTSIDE } from '../model/search';
 import { SEVERITY_LABEL, type Finding, type Severity } from '../model/rules';
 import { NODE_METRICS, alertPctOf, clusterNodes, isInfraFinding } from '../model/rulesInfra';
 import type { Obj, World } from '../model/world';
@@ -192,7 +193,7 @@ function NodeSection({ ont, gaps, selected, onPick }: CardProps) {
                 : NODE_METRICS.map(([k, label]) => <td key={k}><Meter label={label} value={num(n.props[k])} limit={limit} /></td>)}
               <td className="res-num">{outside ? DASH : cnt(w.in(n.id, 'runsOn').length)}</td>
               <td className="res-num"><GapCount list={gaps.get(n.id)} /></td>
-              <td className="res-ops">{outside ? null : <OpBar ont={ont} target={n.id} ops={['infra.node.alert']} compact max={1} />}</td>
+              <td className="res-ops">{outside ? null : <OpBar ont={ont} target={n.id} compact max={1} />}</td>
             </Row>
           );
         })} />
@@ -219,7 +220,6 @@ function NodeSection({ ont, gaps, selected, onPick }: CardProps) {
 
 type ServingFilter = 'active' | 'outside' | 'all';
 const SERVING_FILTERS: [ServingFilter, string][] = [['active', '사용 중'], ['outside', '클러스터 밖'], ['all', '전체']];
-const OUTSIDE = ['third-party', 'company-public'];
 
 function ServingSection({ ont, gaps, selected, onPick, onCenter }: CardProps) {
   const w = ont.world;
@@ -269,13 +269,14 @@ function ServingSection({ ont, gaps, selected, onPick, onCenter }: CardProps) {
 
 // ── 워크로드 ──
 
-const ROLE_ORDER = ['sandbox', 'serving', 'product', 'hosting', 'observability'];
+// 워크로드 역할 순서: 스키마 선택지 순서, 그 뒤에 선택지에 없는 역할(설치가 새로 준 값도 숨기지 않는다)
+const roleRank = (r: string) => { const ks = Object.keys(OT.Workload?.props.find((p) => p.key === 'role')?.options ?? {}); const i = ks.indexOf(r); return i < 0 ? ks.length : i; };
 
 function WorkloadSection({ ont, gaps, selected, onPick, onCenter }: CardProps) {
   const w = ont.world;
   const [role, setRole] = useState<string>('all');
-  const all = useMemo(() => w.ofType('Workload').sort((a, b) => ROLE_ORDER.indexOf(String(a.props.role)) - ROLE_ORDER.indexOf(String(b.props.role)) || (gaps.get(b.id)?.length ?? 0) - (gaps.get(a.id)?.length ?? 0) || a.title.localeCompare(b.title, 'ko')), [w, gaps]);
-  const roles = ROLE_ORDER.filter((r) => all.some((x) => x.props.role === r));
+  const all = useMemo(() => w.ofType('Workload').sort((a, b) => roleRank(String(a.props.role)) - roleRank(String(b.props.role)) || (gaps.get(b.id)?.length ?? 0) - (gaps.get(a.id)?.length ?? 0) || a.title.localeCompare(b.title, 'ko')), [w, gaps]);
+  const roles = [...new Set(all.map((x) => String(x.props.role ?? '')).filter(Boolean))].sort((a, b) => roleRank(a) - roleRank(b));
   const rows = role === 'all' ? all : all.filter((x) => x.props.role === role);
   return (
     <TableCard title="워크로드" count={rows.length} empty="수집된 워크로드가 없습니다."
@@ -326,7 +327,7 @@ function NetworkSection({ ont, gaps, selected, onPick }: CardProps) {
             <td>{o.props.tls === true ? '적용' : <span className="muted">진입점에서 안 함</span>}</td>
             <td>{names(w.out(o.id, 'routesIn'))}</td>
             <td className="res-num"><GapCount list={gaps.get(o.id)} /></td>
-            <td className="res-ops"><OpBar ont={ont} target={o.id} ops={['infra.entry.open']} compact max={1} /></td>
+            <td className="res-ops"><OpBar ont={ont} target={o.id} compact max={1} /></td>
           </Row>
         ))} />
       <TableCard title="네트워크 정책" count={policies.length} empty="적용된 네트워크 정책이 없습니다."
@@ -360,7 +361,7 @@ function StorageSection({ ont, gaps, selected, onPick }: CardProps) {
             <td>{o.props.healthy === false ? flag('상태 확인 실패') : o.props.healthy === true || o.props.bound === true ? '정상' : <span className="muted">확인 안 됨</span>}</td>
             <td className="res-num">{cnt(w.in(o.id, 'mounts').length)}</td>
             <td className="res-num"><GapCount list={gaps.get(o.id)} /></td>
-            <td className="res-ops"><OpBar ont={ont} target={o.id} ops={['infra.volume.public']} compact max={1} /></td>
+            <td className="res-ops"><OpBar ont={ont} target={o.id} compact max={1} /></td>
           </Row>
         ))} />
       <TableCard title="배포 앱" count={apps.length} empty="수집된 배포 앱이 없습니다."
@@ -372,7 +373,7 @@ function StorageSection({ ont, gaps, selected, onPick }: CardProps) {
             <td>{o.props.autoSync === true ? '켜짐' : '꺼짐'}</td>
             <td>{String(o.props.lastDeployed ?? '-')}</td>
             <td className="res-num"><GapCount list={gaps.get(o.id)} /></td>
-            <td className="res-ops"><OpBar ont={ont} target={o.id} ops={['infra.app.sync']} compact max={1} /></td>
+            <td className="res-ops"><OpBar ont={ont} target={o.id} compact max={1} /></td>
           </Row>
         ))} />
     </>

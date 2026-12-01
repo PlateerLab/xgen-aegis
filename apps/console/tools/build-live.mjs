@@ -222,31 +222,39 @@ const changes = govSame ? prev.changes : [change, ...(prev?.changes ?? [])].slic
 // 원본 키가 어떤 종류를 만드는지는 그 키를 빼고 어댑터를 다시 돌려 줄어드는 종류로 안다(키마다 손으로 적지 않는다)
 function screenMenus(screens) {
   // 종류별 지문: 그 종류 항목들의 이름 · 속성 전체(키를 빼서 항목이 줄거나 값이 바뀌면 그 키가 그 종류를 만든다)
-  const sig = (objs) => {
-    const ids = {}, all = {}, item = new Map();
-    objs.forEach((o) => {
+  const sig = (res) => {
+    const ids = {}, all = {}, item = new Map(), props = new Map(), links = new Set();
+    res.objects.forEach((o) => {
       const j = JSON.stringify([o.id, o.title, o.props]);
       (ids[o.type] ??= new Set()).add(o.id);
       (all[o.type] ??= []).push(j);
       item.set(o.id, j);
+      props.set(o.id, o.props);
     });
-    return { ids, item, all: Object.fromEntries(Object.entries(all).map(([t, xs]) => [t, xs.sort().join('\n')])) };
+    res.links.forEach((x) => links.add(`${x.type}|${x.from}|${x.to}`));
+    return { ids, item, props, links, all: Object.fromEntries(Object.entries(all).map(([t, xs]) => [t, xs.sort().join('\n')])) };
   };
-  const base = sig(c.objects);
+  const base = sig(c);
+  const typeOf = new Map(c.objects.map((o) => [o.id, o.type]));
   // feeds: 값이 바뀌는 종류, lost: 그 키를 빼면 사라지는 항목 수(종류별)
   // rows: 그 키를 빼면 사라지거나 값이 바뀌는 항목 수(종류별). 과반이면 그 원본의 줄이 그 종류의 항목이다(건수 요약 같은 종류는 일부만 바뀐다)
-  const feeds = {}, lost = {}, rows = {};
+  // propsBy: 그 키가 채우는 속성(종류별: 그 키를 빼면 값이 바뀌거나 항목째 사라지는 속성)
+  const feeds = {}, lost = {}, rows = {}, propsBy = {};
   for (const k of Object.keys(raw.urls ?? {})) {
     let n;
     try {
-      n = sig(A.fromAdminApis({ ...raw, data: { ...raw.data, [k]: undefined } }, { mask: true, agentName, personName }).objects);
+      n = sig(A.fromAdminApis({ ...raw, data: { ...raw.data, [k]: undefined } }, { mask: true, agentName, personName }));
     } catch {
       continue;
     }
     feeds[k] = Object.keys(base.all).filter((t) => n.all[t] !== base.all[t]);
+    const pb = (propsBy[k] = {});
     base.item.forEach((j, id) => {
       if (n.item.get(id) !== j) feedersOf.set(id, [...(feedersOf.get(id) ?? []), k]);
       if (!n.item.has(id)) makersOf.set(id, [...(makersOf.get(id) ?? []), k]);
+      if (n.item.get(id) === j) return;
+      const before = base.props.get(id) ?? {}, after = n.props.get(id);
+      Object.keys(before).filter((p) => !after || JSON.stringify(after[p]) !== JSON.stringify(before[p])).forEach((p) => (pb[typeOf.get(id)] ??= new Set()).add(p));
     });
     lost[k] = Object.fromEntries(Object.entries(base.ids).map(([t, xs]) => [t, [...xs].filter((x) => !n.ids[t]?.has(x)).length]).filter(([, v]) => v > 0));
     rows[k] = Object.fromEntries(feeds[k].map((t) => [t, [...base.ids[t]].filter((x) => n.item.get(x) !== base.item.get(x)).length / base.ids[t].size]));
@@ -261,7 +269,7 @@ function screenMenus(screens) {
   const infraLost = {};
   if (raw.infra) {
     try {
-      const n = sig(A.fromAdminApis({ ...raw, infra: undefined }, { mask: true, agentName, personName }).objects);
+      const n = sig(A.fromAdminApis({ ...raw, infra: undefined }, { mask: true, agentName, personName }));
       Object.entries(base.ids).forEach(([t, xs]) => { infraLost[t] = [...xs].filter((x) => !n.ids[t]?.has(x)).length; });
     } catch { /* 인프라 없이 못 돌면 가르지 않는다 */ }
   }
@@ -341,6 +349,123 @@ function screenMenus(screens) {
     return n;
   };
   let nActions = 0;
+  // ── 조작이 바꾸는 것(조작마다 표를 두지 않고 계약 요소와 원본의 출처로 정한다) ──
+  // 그 조작 경로의 자원을 만드는 원본(경로 변수는 아무 마디와 맞는다).
+  //   줄 경로(…/{id} 로 끝남): 마지막 변수 앞까지와 원본 경로가 같거나(0: …/exceptions/{id} ↔ …/exceptions), 원본 경로의 부모가 그것(1: …/database-connection/{id} ↔ …/list)
+  //   줄 아래 경로(…/{id}/rules): 마지막 변수 앞까지와 원본 경로가 같은 것만(0)
+  //   변수 없는 경로: 원본 경로와 같거나(0), 원본의 부모이거나(1: …/database-connection/ ↔ …/list), 원본 아래 동작(2: …/llm-catalog/register), 형제(3: …/edit-user ↔ …/all-users)
+  const eq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i] || param(x) || param(b[i]));
+  const ownOf = (p) => {
+    const s = segs(p);
+    const li = s.length - 1 - [...s].reverse().findIndex(param);
+    const hasP = s.some(param);
+    const pre = hasP ? s.slice(0, li) : s;
+    const tiers = [[], [], [], []];
+    Object.keys(feeds).filter((k) => raw.urls[k]).forEach((k) => {
+      const u = segs(raw.urls[k]);
+      if (eq(u, pre)) tiers[0].push(k);
+      else if ((!hasP || li === s.length - 1) && pre.length >= 4 && eq(u.slice(0, -1), pre)) tiers[1].push(k);
+      else if (!hasP && eq(u, pre.slice(0, -1))) tiers[2].push(k);
+      else if (!hasP && u.length === pre.length && pre.length > 3 && eq(u.slice(0, -1), pre.slice(0, -1))) tiers[3].push(k);
+    });
+    const at = tiers.findIndex((x) => x.length);
+    return at < 0 ? { keys: [], tier: -1 } : { keys: tiers[at], tier: at };
+  };
+  // 원본들이 줄을 만드는(또는 바꿀 수 있는 값을 채우는) 종류 가운데 조작의 줄 종류: 종류의 API 이름 낱말이 조작 경로 · 이름에 많이 든 것,
+  // 같으면 스키마 종류(화면 목록 종류보다), 그다음 그 원본이 줄을 많이 만드는 것, 값을 많이 바꾸는 것. 건수만 보태는 원본은 줄 원본이 아니다
+  const rowTypeOf = (keys, text) => {
+    const fedRows = (k, t) => (lost[k]?.[t] ?? 0) > 0 || [...(propsBy[k]?.[t] ?? [])].some((p) => S.OT[t]?.props.some((d) => d.key === p && !d.readonly));
+    const ts = [...new Set(keys.flatMap((k) => feeds[k] ?? []))].filter((t) => S.OT[t] && keys.some((k) => fedRows(k, t)));
+    const tw = new Set(text);
+    const named = (t) => { const ws = wordsOf(S.OT[t].apiName); return ws.length ? ws.filter((w) => tw.has(w)).length / ws.length : 0; };
+    const made = (t) => Math.max(...keys.map((k) => lost[k]?.[t] ?? 0));
+    const share = (t) => Math.max(...keys.map((k) => rows[k]?.[t] ?? 0));
+    const schema = (t) => Number(S.BASE_TYPE_IDS.has(t));
+    return ts.sort((x, y) => named(y) - named(x) || schema(y) - schema(x) || made(y) - made(x) || share(y) - share(x))[0] ?? null;
+  };
+  // 낱말: 영문은 낙타 표기 · 구분자로 나누고 복수형을 걷는다(policies → policy). 한글은 띄어 쓴 마디
+  const stem = (x) => x.replace(/ies$/, 'y').replace(/(?<=[a-z]{3})s$/, '');
+  const wordsOf = (s) => String(s ?? '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9가-힣]+/).filter((x) => x.length >= 2).map(stem);
+  const flat = (s) => String(s ?? '').replace(/\([^)]*\)/g, '').replace(/[\s·]+/g, '').toLowerCase();
+  // 이름이 맞다: 요소 이름과 속성 · 항목 이름이 같거나, 짧은 쪽의 띄어 쓴 마디가 모두 긴 쪽에 든다
+  const named = (el, name) => {
+    const [x, y] = [flat(el), flat(name)];
+    if (!x || !y) return false;
+    if (x === y) return true;
+    const [a, b] = String(el).length <= String(name).length ? [el, name] : [name, el];
+    const ws = String(a).replace(/\([^)]*\)/g, '').split(/[\s·]+/).filter((w) => w.length >= 2);
+    return ws.length >= 2 && ws.every((w) => flat(b).includes(flat(w)));
+  };
+  // 값 한 칸으로 읽히는 항목(설정처럼 키 · 값 줄): 값을 바꾸는 쓰기는 그 줄의 「값」 을 바꾼다
+  const kvType = (t) => ['key', 'value'].every((k) => S.OT[t]?.props.some((p) => p.key === k));
+  // 쓸 수 있는 속성: 측정값 · 식별값이 아니고, 그 원본이 채우는 속성
+  // 식별값(키 · 꼭 있는 이름 글)은 바꾸는 속성이 아니다
+  const writable = (t, keys) => (S.OT[t]?.props ?? []).filter((p) => !p.readonly && p.key !== 'key' && !(p.required && p.type === 'string') && keys.some((k) => propsBy[k]?.[t]?.has(p.key)));
+  const fits = (p, input) => (input === 'toggle' ? p.type === 'bool' : input === 'choice' ? p.type === 'enum' || p.type === 'list' : input === 'text' ? p.type === 'string' || p.type === 'int' : true);
+  // 속성 출처 표기(테이블.칸)의 낱말이 조작 경로 · 이름과 겹치는 정도
+  const overlap = (p, text) => { const ws = wordsOf(String(p.source ?? '').split(/[ ·,]/)[0]); return ws.length ? ws.filter((w) => text.includes(w)).length / ws.length : 0; };
+  // 조작 하나의 효과: kind(update · create · delete · run), 바꾸는 속성(sets) · 값(value), 만드는 종류(makes), 쓰는 줄(keys: 키 · 값 줄의 키, rows: 그 밖의 줄 id), 근거(basis)
+  // row: 줄에 묶이지 않은 입력 칸이 이름으로 가리킨 줄(있으면)
+  const bindEffect = (a, types, row = null) => {
+    const own = ownOf(a.path);
+    const s0 = segs(a.path);
+    const last = s0.at(-1);
+    const endsRow = param(last);
+    const name = a.name ?? '';
+    const text = wordsOf(`${a.operation ?? ''} ${a.path}`);
+    const why = own.keys.length ? [`원본 ${own.keys.join(' · ')}`] : [];
+    const out = (fx) => ({ ...fx, basis: why.join(' · ') });
+    // 새로 만들기: 변수 없는 경로에 POST 하고, 그 경로가 원본 목록이거나 그 목록의 부모 · 아래 동작인 것. 만드는 종류는 그 원본의 줄 종류
+    if (a.method === 'POST' && !s0.some(param) && own.tier >= 0 && own.tier <= 1) {
+      const t = rowTypeOf(own.keys, text);
+      if (t && !kvType(t)) { why.push(`새 ${S.OT[t].label}`); return out({ kind: 'create', makes: t }); }
+      return out({ kind: 'run' });
+    }
+    const t = types.length === 1 ? types[0] : null;
+    if (!t) return out({ kind: 'run' });
+    // 그 원본이 만드는 그 종류의 줄(그 종류 전부가 아닐 때만): 설정처럼 여러 원본이 한 종류를 만들 때 이 조작이 쓰는 줄
+    const made = c.objects.filter((o) => o.type === t && own.keys.some((k) => (makersOf.get(o.id) ?? []).includes(k)));
+    const pool = made.length && made.length < base.ids[t].size ? made : null;
+    // 줄 자체를 다루는 쓰기인가: 경로가 그 원본의 줄 경로(0 · 1 단계)
+    const onRow = endsRow && own.tier >= 0 && own.tier <= 1;
+    if (kvType(t)) {
+      // 키 · 값 줄: 경로가 키를 정하면 그 줄, 이름이 가리킨 줄, 경로 변수로 줄을 고르는 쓰기는 이 원본의 줄 전부
+      const keyed = !endsRow ? c.objects.filter((o) => o.type === t && o.props.key === last) : [];
+      const hit = keyed.length ? keyed : row ? [row] : (pool ?? made).filter((o) => named(name, o.title));
+      const fx = { kind: 'update', sets: ['value'] };
+      if (hit.length) { fx.keys = hit.map((o) => o.props.key); fx.by = keyed.length ? 'key' : 'name'; why.push(`${keyed.length ? '경로의 키' : '요소 이름'}가 맞는 줄 ${hit.length}`); }
+      else if (onRow && pool) { fx.keys = pool.map((o) => o.props.key); fx.by = 'pool'; why.push(`이 원본의 줄 ${pool.length}`); }
+      else return out({ kind: 'run' });
+      if (a.method === 'DELETE') fx.value = '';
+      return out(fx);
+    }
+    if (pool && pool.length <= 500) why.push(`이 원본의 줄 ${pool.length}`);
+    // 쓰는 줄: 종류에 키 속성이 있으면 키(설치가 바뀌어도 같은 줄을 가리킨다), 없으면 id
+    const keyed2 = S.OT[t]?.props.some((p) => p.key === 'key');
+    const rowsFx = pool && pool.length <= 500 ? (keyed2 ? { keys: pool.map((o) => String(o.props.key)) } : { rows: pool.map((o) => o.id) }) : {};
+    const cands = writable(t, own.keys.length ? own.keys : Object.keys(propsBy));
+    // 요소 이름이 선택지 이름이면 그 값으로(「회수」 → 상태 회수), 예/아니요 속성 이름이 들면 그 속성(「비활성화」 → 활성 끄기), 속성 이름이면 그 속성
+    const byOption = cands.filter((p) => p.type === 'enum').flatMap((p) => Object.entries(p.options ?? {}).filter(([, l]) => flat(l) === flat(name)).map(([v]) => [p, v]));
+    if (byOption.length === 1) {
+      why.push(`요소 이름 = 「${byOption[0][0].label}」 선택지 「${byOption[0][0].options[byOption[0][1]]}」`);
+      return out({ kind: 'update', sets: [byOption[0][0].key], value: byOption[0][1], ...rowsFx });
+    }
+    const byName = cands.filter((p) => fits(p, a.input) && (named(name, p.label) || (p.type === 'bool' && flat(p.label).length >= 2 && flat(name).includes(flat(p.label)))));
+    if (byName.length === 1) {
+      const p = byName[0];
+      why.push(`요소 이름 = 속성 「${p.label}」`);
+      // 지우기 단추가 예/아니요 속성을 말하면(「비활성화」) 줄을 지우지 않고 그 속성을 끈다
+      return out({ kind: 'update', sets: [p.key], ...(p.type === 'bool' && a.method === 'DELETE' ? { value: false } : {}), ...rowsFx });
+    }
+    // 줄 경로의 지우기는 그 줄을 지운다(그 원본의 줄일 때만. 사용자 역할 해제처럼 줄 아래 연결을 지우는 경로는 아니다)
+    if (a.method === 'DELETE' && onRow) return out({ kind: 'delete', ...rowsFx });
+    if (a.input !== 'none' && a.method !== 'DELETE') {
+      // 입력 칸(스위치 · 선택 · 글)인데 이름으로 못 정하면 속성 출처(테이블)가 경로와 가장 많이 겹치는 속성 하나
+      const scored = cands.filter((p) => fits(p, a.input)).map((p) => [p, overlap(p, text)]).filter(([, v]) => v >= 0.5).sort((x, y) => y[1] - x[1]);
+      if (scored.length && (scored.length === 1 || scored[0][1] > scored[1][1])) { why.push(`속성 출처 ${scored[0][0].source}`); return out({ kind: 'update', sets: [scored[0][0].key], ...rowsFx }); }
+    }
+    return out({ kind: 'run' });
+  };
   // 여러 화면이 같이 쓰는 쓰기 API(설정 저장처럼 경로 변수로 대상을 고르는 것): 각 화면의 단추는 그 화면이 다루는 몇 줄만 바꾼다.
   // 어느 줄인지 계약이 말하지 않으므로, 그 종류의 대표 화면에서만 줄 조작으로 묶고 다른 화면에서는 화면 조작으로 둔다
   const norm = (p) => `${p}`.replace(/\$?\{[^}]*\}|:\w+/g, '{}').replace(/\/+$/, '');
@@ -359,10 +484,18 @@ function screenMenus(screens) {
       seenKey.add(key);
       const hasParam = segs(a.path).some(param);
       let types = hasParam ? (m.types ?? []).filter((t) => makes(t).some((k) => kin(a.path, raw.urls[k]))) : [];
+      // 경로 변수 앞까지가 어느 원본의 목록 경로 그대로(…/exceptions/{id} ↔ …/exceptions)이거나 그 목록의 부모(…/database-connection/{id} ↔ …/list)이면
+      // 그 원본이 만드는 종류가 줄 종류다(같은 탭 옆 목록이나 뿌리 원본보다 먼저 본다). 그 종류가 이 화면 종류에 없어도 그 원본의 줄이다
+      const own = hasParam ? ownOf(a.path) : { keys: [], tier: -1 };
+      const rowType = own.tier >= 0 && own.tier <= 1 ? rowTypeOf(own.keys, wordsOf(`${a.operation ?? ''} ${a.path}`)) : null;
+      const listed = rowType ? [rowType] : [];
+      if (listed.length === 1) types = listed;
       // 줄 조작의 대상: 그 단추가 놓인 보기(또는 그 보기를 여는 요소의 보기)에서 우리가 읽은 목록 GET 가운데 조작 경로와 가장 가까운 목록의 줄이다.
       // 가깝다: 목록 경로가 조작 경로의 앞부분 그대로(…/sandboxes → …/sandboxes/pods/{pod}) 인 것 중 가장 긴 것, 없으면 앞부분이 가장 많이 같은 것(경로 변수는 같은 마디로 보지 않는다).
       // 같은 탭의 옆 목록(보관본 · 서버) 단추가 다른 종류의 줄에 붙지 않게. 대상이 없으면 그 화면의 화면 조작으로 남는다. 보기를 모르는 옛 화면 목록은 그대로
-      if (types.length && a.views?.length) {
+      if (listed.length === 1) {
+        // 목록 경로로 정한 줄 종류는 그대로 둔다
+      } else if (types.length && a.views?.length) {
         const read = sc.apis.filter((x) => x.method === 'GET' && (x.views ?? []).some((v) => a.views.includes(v)) && Object.values(raw.urls).some((u) => hit(x.path, u)));
         const same = (p, q) => { const x = segs(p), y = segs(q); let n = 0; while (n < Math.min(x.length, y.length) && x[n] === y[n] && !param(x[n])) n++; return n; };
         const under = read.filter((g) => same(g.path, a.path) === segs(g.path).length);
@@ -391,12 +524,33 @@ function screenMenus(screens) {
       let label = tidyLabel(a) || String(a.operation || key);
       if (labels.has(label)) label = `${label} (${a.operation || a.method})`;
       labels.add(label);
-      (m.actions ??= []).push({ id: `ca:${sc.id}:${key}`, label, method: a.method, path: a.path, input: INPUT[a.role] ?? 'none', risky: a.method === 'DELETE', types });
+      const input = INPUT[a.role] ?? 'none';
+      // 줄에 묶이지 않은 입력 칸(스위치 · 선택 · 글)이 키 · 값 줄 하나를 이름으로 가리키면 그 줄의 조작이다(「도구 권한 판정」 스위치 → 그 설정)
+      let hint = null;
+      if (!types.length && (input !== 'none' || a.method === 'PUT')) {
+        // 이름이 맞고, 그 줄의 키 낱말 절반 이상이 경로에 든 줄(「도구 권한 판정」 → TOOL_PERMISSION · …/tool-permission/settings)
+        const pw = new Set(wordsOf(a.path));
+        const keyIn = (o) => { const kw = wordsOf(String(o.props.key).replace(/_/g, ' ')); return kw.length > 0 && kw.filter((w) => pw.has(w)).length * 2 >= kw.length; };
+        const byName = input !== 'none' ? c.objects.filter((o) => kvType(o.type) && named(a.name ?? '', o.title) && keyIn(o)) : [];
+        const keyed = c.objects.filter((o) => kvType(o.type) && o.props.key === segs(a.path).at(-1));
+        const one = keyed.length === 1 ? keyed : byName.length === 1 ? byName : [];
+        if (one.length) { types = [one[0].type]; hint = keyed.length === 1 ? null : one[0]; }
+      }
+      let fx = bindEffect({ ...a, input }, types, hint);
+      // 여러 화면이 같이 쓰는 쓰기 API 를 그 종류의 줄 전부에 거는 것은 그 종류의 대표 화면만 한다(다른 화면은 이름 · 키가 맞는 줄만, 없으면 화면 조작)
+      if (types.length === 1 && fx.by !== 'name' && fx.by !== 'key' && (sharedBy.get(`${a.method} ${norm(a.path)}`) ?? 0) > 1 && !(m.primary ?? []).includes(types[0])) {
+        types = [];
+        fx = { kind: fx.kind === 'create' ? fx.kind : 'run', ...(fx.makes ? { makes: fx.makes } : {}), basis: fx.basis };
+      }
+      const effect = Object.fromEntries(Object.entries(fx).filter(([, v]) => v !== undefined && v !== ''));
+      (m.actions ??= []).push({ id: `ca:${sc.id}:${key}`, label, method: a.method, path: a.path, input, risky: a.method === 'DELETE', types, ...(a.operation ? { opWords: [...new Set(wordsOf(a.operation))] } : {}), ...(a.name ? { name: a.name } : {}), ...effect });
       nActions++;
     }
   }
   const out = menus.filter((m) => m.types?.length || m.actions?.length).sort((a, b) => a.order - b.order).map(({ sources, apis, order, screens: _s, ids: _i, ...m }) => ({ ...m, types: m.types ?? [] }));
-  console.log(`관리 화면 ${out.length}(제품 화면 계약 ${screens.length}) · 원본 키 ${Object.keys(feeds).length} · 화면 있는 종류 ${out.reduce((a, m) => a + (m.primary?.length ?? 0), 0)}/${Object.keys(base.all).length} · 조작 ${nActions}(줄 ${out.reduce((n, m) => n + (m.actions ?? []).filter((a) => a.types.length).length, 0)})`);
+  const acts = out.flatMap((m) => m.actions ?? []);
+  const nKind = (k) => acts.filter((a) => a.kind === k).length;
+  console.log(`관리 화면 ${out.length}(제품 화면 계약 ${screens.length}) · 원본 키 ${Object.keys(feeds).length} · 화면 있는 종류 ${out.reduce((a, m) => a + (m.primary?.length ?? 0), 0)}/${Object.keys(base.all).length} · 조작 ${nActions}(줄 ${acts.filter((a) => a.types.length).length}) · 그래프를 바꾸는 조작 ${acts.length - nKind('run')}(값 ${nKind('update')} · 새로 ${nKind('create')} · 지우기 ${nKind('delete')})`);
   return out;
 }
 // 미연결: 이번 판에 읽지 못한 원본 · 일부러 읽지 않은 원본과, 그래서 판정하지 못한 규칙
