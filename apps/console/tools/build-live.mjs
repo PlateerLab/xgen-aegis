@@ -418,15 +418,30 @@ const leaks = [
   // 한글 이름 부분(성 뺀 두 글자)은 흔한 낱말과 겹쳐(「지원」 등) 에이전트 이름에서 바꾸기만 하고 여기서는 보지 않는다
   .concat(people.filter((x) => (/^[A-Za-z0-9]/.test(x) || users.some((u) => String(u.full_name ?? '').trim() === x)) && wordRe(x).test(pub)))
   .concat(words.map(([from]) => from).filter((x) => pub.toLowerCase().includes(x.toLowerCase())));
-// 인프라 원본의 서버 주소 · 호스트 이름 · 도메인 · 파드 이름이 공개 파일에 남지 않았는지
+// 인프라 원본의 서버 주소 · 호스트 이름 · 도메인 · 파드 이름이 공개 파일에 남지 않았는지.
+// 호스트 이름은 끝 마디 목록(com · net …)으로 고르지 않고 놓인 자리로 찾는다: URL 의 호스트, 호스트:포트 모양, 호스트 · 주소 · 도메인 · 엔드포인트 칸(환경 값은 그 이름)의 값.
+// 끝 마디가 무엇이든(.org · .co.jp · .de) 잡힌다. 공개 레지스트리 · 클러스터 안 서비스 이름 · 공개 API 호스트는 뺀다
+const HOSTISH = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/i;
+const HOSTKEY = /host|addr|domain|endpoint|url|uri\b|server|tls/i;
+const hostsOf = (node, key = '', out = new Set()) => {
+  if (Array.isArray(node)) node.forEach((x) => hostsOf(x, key, out));
+  else if (node && typeof node === 'object') Object.entries(node).forEach(([k, v]) => hostsOf(v, k === 'value' && typeof node.name === 'string' ? node.name : k, out));
+  else if (typeof node === 'string') {
+    for (const m of node.matchAll(/[a-z][a-z0-9+.-]*:\/\/(?:[^@/\s]*@)?([^/:\s?#'"]+)/gi)) out.add(m[1]);
+    for (const m of node.matchAll(/(?<![A-Za-z0-9_./\-])((?:[a-z0-9-]+\.)+[a-z]{2,63}):\d{2,5}\b/gi)) out.add(m[1]);
+    if (HOSTKEY.test(key)) node.split(/[,\s]+/).forEach((v) => out.add(v.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^\*\./, '').split(/[/:?#]/)[0]));
+  }
+  return out;
+};
 const infraNames = !raw.infra ? [] : [...new Set([
   ...(infraText.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) ?? []),
-  ...(infraText.match(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|io|kr|ai|team|local)\b/g) ?? []).filter((x) => !/^(docker|nvcr|registry|ghcr|quay|gcr)\b|\.svc\.cluster\.local$|^api\.|\.k8s\.io$/.test(x)),
+  ...[...hostsOf(raw.infra)].map((x) => x.toLowerCase()).filter((x) => HOSTISH.test(x) && !/^(docker|nvcr|registry|ghcr|quay|gcr)\b|\.svc(\.cluster\.local)?$|^api\.|\.k8s\.io$/.test(x)),
   ...(raw.infra.cluster?.nodes ?? []).map((n) => n.name),
   ...(raw.infra.workloads ?? []).flatMap((w) => (w.pods ?? []).map((p) => p.name)),
   ...((raw.infra.sandbox?.workers?.pods ?? []).map((p) => p.pod)),
 ])].filter((x) => typeof x === 'string' && x.length >= 6);
-leaks.push(...infraNames.filter((x) => pub.includes(x)));
+const pubLower = pub.toLowerCase();
+leaks.push(...infraNames.filter((x) => pubLower.includes(x.toLowerCase())));
 if (leaks.length) { console.log('[error] 공개 파일에 원본 이름이 남음', leaks.length, '건', process.env.LEAK_DEBUG ? leaks.map((x) => [x.length, snap.objects.filter((o) => JSON.stringify(o).includes(`"${x}"`)).map((o) => o.type + '.' + Object.entries({ title: o.title, ...o.props }).find(([, v]) => JSON.stringify(v).includes(x))?.[0])]) : ''); await server.close(); process.exit(2); }
 
 mkdirSync(dirname(PUB), { recursive: true });
