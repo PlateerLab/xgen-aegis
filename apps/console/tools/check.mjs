@@ -1,14 +1,11 @@
 // 배포 전 검사: 화면 데이터(XGEN 실데이터)와 엔진 회귀 시험 데이터 둘(Geny 시험 데이터 · 캔버스 시험 데이터, 화면에는 안 나옴)의
 // 모든 상태(현행 · 기준안 · 전체 강화, 각각 제품 보강 포함 여부)에서 스키마 정합성 검사와 규칙 판정을 돌린다.
 // 오류 등급 위반, 수준 단조(강화할수록 공백이 늘지 않음) 위반, 판정 사례 실패, 관리 엔진 시험 실패가 하나라도 있으면 실패로 끝난다. 사용: pnpm run check
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { ssrServer } from './ssr.mjs';
+import { putInstallData, ssrServer } from './ssr.mjs';
 
 const server = await ssrServer();
 // 화면 데이터: 설치 폴더(AEGIS_HOME)의 public/data/live.json, 없으면 제품 예시(화면과 같은 규칙)
-const livePath = resolve(process.env.AEGIS_HOME ?? '.', 'public/data/live.json');
-(await server.ssrLoadModule('/src/cases/live.ts')).putLive(existsSync(livePath) ? JSON.parse(readFileSync(livePath, 'utf8')) : null);
+await putInstallData(server);
 const m = await server.ssrLoadModule('/src/useOntology.ts');
 const SETS = {
   live: m.MODEL.data,

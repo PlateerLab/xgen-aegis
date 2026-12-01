@@ -1,9 +1,9 @@
 // 옴니퓨즈 검색 서버가 읽는 Aegis 그래프: 항목(이름 · 종류 · 요약 속성) · 연결(관계 이름) · 통제 공백(대상 · 기준 연결).
 // 화면과 같은 스키마 · 규칙 모듈로 만든다(종류 이름 · 값 표기 · 통제 공백 판정이 화면과 같다).
 // 사용: AEGIS_HOME=<설치 폴더> node tools/export-search.mjs [출력 경로]   기본 <설치 폴더>/.live-raw/search-graph.json
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { ssrServer } from './ssr.mjs';
+import { putInstallData, ssrServer } from './ssr.mjs';
 
 const HOME = resolve(process.env.AEGIS_HOME ?? '.');
 const OUT = process.argv[2] ?? resolve(HOME, '.live-raw/search-graph.json');
@@ -16,9 +16,7 @@ try {
   const M = await server.ssrLoadModule('/src/model/manage.ts');
   const L = await server.ssrLoadModule('/src/model/lineage.ts');
   // 설치 데이터가 없으면 제품 예시(화면과 같다). 대화 서버 시험 그래프(server/tests/fixtures/example-graph.json)는 이것으로 만든다
-  const livePath = resolve(HOME, 'public/data/live.json');
-  const Live = await server.ssrLoadModule('/src/cases/live.ts');
-  const snap = existsSync(livePath) ? JSON.parse(readFileSync(livePath, 'utf8')) : (Live.putLive(null), Live.LIVE.snap);
+  const snap = await putInstallData(server, HOME);
   // 데이터와 함께 온 종류(제품 화면 목록 줄)와 화면 계약의 조작을 등록한다(화면과 같은 정의)
   S.registerTypes(snap.types ?? []);
   M.registerContractOps(snap.menus ?? []);
