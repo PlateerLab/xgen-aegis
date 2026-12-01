@@ -637,11 +637,17 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // 도구 게시 결재
   l('gatedBy', 'gt-forge', aid('tool.publish'));
 
-  // 결재 문서(결재 로그 전체). target_ref 형식: agent.deploy `workflow:<id>`, db.* `db.create|connection_id=<n>`, app.* `app.share|workflow_id=<id>,item_id=share:<slug>`
+  // 결재 문서(결재 로그 전체). 대상 참조(target_ref)는 「행위|칸=값,칸=값」 · 「종류:id」 꼴을 일반으로 읽고, 들어 있는 칸으로 대상을 정한다:
+  // 연결 id 가 있으면 DB 연결, 항목(item_id)과 워크플로가 있으면 그 워크플로의 앱, 워크플로만 있으면 에이전트
+  const refFields = (ref: string) => {
+    const f: Record<string, string> = {};
+    ref.split('|').flatMap((x) => x.split(',')).forEach((x) => { const m = /^\s*([A-Za-z_]+)\s*[=:]\s*(.+?)\s*$/.exec(x); if (m && !(m[1] in f)) f[m[1]] = m[2]; });
+    return f;
+  };
   const now = Date.parse(raw.readAt) || Date.now();
   (d.approvalLog?.rows ?? []).forEach((r: J) => {
-    const act = `act-${r.action_type}`;
-    if (!has.has(act)) return;
+    const act = objects.find((x) => x.type === 'ApprovalAction' && x.props.key === r.action_type)?.id;
+    if (!act) return;
     const id = `req-${r.id}`;
     o(id, 'ApprovalRequest', opt.mask ? `${objects.find((x) => x.id === act)?.title} 요청 #${r.id}` : r.title, {
       status: REQ[r.status] ?? 'unknown', step: `${r.current_step_order ?? 0}/${r.step_count ?? 0}`,
@@ -651,13 +657,13 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     // 요청자와 작성 양식(둘 다 결재 로그에 있다)
     if (r.requester_id !== undefined && r.requester_id !== null) l('requestedBy', id, `u-${r.requester_id}`);
     if (r.form_id && String(r.form_id) !== 'None') l('filedWith', id, `form-${r.form_id}`);
-    const ref = String(r.target_ref ?? '');
-    const wid = /workflow_id=([^,|]+)/.exec(ref)?.[1] ?? /(?:^|\|)workflow:([^,|]+)/.exec(ref)?.[1];
-    const cid = /connection_id=([^,|]+)/.exec(ref)?.[1];
-    if (String(r.action_type).startsWith('db.') && cid) l('recordedAs', dbConn(cid), id);
-    else if (String(r.action_type).startsWith('app.') && wid) {
-      // 앱: 결재 문서의 target_ref(workflow_id · 앱 slug)로 만든다. 공유 범위 · API 단계는 관리 API 에 없어 비워 둔다
-      const slug = /item_id=([^,|]+)/.exec(ref)?.[1]?.replace(/^share:/, '').replace(/@v\d+$/, '');
+    const f = refFields(String(r.target_ref ?? ''));
+    const wid = f.workflow_id ?? f.workflow;
+    const cid = f.connection_id;
+    if (cid) l('recordedAs', dbConn(cid), id);
+    else if (f.item_id && wid) {
+      // 앱: 결재 문서의 대상(워크플로 · 앱 항목)으로 만든다. 공유 범위 · API 단계는 관리 API 에 없어 비워 둔다
+      const slug = f.item_id.replace(/^[a-z_]+:/, '').replace(/@v\d+$/, '');
       if (!slug) return;
       const app = o(`app-${short(`${wid}|${slug}`)}`, 'AgentApp', opt.mask ? `앱 #${short(`${wid}|${slug}`)}` : slug);
       l('gatedBy', app, act); l('recordedAs', app, id); l('builtBy', app, `wf-${wid}`);
