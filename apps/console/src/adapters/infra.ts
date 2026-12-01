@@ -4,7 +4,6 @@
 
 import type { Obj } from '../model/world';
 import { NEAR_PCT } from '../model/schema';
-import { CATALOG_CALLERS, SERVING_CALLERS } from './servingCallers';
 
 /** 화면에 보이는 이름 속 제품 이름은 대문자 XGEN 으로(쿠버네티스 이름 xgen-core → XGEN-core). 찾기 · 잇기는 원래 이름으로 한다 */
 export const brand = (s: string) => s.replace(/(^|[^A-Za-z0-9])xgen(?=$|[^A-Za-z0-9])/gi, '$1XGEN');
@@ -23,6 +22,8 @@ export interface InfraRaw {
   sandbox?: J;
   argocd?: J[];
   config?: J;
+  /** 서빙 주소 설정 키 → 그 키를 읽는 워크로드(수집기가 그 설치의 이미지 가지 · 서비스 저장소 코드에서 주기마다 정한다) */
+  servingCallers?: { byKey?: Record<string, string[]>; catalog?: string[] };
 }
 
 export interface InfraCtx {
@@ -76,19 +77,35 @@ const ROLE_OF = (w: J, r: RoleCtx): string => {
   return 'product';
 };
 const PURPOSES = ['llm', 'embedding', 'rerank', 'vision', 'document-vision', 'stt', 'tts', 'asr', 'ocr', 'guard', 'diarization', 'vad', 'serving-runtime'];
+// 수집기는 용도를 설치가 부르는 이름(제품 설정의 선택 범위 이름)으로 둔다. 이름이 다른 것만 용도로 옮기고, 모르는 이름은 기타
+const PURPOSE_ALIAS: Record<string, string> = { reranker: 'rerank', vision_language: 'vision', guarder: 'guard', document_processor: 'document-vision' };
+const purposeOf = (k: unknown) => { const s = String(k ?? ''); return PURPOSES.includes(s) ? s : PURPOSE_ALIAS[s] ?? 'other'; };
 const PURPOSE_LABEL: Record<string, string> = {
   llm: '대화 모델', embedding: '임베딩', rerank: '재순위', vision: '비전', 'document-vision': '문서 이미지', stt: '음성 받아쓰기', tts: '음성 합성', asr: '음성 인식',
   ocr: '문자 인식', guard: '가드', diarization: '화자 분리', vad: '음성 구간', 'serving-runtime': '서빙 런타임', other: '기타',
 };
-const DATA_KIND: Record<string, string> = { database: 'database', cache: 'cache', 'object-storage': 'object', 'vector-db': 'vector', vector: 'vector', 'graph-db': 'graph', graph: 'graph', 'triple-store': 'graph' };
+// 데이터 서비스 종류: 수집기가 설치에서 찾은 엔진 이름(상태 보고 · 주소)과 제품 설정 묶음 이름으로 정한다. 모르는 엔진은 「데이터 서비스」(other)로 그대로 올린다.
+// 역할 낱말(database · cache …)은 앞 판 모양의 원본도 같은 종류로 읽게 둔다
+const DATA_KIND: Record<string, string> = {
+  postgres: 'database', postgresql: 'database', mysql: 'database', mariadb: 'database', mongodb: 'database', database: 'database',
+  redis: 'cache', valkey: 'cache', memcached: 'cache', cache: 'cache',
+  minio: 'object', s3: 'object', 'object-storage': 'object', objectstore: 'object',
+  qdrant: 'vector', milvus: 'vector', weaviate: 'vector', pgvector: 'vector', chroma: 'vector', vectordb: 'vector', vector: 'vector', 'vector-db': 'vector',
+  fuseki: 'graph', neo4j: 'graph', jena: 'graph', graph: 'graph', 'graph-db': 'graph', 'triple-store': 'graph',
+};
+const dataKind = (s: J) => [...(s.configGroups ?? []), s.role, String(s.address ?? '').replace(/^[a-z]+:\/\//, '').split(/[.:/]/)[0]]
+  .map((x) => DATA_KIND[String(x ?? '').toLowerCase()]).find(Boolean) ?? 'other';
+/** 자원 이름이 …/gpu 인 한도 · 요청의 합(장치 회사 이름을 적지 않는다) */
+const gpus = (res: J) => Object.entries(res ?? {}).filter(([k]) => k.endsWith('/gpu')).reduce((n, [, v]) => n + (Number(v) || 0), 0);
 const DATA_LABEL: Record<string, string> = { database: 'DB', cache: '캐시', object: '오브젝트 저장소', vector: '벡터 DB', graph: '그래프 DB', other: '데이터 서비스' };
 // 값이 채워진 경우 비밀값으로 보는 설정 이름
 const SECRET_NAME = /API_KEY|SECRET|PASSWORD|TOKEN|ACCESS_KEY|CREDENTIALS|FERNET|PRIVATE/;
-// 아웃바운드(내부 주소 호출) 허용 설정: xgen-workflow service/security/outbound_http/policy.py
-const OUTBOUND_KEYS: [string, string, string][] = [
-  ['XGEN_OUTBOUND_INTERNAL_HOSTS', '내부 주소 호출 허용 목록', 'API 도구 · HTTP 노드가 호출할 수 있는 내부 주소 목록입니다. * 는 모든 내부 주소를 허용합니다.'],
-  ['XGEN_OUTBOUND_ALLOW_WILDCARDS', '허용 목록의 와일드카드 사용', '허용 목록에 * 패턴을 쓸 수 있게 합니다(개발 환경 값과 함께 켜진 경우에만 적용).'],
-];
+// 아웃바운드(내부 주소 호출) 설정: 배포 값 중 이름에 OUTBOUND 낱말이 든 키를 모두 읽는다. 아는 키(xgen-workflow service/security/outbound_http/policy.py)는 뜻을 붙인다
+const OUTBOUND_KNOWN: Record<string, [string, string]> = {
+  XGEN_OUTBOUND_INTERNAL_HOSTS: ['내부 주소 호출 허용 목록', 'API 도구 · HTTP 노드가 호출할 수 있는 내부 주소 목록입니다. * 는 모든 내부 주소를 허용합니다.'],
+  XGEN_OUTBOUND_ALLOW_WILDCARDS: ['허용 목록의 와일드카드 사용', '허용 목록에 * 패턴을 쓸 수 있게 합니다(개발 환경 값과 함께 켜진 경우에만 적용).'],
+};
+const isOutbound = (k: string) => k.toUpperCase().split(/[_.-]/).includes('OUTBOUND');
 
 export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
   const roles = roleCtx(raw);
@@ -178,7 +195,7 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
     const sum = (key: string, conv: (v: unknown) => number, from: 'requests' | 'limits') => cons.reduce((s, x) => s + conv(x[from]?.[key]), 0);
     o(id, 'Workload', brand(String(w.name)), filled({
       namespace: brand(String(w.namespace)),
-      kind: ['Deployment', 'DaemonSet', 'StatefulSet'].includes(w.kind) ? w.kind : 'Deployment',
+      kind: String(w.kind ?? ''),
       role: ROLE_OF(w, roles),
       ready: pct(w.replicas?.ready),
       desired: pct(w.replicas?.desired),
@@ -191,25 +208,25 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
       hostAccess: wide ? 'wide' : hostPaths.length ? 'path' : 'none',
       cpuRequestMilli: sum('cpu', milli, 'requests') || undefined,
       memLimitMB: sum('memory', memMB, 'limits') || undefined,
-      gpuRequest: sum('nvidia.com/gpu', (v) => Number(v) || 0, 'requests') || undefined,
+      gpuRequest: cons.reduce((n, x) => n + gpus(x.requests), 0) || undefined,
       secretKeys: [...secrets].sort(),
     }));
     (w.nodes ?? []).forEach((n: string) => { const nid = nodeId.get(n); if (nid) l('runsOn', id, nid); });
     if (w.argocdApp && appId.has(w.argocdApp)) l('managedBy', id, appId.get(w.argocdApp)!);
-    if (cons.some((x) => Number(x.requests?.['nvidia.com/gpu']) > 0)) (w.nodes ?? []).forEach((n: string) => gpusOf(n).forEach((g) => l('usesGpu', id, g)));
+    if (cons.some((x) => gpus(x.requests) > 0)) (w.nodes ?? []).forEach((n: string) => gpusOf(n).forEach((g) => l('usesGpu', id, g)));
   });
 
   // ── 샌드박스: 러너(제어) 워크로드와 사용자별 워커 ──
   const runner = c.objects.find((x) => x.type === 'Sandbox');
   (raw.sandbox?.control ?? []).forEach((x: J) => { const id = wlId.get(x.id); if (runner && id) l('deployedAs', runner.id, id); });
   const workers = raw.sandbox?.workers ?? {};
-  // 워커 구역: 제품 응답의 값, 없으면 러너(제어 워크로드)의 구역
-  const workerNs = String(workers.namespace ?? (raw.sandbox?.control ?? [])[0]?.id?.split('/')[0] ?? '');
+  // 워커 구역: 제품 응답의 값, 없으면 수집기가 러너 설정 · 설치 파일에서 읽은 값, 워커 파드를 읽었으면 그 구역. 모르면 비워 두고 정책 판정도 하지 않는다
+  const workerNs = String(workers.namespace ?? raw.sandbox?.workerNamespace ?? (raw.sandbox?.workerSpec ?? [])[0]?.id?.split('/')[0] ?? '');
   // 워커가 있는 구역에 정책이 하나도 없으면 워커도 제한이 없다(워커를 고르는 정책을 읽은 경우에는 그 값을 따른다)
   const workerPolicies: J[] | null = Array.isArray(raw.sandbox?.networkPoliciesSelectingWorkers) ? raw.sandbox!.networkPoliciesSelectingWorkers : null;
   const nsPolicies = (raw.network?.networkPolicies ?? []).filter((p: J) => p.namespace === workerNs);
   const workerTypes = new Set<string>((workerPolicies ?? []).flatMap((p: J) => p.policyTypes ?? []));
-  const workerKnown = workerPolicies !== null || nsPolicies.length === 0;
+  const workerKnown = workerPolicies !== null || (!!workerNs && nsPolicies.length === 0);
   const controlNode = (raw.sandbox?.control?.[0]?.nodes ?? [])[0];
   (workers.pods ?? []).forEach((p: J, i: number) => {
     const id = `wl-sbx-worker-${i + 1}`;
@@ -273,15 +290,15 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
     (v.usedBy ?? []).forEach((w: string) => { const wid = wlId.get(w); if (wid) l('mounts', wid, id); });
   });
   const dataServices: J[] = raw.storage?.dataServices ?? [];
-  // 공인 주소 줄은 Object 로 두지 않고(도메인을 싣지 않는다) 같은 종류 저장소의 속성으로만 남긴다
-  const isPublic = (s: J) => String(s.role).includes('public endpoint');
-  const publicKinds = new Set(dataServices.filter(isPublic).map((s) => DATA_KIND[String(s.role).split(' ')[0]] ?? 'other'));
+  // 공인 주소 줄은 Object 로 두지 않고(도메인을 싣지 않는다) 같은 엔진(앞 판 모양이면 같은 종류) 저장소의 속성으로만 남긴다
+  const isPublic = (s: J) => s.public === true || String(s.role).includes('public endpoint');
+  const publicOf = new Set(dataServices.filter(isPublic).map((s) => (s.public === true ? String(s.role) : dataKind({ role: String(s.role).split(' ')[0] }))));
   dataServices.filter((s) => !isPublic(s)).forEach((s: J) => {
     const name = String(s.address ?? '').replace(/^[a-z]+:\/\//, '').split(/[.:/]/)[0];
     if (!name) return;
-    const kind = DATA_KIND[String(s.role)] ?? 'other';
+    const kind = dataKind(s);
     const id = `vol-svc-${slug(name)}`;
-    o(id, 'Volume', `${DATA_LABEL[kind]} · ${name}`, filled({ kind, healthy: typeof s.productHealth === 'boolean' ? s.productHealth : undefined, publicEndpoint: publicKinds.has(kind) ? true : undefined }));
+    o(id, 'Volume', `${DATA_LABEL[kind]} · ${name}`, filled({ kind, healthy: typeof s.productHealth === 'boolean' ? s.productHealth : undefined, publicEndpoint: publicOf.has(String(s.role)) || publicOf.has(kind) ? true : undefined }));
     (s.referencedBy ?? []).flatMap((cm: string) => wlOfConfig.get(cm) ?? []).forEach((w: string) => l('mounts', w, id));
   });
 
@@ -308,7 +325,7 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
   const count: Record<string, number> = {};
   serving.forEach((m) => {
     const origin = originOf(m.id);
-    const purpose = PURPOSES.includes(m.kind) ? m.kind : 'other';
+    const purpose = purposeOf(m.kind);
     const model = modelName(m.model);
     const id = `sv-${origin}-${slug(m.id.replace(/^[a-z]+\//, ''))}`;
     svId.set(m.id, id);
@@ -332,14 +349,13 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
     else if (m.host && nodeOfIp.has(String(m.host))) l('hostedBy', id, nodeOfIp.get(String(m.host))!);
     else if (m.host && outsideId.has(String(m.host))) l('hostedBy', id, outsideId.get(String(m.host))!);
   });
-  // 서빙 주소를 읽는 서비스(코드에서 확인한 표): 설정 키를 읽는 서비스, 카탈로그 주소는 카탈로그를 읽는 서비스.
-  // 표의 이름은 제품 서비스 이름이다. 설치가 워크로드 이름을 달리 지어도 컨테이너 이미지 이름은 제품 것이라, 같은 이름의 워크로드가 없으면 이미지 이름으로 찾는다
-  const imageNames = (w: J) => ((w.containers ?? []) as J[]).map((c) => String(c.image ?? '').split('@')[0].replace(/:[^/:]*$/, '').split('/').pop() ?? '');
-  const serviceOf = (name: string) => { const byName = workloads.filter((x) => x.name === name); return byName.length ? byName : workloads.filter((x) => imageNames(x).includes(name)); };
+  // 서빙 주소를 읽는 워크로드: 수집기가 그 설치의 이미지 가지 · 서비스 저장소 코드에서 정한 표(설정 키를 읽는 워크로드, 카탈로그 주소는 카탈로그를 읽는 워크로드).
+  // 표가 없는 원본(저장소를 못 읽고 앞 판도 없음)은 잇지 않는다
+  const callers = raw.servingCallers ?? {};
   serving.forEach((m) => {
     const origin = originOf(m.id);
-    const callers = origin === 'config' ? SERVING_CALLERS[String(m.configKey ?? '')] : origin === 'catalog' ? CATALOG_CALLERS : undefined;
-    (callers ?? []).forEach((name) => serviceOf(name).forEach((wl) => l('readsServing', wlId.get(wl.id)!, svId.get(m.id)!)));
+    const wls = origin === 'config' ? callers.byKey?.[String(m.configKey ?? '')] : origin === 'catalog' ? callers.catalog : undefined;
+    (wls ?? []).forEach((w) => { const wid = wlId.get(w); if (wid) l('readsServing', wid, svId.get(m.id)!); });
   });
   // 다른 모델이 응답하는 주소: 그 주소에 실제로 올라 있는 서빙으로 잇는다
   serving.filter((m) => m.portServes && svId.has(m.portServes)).forEach((m) => l('answeredBy', svId.get(m.id)!, svId.get(m.portServes)!));
@@ -357,16 +373,22 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
     [...cats, ...(cats.length ? fallback.filter((m) => mismatch.has(m.id)) : fallback)].forEach((m) => l('servedBy', mo.id, svId.get(m.id)!));
   });
 
-  // ── 내부 주소 호출 허용 설정(배포 값) ──
-  const data: Record<string, unknown> = Object.assign({}, ...(raw.config?.configMaps ?? []).filter((m: J) => !roles.obsNs.has(String(m.namespace))).map((m: J) => m.data ?? {}));
-  const owner = (key: string) => (raw.config?.configMaps ?? []).filter((m: J) => m.data && key in m.data).flatMap((m: J) => wlOfConfig.get(`${m.namespace}/${m.name}`) ?? []);
-  OUTBOUND_KEYS.forEach(([key, title, behavior]) => {
-    if (!(key in data)) return;
-    const v = String(data[key] ?? '');
-    // 목록 값은 주소를 싣지 않고 「전체(*)」인지와 건수만 남긴다
-    const value = key === 'XGEN_OUTBOUND_INTERNAL_HOSTS' ? (v.split(',').map((x) => x.trim()).includes('*') ? '*' : `${v.split(',').filter((x) => x.trim()).length}개 주소`) : v;
+  // ── 내부 주소 호출 설정(배포 값: ConfigMap 과 컨테이너에 직접 적은 환경 값) ──
+  const cms: J[] = (raw.config?.configMaps ?? []).filter((m: J) => !roles.obsNs.has(String(m.namespace)));
+  const envs = workloads.flatMap((w) => ((w.containers ?? []) as J[]).flatMap((x) => (x.env ?? []).filter((e: J) => 'value' in e).map((e: J) => ({ w, name: String(e.name), value: e.value }))));
+  const outKeys = [...new Set([...cms.flatMap((m) => Object.keys(m.data ?? {})), ...envs.map((e) => e.name)].filter(isOutbound))].sort();
+  outKeys.forEach((key) => {
+    const v = String(cms.find((m) => m.data && key in m.data)?.data[key] ?? envs.find((e) => e.name === key)?.value ?? '');
+    const owners = [...new Set([...cms.filter((m) => m.data && key in m.data).flatMap((m) => wlOfConfig.get(`${m.namespace}/${m.name}`) ?? []),
+      ...envs.filter((e) => e.name === key).map((e) => wlId.get(e.w.id)!)])];
+    // 목록 값(쉼표로 이은 값 · 주소 · *)은 주소를 싣지 않고 「전체(*)」인지와 건수만 남긴다
+    const items = v.split(',').map((x) => x.trim()).filter(Boolean);
+    const list = items.length > 1 || /\*|[a-z0-9-]+\.[a-z]|\d+\.\d+\.\d+\.\d+/i.test(v);
+    const value = list ? (items.includes('*') ? '*' : `${items.length}개 주소`) : v;
+    const [title, behavior] = OUTBOUND_KNOWN[key] ?? [key, '배포 값의 내부 주소 호출 설정입니다.'];
+    const names = owners.map((x) => c.objects.find((ob) => ob.id === x)?.title).filter(Boolean);
     const id = `set-infra-${slug(key)}`;
-    o(id, 'Setting', title, { key, value, menu: '(배포 설정 · 워크플로 서비스)', exists: true, area: 'isolation', behavior });
-    owner(key).forEach((w: string) => l('configures', id, w));
+    o(id, 'Setting', title, { key, value, menu: `(배포 설정${names.length ? ` · ${names.join(' · ')}` : ''})`, exists: true, area: 'isolation', behavior });
+    owners.forEach((w: string) => l('configures', id, w));
   });
 }

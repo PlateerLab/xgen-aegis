@@ -152,6 +152,13 @@ export function addActivity(d: Record<string, J>, c: Ctx): void {
       } else if (cat === 'support') {
         what = c.scrub(String(x.detail ?? ''));
         key = what;
+      } else if (cat !== 'access') {
+        // 이 판이 모르는 분류(응답의 분류 목록에 새로 생긴 것): 동기화가 가려 둔 제목(없으면 덧말)으로 묶어 한 묶음으로 뭉개지지 않게 한다
+        what = c.scrub(String(x.subject ?? x.detail ?? ''));
+        key = what;
+        if (ex.action) extra.action = c.scrub(String(ex.action));
+        if (ex.area) extra.area = String(ex.area);
+        if (String(x.detail ?? '').startsWith('/')) extra.path = c.scrub(String(x.detail));
       }
       const day10 = String(x.at).slice(0, 10);
       const gk = [day10, cat, ev, uid ?? `?${norm(x.actor)}`, key].join('|');
