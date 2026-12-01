@@ -80,8 +80,6 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
   const menuBox = useRef<HTMLDivElement>(null);
   const side = useWidth('aegis-chat-w', 420, 340, () => Math.max(360, window.innerWidth * 0.55));
   // 대화창 접기: 접으면 그래프가 넓어지고 오른쪽에 펼치기 손잡이만 남는다(접은 상태는 기억한다)
-  const [sideOpen, setSideOpenRaw] = useState(() => { try { return localStorage.getItem('aegis-chat-open') !== '0'; } catch { return true; } });
-  const setSideOpen = (on: boolean) => { setSideOpenRaw(on); try { localStorage.setItem('aegis-chat-open', on ? '1' : '0'); } catch { /* 이번 화면에서만 */ } };
   const { world: w, findings, summaries, data } = ont;
 
   // 개요의 타일 · 통제 공백 질문은 대화창의 질문으로 넣는다
@@ -197,7 +195,7 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
       {view === 'universe' && (
         <Suspense fallback={<div className="muted" style={{ padding: 20 }}>그래프를 불러오는 중입니다.</div>}>
           {orbit && orbitData ? (
-            <OrbitGraph nodes={orbitData.nodes} links={orbitData.links} selected={selected && vis.has(selected) ? selected : null} focus={focus} focusLinks={focusLinks} onSelect={pickGraph} flash={flash} />
+            <OrbitGraph nodes={orbitData.nodes} links={orbitData.links} selected={selected && vis.has(selected) ? selected : null} focus={focus} focusLinks={focusLinks} marks={askFocus?.marks ?? null} onSelect={pickGraph} flash={flash} />
           ) : (
             <OntoGraph2D
               nodes={viewData.nodes}
@@ -267,16 +265,17 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
               onDone={(r) => setOpDone({ id: Date.now(), r })}
             />
           )}
+          {/* 대화: 그래프 아래 입력 막대와 오른쪽 위 답 카드. 관리 화면 창은 답 카드 왼쪽에 뜬다 */}
+          <ChatPanel ont={ont} selected={realSel} onSelect={onSelect} onFocus={setAskFocus} focused={askFocus !== null} onCommand={command} intent={intent} onScreen={openScreen} opDone={opDone} />
         </div>
-        {!sideOpen && (
-          <button type="button" className="ctl-rail" title="대화창 펼치기" onClick={() => setSideOpen(true)}><b>‹</b><span>대화</span></button>
+        {/* 오른쪽 구역은 상세 · 종류 설명을 열 때만 */}
+        {((view === 'schema' && selType) || (detail && realSel)) && (
+          <aside className="ctl-side" style={{ width: side.width }}>
+            <ResizeHandle size={side} label="오른쪽 구역 너비" />
+            {view === 'schema' && selType ? <TypePanel typeId={selType} ont={ont} onClose={() => onSelect(null)} />
+              : <Panel ont={ont} id={realSel!} onSelect={onSelect} onClose={() => setDetail(false)} onRecenter={(id) => { onRoot(id); onView('explore'); }} fill />}
+          </aside>
         )}
-        <aside className="ctl-side" style={{ width: side.width }} hidden={!sideOpen}>
-          <ResizeHandle size={side} label="오른쪽 구역 너비" />
-          {view === 'schema' && selType ? <TypePanel typeId={selType} ont={ont} onClose={() => onSelect(null)} />
-            : detail && realSel ? <Panel ont={ont} id={realSel} onSelect={onSelect} onClose={() => setDetail(false)} onRecenter={(id) => { onRoot(id); onView('explore'); }} fill />
-              : <ChatPanel ont={ont} selected={realSel} onSelect={onSelect} onFocus={setAskFocus} focused={askFocus !== null} onCommand={command} intent={intent} onScreen={openScreen} opDone={opDone} onCollapse={() => setSideOpen(false)} />}
-        </aside>
       </div>
     </div>
   );

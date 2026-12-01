@@ -22,7 +22,7 @@ export type ChatCommand =
 /** 바깥(개요의 타일 · 메뉴)에서 대화창에 넣는 질문. answer 가 있으면 그 답을 그대로 쓴다. */
 export interface ChatIntent { id: number; text: string; answer?: Answer }
 
-export interface ChatFocus { nodes: Set<string>; links: Set<string> | null }
+export interface ChatFocus { nodes: Set<string>; links: Set<string> | null; /** 답의 근거 항목(찾은 항목). 그래프에 1 · 2 … 번호로 찍는다 */ marks?: string[] }
 
 interface Msg {
   id: number; who: 'me' | 'bot'; text: string; answer?: Answer; links?: string[]; examples?: string[]; ops?: { target: string; ids: string[]; auto?: string };
@@ -95,8 +95,6 @@ interface Props {
   onScreen: (r: ScreenOpen) => void;
   /** 관리 화면 모달에서 끝난 조작(결과를 대화에 잇는다) */
   opDone: { id: number; r: RunResult } | null;
-  /** 대화창 접기(그래프를 넓게) */
-  onCollapse?: () => void;
 }
 
 // 화면을 옮겨도 대화가 남도록 모듈에 둔다(새로 고침하면 비운다)
@@ -163,7 +161,7 @@ function readCommand(text: string): { cmd: ChatCommand; reply: string } | null {
   return null;
 }
 
-export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand, intent, onScreen, opDone, onCollapse }: Props) {
+export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand, intent, onScreen, opDone }: Props) {
   const { world: w, findings } = ont;
   const [msgs, setMsgsRaw] = useState<Msg[]>(store);
   const setMsgs = (f: (m: Msg[]) => Msg[]) => setMsgsRaw((m) => { store = f(m); return store; });
@@ -172,6 +170,10 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
   const [hit, setHit] = useState(-1);
   const [drop, setDrop] = useState(false);
   const [open, setOpen] = useState<Set<number>>(new Set());
+  // 그래프 위 답 카드: 열림 · 지난 대화 펼침. 새 말 · 새로 고른 항목이 생기면 다시 연다
+  const [card, setCard] = useState(true);
+  const [history, setHistory] = useState(false);
+  useEffect(() => { setCard(true); }, [msgs.length, selected]);
   const input = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const samples = useMemo(() => examples(w).slice(0, 4), [w]);
@@ -210,7 +212,7 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
     if (!m?.answer || !m.answer.nodes.length) { onFocus(null); return; }
     // 새 답이 앞에 고른 항목과 상관없으면 고른 것을 풀어 새 답의 강조가 앞 항목의 선 밑에 묻히지 않게 한다
     if (selected && !m.answer.nodes.includes(selected) && !(m.found ?? []).includes(selected)) onSelect(null);
-    onFocus({ nodes: new Set(m.answer.nodes), links: m.links?.length ? new Set(m.links) : null });
+    onFocus({ nodes: new Set(m.answer.nodes), links: m.links?.length ? new Set(m.links) : null, marks: (m.found ?? []).filter((id) => w.has(id)) });
   };
 
   const post = (q: string, bot: Omit<Msg, 'id' | 'who'>) => {
@@ -565,25 +567,7 @@ ${more}` : rule.text) : g.answer;
   const toggle = (id: number) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const clearAll = () => { setMsgs(() => []); setActive(null); onFocus(null); };
 
-  return (
-    <div className="chat">
-      <div className="chat-head">
-        <b>온톨로지 관제</b>
-        <span className="chat-head-acts">
-          {msgs.length > 0 && <button type="button" className="btn-text sm" onClick={clearAll}>대화 지우기</button>}
-          {onCollapse && <button type="button" className="icon-btn chat-fold" title="대화창 접기" aria-label="대화창 접기" onClick={onCollapse}>›</button>}
-        </span>
-      </div>
-      <div className="chat-log" ref={log} aria-live="polite">
-        {msgs.length === 0 && (
-          <div className="msg bot">
-            <p className="chat-text">무엇을 찾을까요? 이름이나 관리 질문을 입력하면 답을 그래프에서 보여 드립니다.</p>
-            <div className="chat-examples">
-              {samples.map((s) => <button key={s} type="button" className="chat-example" onClick={() => run(s)}>{s}</button>)}
-            </div>
-          </div>
-        )}
-        {msgs.map((m) => {
+  const renderMsg = (m: Msg) => {
           if (m.who === 'me') return <div key={m.id} data-mid={m.id} className="msg me"><p className="chat-text">{m.text}</p></div>;
           const a = m.answer;
           const all = open.has(m.id) || !!m.full;
@@ -596,9 +580,9 @@ ${more}` : rule.text) : g.answer;
               {(m.found?.length ?? 0) > 0 && (
                 <div className="chat-found">
                   <span className="chat-found-head">찾은 항목</span>
-                  {m.found!.map((id) => (
+                  {m.found!.filter((id) => w.has(id)).map((id, k) => (
                     <button key={id} type="button" className="chat-found-item" onClick={() => onSelect(id)}>
-                      {w.get(id)!.title}<span className="muted"> · {OT[w.get(id)!.type]?.label ?? w.get(id)!.type}</span>
+                      <span className="chat-num" aria-label={`근거 ${k + 1}`}>{k + 1}</span>{w.get(id)!.title}<span className="muted"> · {OT[w.get(id)!.type]?.label ?? w.get(id)!.type}</span>
                     </button>
                   ))}
                 </div>
@@ -742,10 +726,8 @@ ${more}` : rule.text) : g.answer;
               )}
             </div>
           );
-        })}
-      </div>
-
-      {sel && (
+  };
+  const pick = sel ? (
         <div className="chat-pick" aria-label="고른 항목">
           <div className="chat-pick-head">
             <span className="chat-pick-type">{OT[sel.type]?.label ?? sel.type}</span>
@@ -762,34 +744,70 @@ ${more}` : rule.text) : g.answer;
             </span>
           </div>
         </div>
-      )}
+      ) : null;
+  // 그래프 위 답 카드: 평소에는 이번 질문과 그 답만, 「대화 N」 을 누르면 지난 대화까지
+  const asked = msgs.filter((m) => m.who === 'me').length;
+  const lastAsk = msgs.map((m) => m.who).lastIndexOf('me');
+  const shown = history ? msgs : msgs.slice(Math.max(0, lastAsk));
 
-      <form className="chat-form" onSubmit={submit} role="search">
-        {drop && hits.length > 0 && (
-          <div className="chat-drop" role="listbox" id="chat-drop">
-            {hits.map((h, i) => (
-              <button key={h.id} type="button" role="option" aria-selected={i === hit} className={`chat-hit ${i === hit ? 'on' : ''}`} onMouseDown={(e) => e.preventDefault()} onClick={() => pickHit(h.id)}>
-                <span>{h.title}</span><span className="muted sm">{h.sub}</span>
-              </button>
-            ))}
+  const form = (
+    <form className="chat-form" onSubmit={submit} role="search">
+      {drop && hits.length > 0 && (
+        <div className="chat-drop" role="listbox" id="chat-drop">
+          {hits.map((h, i) => (
+            <button key={h.id} type="button" role="option" aria-selected={i === hit} className={`chat-hit ${i === hit ? 'on' : ''}`} onMouseDown={(e) => e.preventDefault()} onClick={() => pickHit(h.id)}>
+              <span>{h.title}</span><span className="muted sm">{h.sub}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {asked > 0 && (
+        <button type="button" className="chat-hist" aria-expanded={card && history} title={card && history ? '이번 답만 보기' : '지난 대화 펼치기'} onClick={() => { setHistory(!(card && history)); setCard(true); }}>대화 {count(asked)} {card && history ? '▾' : '▴'}</button>
+      )}
+      <input
+        ref={input}
+        className="chat-input"
+        value={text}
+        placeholder={sel ? `「${sel.title}」에 이어 묻기. 예: 통제 공백` : '질문을 입력하세요. 예: 외부 모델을 쓰는 에이전트 중 위험도 평가가 없는 에이전트는?'}
+        aria-label="온톨로지 관제 질문"
+        role="combobox"
+        aria-expanded={drop && hits.length > 0}
+        aria-controls="chat-drop"
+        autoComplete="off"
+        onChange={(e) => { setText(e.target.value); setDrop(true); setHit(-1); }}
+        onBlur={() => setDrop(false)}
+        onKeyDown={onKey}
+      />
+      <button type="submit" className="chat-arrow" disabled={!text.trim()} aria-label="보내기" title="보내기"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+    </form>
+  );
+  const showCard = card && (msgs.length > 0 || !!sel);
+  return (
+    <div className="chat dock">
+      {showCard && (
+        <div className="chat-card" role="region" aria-label="온톨로지 관제 답">
+          <div className="chat-head">
+            <b><span className="chat-card-dot" aria-hidden="true" />{focused && active !== null ? '그래프에 표시한 답' : '온톨로지 관제'}</b>
+            <span className="chat-head-acts">
+              {msgs.length > 0 && <button type="button" className="btn-text sm" onClick={clearAll}>대화 지우기</button>}
+              <button type="button" className="icon-btn" aria-label="답 카드 닫기" title="닫기(지난 대화는 아래 「대화」 에서 다시 엽니다)" onClick={() => setCard(false)}>×</button>
+            </span>
+          </div>
+          {msgs.length > 0 && <div className="chat-log" ref={log} aria-live="polite">{shown.map(renderMsg)}</div>}
+          {pick}
+        </div>
+      )}
+      <div className="chat-bar">
+        {msgs.length === 0 && !sel && (
+          <div className="chat-intro">
+            <p>무엇을 찾을까요? 이름이나 관리 질문을 입력하면 답을 그래프에서 보여 드립니다.</p>
+            <div className="chat-chips">
+              {samples.map((x) => <button key={x} type="button" className="chat-chip" onClick={() => run(x)}>{x}</button>)}
+            </div>
           </div>
         )}
-        <input
-          ref={input}
-          className="chat-input"
-          value={text}
-          placeholder={sel ? `「${sel.title}」에 이어 묻기. 예: 통제 공백` : '질문을 입력하세요. 예: 외부 모델을 쓰는 에이전트 중 위험도 평가가 없는 에이전트는?'}
-          aria-label="온톨로지 관제 질문"
-          role="combobox"
-          aria-expanded={drop && hits.length > 0}
-          aria-controls="chat-drop"
-          autoComplete="off"
-          onChange={(e) => { setText(e.target.value); setDrop(true); setHit(-1); }}
-          onBlur={() => setDrop(false)}
-          onKeyDown={onKey}
-        />
-        <button type="submit" className="btn primary chat-send" disabled={!text.trim()}>보내기</button>
-      </form>
+        {form}
+      </div>
     </div>
   );
 }

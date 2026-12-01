@@ -17,6 +17,8 @@ export interface OrbitProps {
   onSelect: (id: string | null) => void;
   /** 방금 동기화로 추가 · 변경된 항목(잠시 빛나게). at 은 performance.now() 기준 */
   flash?: { ids: Set<string>; at: number } | null;
+  /** 대화 답의 근거 항목: 차례대로 1 · 2 … 번호를 찍는다(답 카드의 번호와 같다) */
+  marks?: string[] | null;
 }
 
 type P3 = [number, number, number];
@@ -24,6 +26,8 @@ type P3 = [number, number, number];
 const FLASH_MS = 9000;
 const FLASH = '#7cf0c0';
 const FOCUS_EDGE_MAX = 80;
+// 답의 근거 번호 색(답 카드의 번호와 같은 색)
+const MARK = '#fbbf24';
 
 // 어두운 배경에서 읽히는 그룹 색(화면 다른 곳의 그룹 색을 밝게 한 값)
 const COLOR: Record<Group, string> = { subject: '#a78bfa', agent: '#60a5fa', means: '#2dd4bf', asset: '#fbbf24', control: '#fb7185', evidence: '#a3b1c6', infra: '#34d399' };
@@ -99,7 +103,7 @@ function glow(color: string): HTMLCanvasElement {
 // hist: 쌓이는 기록(스키마 history: 활동 기록). 평소에는 그리지 않고 강조 범위(고른 항목 · 이웃 · 대화의 답)에 들 때만 그린다
 interface Body { n: VNode; ring: number; a: number; r: number; y: number; base: P3; size: number; hist: boolean }
 
-export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, onSelect, flash = null }: OrbitProps) {
+export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, onSelect, flash = null, marks = null }: OrbitProps) {
   // 시점 · 확대 · 공전 위치: 새 데이터로 장면을 다시 만들어도 이어 간다(처음 한 번만 멀리서 다가온다)
   const view = useRef({ cam: { yaw: 0.6, pitch: 0.46, zoom: 0.45 }, userZoom: 1, t: 0 });
   const wrap = useRef<HTMLDivElement>(null);
@@ -118,8 +122,8 @@ export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, 
       return joined ? [...t, selected].slice(-6) : [selected];
     });
   }, [selected, links]);
-  const live = useRef({ selected, focus, focusLinks, playing, flash });
-  live.current = { selected, focus, focusLinks, playing, flash };
+  const live = useRef({ selected, focus, focusLinks, playing, flash, marks });
+  live.current = { selected, focus, focusLinks, playing, flash, marks };
 
   // 자리: 통제는 핵의 구면, 나머지는 그룹별 궤도 띠. 같은 타입끼리 이웃하게 정렬한다
   const scene = useMemo(() => {
@@ -220,7 +224,7 @@ export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, 
       const dt = Math.min(80, now - last);
       last = now;
       tick += 1;
-      const { selected: sel, focus: fc, focusLinks: fl, playing: play, flash: fx } = live.current;
+      const { selected: sel, focus: fc, focusLinks: fl, playing: play, flash: fx, marks: mk } = live.current;
       const flashing = !!fx && now - fx.at < FLASH_MS;
       const selIdx = sel ? scene.index.get(sel) ?? -1 : -1;
       // 일시 정지 중에는 바뀐 것이 없으면 다시 그리지 않는다
@@ -486,6 +490,25 @@ export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, 
       } else if (flashing && now - fx!.at < FLASH_MS * 0.6) {
         // 방금 바뀐 항목의 이름(몇 개만)
         [...fx!.ids].map((id) => scene.index.get(id)).filter((i): i is number => i !== undefined).slice(0, 6).forEach((i) => tag(i, false));
+      }
+      // 답의 근거 항목 번호(답 카드의 1 · 2 와 같다): 노란 고리와 번호 원
+      if (fc && mk?.length) {
+        ctx.font = `700 11px ${FONT}`;
+        ctx.textAlign = 'center';
+        mk.forEach((id, k) => {
+          const i = scene.index.get(id);
+          if (i === undefined || !drawn[i]) return;
+          const r = Math.max(8, scene.bodies[i].size * sk[i] * 2.6);
+          ctx.strokeStyle = MARK;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.arc(sx[i], sy[i], r, 0, Math.PI * 2); ctx.stroke();
+          const bx = sx[i] + r * 0.72 + 4, by = sy[i] - r * 0.72 - 4;
+          ctx.fillStyle = MARK;
+          ctx.beginPath(); ctx.arc(bx, by, 8.5, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#0b1020';
+          ctx.fillText(String(k + 1), bx, by + 0.5);
+        });
+        ctx.textAlign = 'start';
       }
     };
     raf = requestAnimationFrame(frame);

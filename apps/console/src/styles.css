@@ -597,8 +597,6 @@ textarea.prop-input { width: 100%; resize: vertical; line-height: 1.5; display: 
 /* 그래프 오른쪽 위: 보기 · 전체 화면. 대화창을 접으면 오른쪽에 펼치기 손잡이 */
 .ctl-view { display: flex; gap: 6px; }
 .ctl-full-btn[aria-pressed='true'] { background: rgba(76, 110, 245, 0.85); border-color: rgba(145, 167, 255, 0.6); color: #fff; }
-.ctl-rail { flex: none; width: 34px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 14px; border: 0; border-left: 1px solid var(--gray-200); background: #fff; color: var(--gray-600); cursor: pointer; font: inherit; font-size: 12.5px; }
-.ctl-rail span { writing-mode: vertical-rl; letter-spacing: 2px; }
 .ctl-rail:hover { background: var(--gray-50); color: #3b5bdb; }
 .ctl-side[hidden] { display: none; }
 .ctl-full-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; padding: 0; }

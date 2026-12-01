@@ -37,7 +37,6 @@
 .chat-form { position: relative; display: flex; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--gray-100); }
 .chat-input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; font: inherit; font-size: 13.5px; border: 1px solid var(--gray-300); border-radius: 10px; background: #fff; color: var(--gray-800); }
 .chat-input:focus { outline: 2px solid #91a7ff; outline-offset: -1px; border-color: transparent; }
-.chat-send { flex: none; height: 38px; border-radius: 10px; }
 .chat-drop { position: absolute; left: 16px; right: 16px; bottom: calc(100% - 6px); z-index: 40; background: #fff; border: 1px solid var(--gray-200); border-radius: 10px; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14); padding: 4px; }
 .chat-hit { display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .chat-hit:hover, .chat-hit.on { background: #eef2ff; }
@@ -50,7 +49,6 @@
 body.resizing { cursor: col-resize; user-select: none; }
 body.resizing canvas { pointer-events: none; }
 .chat-head-acts { display: inline-flex; align-items: center; gap: 6px; }
-.chat-fold { font-size: 16px; line-height: 1; }
 /* 대화 안의 조치 단추 */
 .chat-ops { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chat-ops-head { flex-basis: 100%; margin-top: 2px; font-size: 11px; font-weight: 700; color: var(--gray-500); }
@@ -132,3 +130,57 @@ a.ms-route { color: #3b5bdb; }
 .chat-proposal-done { font-size: 12px; color: var(--gray-500); margin-top: 4px; }
 .chat-proposal-hint { font-size: 12px; color: var(--gray-500); margin-top: 6px; }
 .chat-cta { margin-top: 6px; border: 1px solid #3b5bdb; color: #3b5bdb; background: #eef2ff; border-radius: 999px; padding: 3px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
+
+/* 그래프 위 대화(dock): 아래 입력 막대와 오른쪽 위 답 카드. 그래프는 전체 폭 */
+.chat.dock { position: absolute; inset: 0; z-index: 45; display: block; height: auto; background: transparent; pointer-events: none; }
+.chat.dock > * { pointer-events: auto; }
+.chat-card { position: absolute; top: 52px; right: 16px; width: min(400px, calc(100% - 32px)); max-height: calc(100% - 52px - 96px); display: flex; flex-direction: column; background: rgba(9, 14, 32, 0.94); color: #e6e9f2; border: 1px solid rgba(125, 156, 255, 0.28); border-radius: 12px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45); overflow: hidden; }
+.chat-card .chat-head { border-bottom-color: rgba(255, 255, 255, 0.08); color: #e6e9f2; font-size: 13px; }
+.chat-card-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #7d9cff; margin-right: 8px; vertical-align: middle; }
+.chat-card .chat-log { flex: 1 1 auto; padding: 12px 14px 10px; }
+.chat-card .chat-text { color: #e6e9f2; }
+.chat-card .msg.me { background: rgba(255, 255, 255, 0.08); }
+.chat-card .msg.me .chat-text { color: #c9d1e6; }
+.chat-card .msg.bot.active { border-left-color: #7d9cff; }
+.chat-card .msg.bot.reshow:hover { border-left-color: #4c5f9e; }
+.chat-card .chat-name, .chat-card .chat-pick-name { color: #f1f4fb; }
+.chat-card .chat-sub, .chat-card .chat-list-cap, .chat-card .chat-found-head, .chat-card .chat-proposals-head, .chat-card .chat-proposal-why, .chat-card .chat-proposal-done, .chat-card .chat-proposal-hint, .chat-card .chat-ops-head, .chat-card .chat-pick-type, .chat-card .chat-pick-sub, .chat-card .muted { color: #9aa4bd; }
+.chat-card .chat-row:hover:not(:disabled), .chat-card .chat-row.on { background: rgba(125, 156, 255, 0.16); }
+.chat-card .bad-text { color: #ff8a8a; }
+.chat-card .chat-found-item { background: rgba(251, 191, 36, 0.1); border-color: rgba(251, 191, 36, 0.45); color: #f8e2a0; display: inline-flex; align-items: center; }
+.chat-num { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; border-radius: 50%; background: #fbbf24; color: #0b1020; font-size: 10.5px; font-weight: 700; margin-right: 6px; }
+.chat-card .btn-text, .chat-card .chat-extra summary, .chat-card .chat-example, .chat-card .chat-proposal-vals { color: #9fb4ff; }
+.chat-card .icon-btn { color: #c9d1e6; }
+.chat-card .chat-op { background: rgba(125, 156, 255, 0.12); border-color: rgba(125, 156, 255, 0.45); color: #c9d6ff; }
+.chat-card .chat-op:hover:not(:disabled) { background: rgba(125, 156, 255, 0.22); }
+.chat-card .chat-op:disabled { background: transparent; color: #6b7490; border-color: rgba(255, 255, 255, 0.1); }
+.chat-card .chat-cta { background: rgba(125, 156, 255, 0.14); border-color: #7d9cff; color: #c9d6ff; }
+.chat-card .chat-proposal, .chat-card .chat-decide { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.12); }
+.chat-card .chat-pick { background: rgba(255, 255, 255, 0.04); border-top-color: rgba(255, 255, 255, 0.1); }
+.chat-card .chat-follow { background: transparent; border-color: rgba(255, 255, 255, 0.18); color: #d5dbea; }
+.chat-card .chat-follow:hover { border-color: #7d9cff; color: #c9d6ff; }
+.chat-card .chat-follow.gap { color: #ff9b9b; }
+.chat-card .chat-follow.act { color: #c9d6ff; border-color: rgba(125, 156, 255, 0.5); }
+.chat-card .chat-decide-state { color: #6fd08f; }
+.chat-card .chat-decide-state.wait { color: #ffc078; }
+/* 아래 입력 막대: 처음에는 예시 질문 칩, 대화가 생기면 「대화 N」 칩(지난 대화 펼치기). 보내기는 둥근 화살표 */
+.chat-bar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(720px, calc(100% - 32px)); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.chat-intro { text-align: center; }
+.chat-intro p { margin: 0 0 8px; font-size: 12.5px; color: #c3cbe0; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+.chat-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.chat-chip { border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(9, 14, 32, 0.78); color: #e6e9f2; border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.chat-chip:hover { border-color: #7d9cff; }
+.chat-bar .chat-form { width: 100%; align-items: center; gap: 8px; padding: 7px 7px 7px 10px; border: 1px solid rgba(125, 156, 255, 0.4); border-radius: 14px; background: rgba(9, 14, 32, 0.92); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+.chat-bar .chat-input { background: transparent; border: 0; color: #e6e9f2; height: 36px; padding: 0 6px; }
+.chat-bar .chat-input::placeholder { color: #8f99b3; }
+.chat-bar .chat-input:focus { outline: none; }
+.chat-hist { flex: none; height: 28px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); color: #e6e9f2; border-radius: 8px; padding: 0 10px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.chat-hist:hover { border-color: #7d9cff; }
+.chat-arrow { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; display: inline-flex; align-items: center; justify-content: center; background: #305eeb; color: #fff; cursor: pointer; box-shadow: 0 0 0 4px rgba(48, 94, 235, 0.25); }
+.chat-arrow:disabled { background: rgba(255, 255, 255, 0.12); color: rgba(255, 255, 255, 0.45); box-shadow: none; cursor: default; }
+.chat-arrow:not(:disabled):hover { background: #2a52d4; }
+.chat-bar .chat-drop { left: 0; right: 0; bottom: calc(100% + 6px); }
+/* 관리 화면 창: 아래 입력 막대 위, 답 카드가 열려 있으면 그 왼쪽(입력 막대 · 답 카드는 가리지 않고 어둡게 하지도 않는다) */
+.graph-wrap .ms-wrap { bottom: 84px; }
+.graph-wrap:has(.chat-card) .ms-wrap { right: calc(min(400px, 100% - 32px) + 28px); }
+@media (max-width: 900px) { .graph-wrap:has(.chat-card) .ms-wrap { right: 0; } .chat-card { max-height: 42%; } }

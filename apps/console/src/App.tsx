@@ -31,12 +31,12 @@ const PAGES: [Page, string][] = [
   ['infra', '인프라'],
   ['matrix', '통제 매트릭스'],
   ['setup', '체계 수립'],
-  ['flow', 'Geny 동작'],
+  ['flow', 'Agent 동작'],
   ['tasks', '제품 과제'],
   ['schema', '스키마'],
   ['data', '데이터'],
 ];
-// 관제(그래프 + 대화창)가 첫 화면이고, 나머지 화면은 머리 줄의 「화면」 메뉴에서 연다. 앞쪽은 관리 작업, 뒤쪽은 참고
+// 관제(그래프 + 대화)가 첫 화면이고, 나머지는 머리 줄의 「요소」 메뉴에서 연다(왼쪽 관리 탭의 「화면」 과 헷갈리지 않게). 앞쪽은 관리 작업, 뒤쪽은 참고
 const MANAGE: Page[] = ['overview', 'desk', 'resources', 'infra', 'matrix', 'setup'];
 const REFER: Page[] = ['flow', 'tasks', 'schema', 'data'];
 const NAV_KEY = 'aegis-nav-open';
@@ -288,11 +288,11 @@ function AppInner() {
         <header className="top">
           <div className="top-title mg-top-title">
             <h1><button type="button" className="top-home" title="관제 그래프로" onClick={() => { setFull(false); setMapView('universe'); go('map'); setSelected(null); }}>XGEN Aegis</button></h1>
-            <nav className="top-nav" aria-label="화면">
+            <nav className="top-nav" aria-label="요소">
               <button type="button" className={page === 'map' ? 'on' : ''} onClick={() => go('map')}>관제</button>
               <div className="top-more" onMouseLeave={() => setNavMenu(false)}>
                 <button type="button" className={page !== 'map' ? 'on' : ''} aria-haspopup="menu" aria-expanded={navMenu} onClick={() => setNavMenu(!navMenu)}>
-                  {page !== 'map' ? PAGES.find(([k]) => k === page)?.[1] : '화면'} ▾
+                  {page !== 'map' ? PAGES.find(([k]) => k === page)?.[1] : '요소'} ▾
                 </button>
                 {navMenu && (
                   <div className="top-menu" role="menu">
