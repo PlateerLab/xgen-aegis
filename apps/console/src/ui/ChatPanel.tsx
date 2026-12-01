@@ -53,19 +53,28 @@ interface Omni { answer: string; items: OmniItem[]; focus: string[]; relations: 
 /** GPT 가 제안한 조치. values 는 말에서 읽은 입력 값(있으면 대화에서 바로 적용한다) */
 type Proposal = { target: string; op: string; label: string; reason: string; values?: Values };
 interface Gpt { answer: string; found?: string[]; items: OmniItem[]; list?: OmniItem[]; focus: string[]; named: string[]; proposals: Proposal[]; tools: string[]; model: string; took: number }
-/** GPT 도구 호출: 질문 · 고른 항목 · 최근 대화 · 화면 규칙 계산을 넘긴다. */
-async function gptAsk(body: Record<string, unknown>): Promise<Gpt | null> {
+/** 대화 서버가 질문 하나에 쓰는 시간 상한은 45초다(aegis_agent BUDGET_S). 화면은 그보다 넉넉히 기다린다 */
+const ASK_WAIT_MS = 60000;
+/** 서버 오류가 이보다 빨리 돌아왔으면 한 번 다시 묻는다(잠깐 실패. 다시 물어도 기다림 안에 든다) */
+const ASK_RETRY_MS = 15000;
+/** GPT 도구 호출: 질문 · 고른 항목 · 최근 대화 · 화면 규칙 계산을 넘긴다. 서버가 없으면 null, 답을 못 받으면 'failed' */
+async function gptAsk(body: Record<string, unknown>): Promise<Gpt | 'failed' | null> {
   if (!SEARCH_API) return null;
-  const ctl = new AbortController();
-  const t = window.setTimeout(() => ctl.abort(), 45000);
-  try {
-    const r = await fetch(`${SEARCH_API}/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
-    return r.ok ? ((await r.json()) as Gpt) : null;
-  } catch {
-    return null;
-  } finally {
-    window.clearTimeout(t);
+  for (let n = 0; n < 2; n++) {
+    const t0 = performance.now();
+    const ctl = new AbortController();
+    const t = window.setTimeout(() => ctl.abort(), ASK_WAIT_MS);
+    try {
+      const r = await fetch(`${SEARCH_API}/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
+      if (r.ok) return (await r.json()) as Gpt;
+      if (r.status < 500 || performance.now() - t0 > ASK_RETRY_MS) return 'failed';
+    } catch {
+      return 'failed';
+    } finally {
+      window.clearTimeout(t);
+    }
   }
+  return 'failed';
 }
 async function omnifuse(q: string): Promise<Omni | null> {
   if (!SEARCH_API) return null;
@@ -109,6 +118,8 @@ const LIST = 6;
 const HITS = 5;
 const SEV: Record<Finding['severity'], number> = { high: 0, mid: 1, low: 2 };
 const NOT_READ = '질문에서 항목 이름이나 종류를 찾지 못했습니다. 이름이나 종류(에이전트, 사용자, 모델, 서버, 워크로드 등)를 넣어 다시 물어 주세요.';
+// 대화 모델의 답을 받지 못한 경우: 질문을 못 읽은 것이 아니다
+const LATE = '대화 모델의 답을 받지 못했습니다(늦거나 잠깐 끊김). 같은 질문을 다시 보내 주세요. 항목 이름이나 종류를 넣어 물으면 화면에서 바로 계산해 답합니다.';
 // 종류를 부르는 말(스키마의 종류 이름 · 별칭) → 종류 id: 「그 사람」 · 「그 에이전트」는 앞 대화의 그 종류 항목, 종류 말 하나만 물으면 고른 항목에 이어 묻는다
 const TYPE_WORD = new Map<string, string>();
 OBJECT_TYPES.forEach((t) => [t.label, ...(TYPE_ALIASES[t.id] ?? [])].forEach((x) => { if (x.length >= 2 && !TYPE_WORD.has(x)) TYPE_WORD.set(x, t.id); }));
@@ -471,7 +482,9 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       // 질문이 통제 공백 제목을 그대로 담으면(「조치하기」 · 공백 이름으로 묻기) 제목 속 낱말을 종류로 읽은 계산은 쓰지 않는다
       const namesGap = findings.some((f) => f.title.length >= 6 && resolved.includes(f.title));
       const rule = a && !a.generic && !namesGap ? a : null;
-      const g = await gptAsk({ q: resolved, selected: sel?.id ?? null, history, local: rule?.text ?? null, local_ids: rule ? rule.rows.map((r) => r.id).slice(0, 60) : [] });
+      const reply = await gptAsk({ q: resolved, selected: sel?.id ?? null, history, local: rule?.text ?? null, local_ids: rule ? rule.rows.map((r) => r.id).slice(0, 60) : [] });
+      const g = reply === 'failed' ? null : reply;
+      const late = reply === 'failed';
       // GPT 빈 답은 「화면 규칙 계산이 답을 다 했다」는 뜻이다
       if (g && (g.answer || rule)) {
         // 답 목록은 질문에 맞는 것만: 화면 규칙이 계산한 목록이 있으면 그것(정확), 없으면 GPT 가 가져온 목록(연결 따라가기 · 조건 검색 · 통제 공백), 그것도 없으면 답이 이름을 부른 항목
@@ -500,11 +513,12 @@ ${more}` : rule.text) : g.answer;
       }
       const o = await omnifuse(resolved);
       const engine = o ? `대화 모델 응답 없음 · 옴니퓨즈 ${o.version} · 근거 ${o.items.length} · ${o.took}ms` : '검색 서버에 닿지 않아 화면 규칙으로 답했습니다';
+      // 대화 모델 없이 답할 때: 통제 공백 제목을 담은 질문(「조치하기」 · 공백 이름으로 묻기)은 제목 속 낱말을 종류로 읽은 화면 규칙 계산을 쓰지 않는다
       // omnifuse 근거 → 답 목록 줄 · 통제 공백(그래프에 있는 항목만)
       const oRows: AnswerRow[] = (o?.items ?? []).filter((it) => !it.gap && w.has(it.id)).map((it) => ({ id: it.id, path: [], facts: it.line ? [{ text: it.line }] : [] }));
       const oGaps = (o?.items ?? []).filter((it) => it.gap).map((it) => findings.find((f) => `gap:${f.id}` === it.id)).filter((f): f is Finding => !!f);
       // 화면 규칙이 이름 · 종류만 읽은 일반 답인데 omnifuse 가 이름 · 통제 공백을 짚었으면 omnifuse 답이 맞다
-      if (a && !(a.generic && o && (oGaps.length || (o.exact ?? []).length))) {
+      if (a && !namesGap && !(a.generic && o && (oGaps.length || (o.exact ?? []).length))) {
         // 조건 · 개수를 화면 규칙이 정확히 계산한 질문: 그 계산을 답으로, omnifuse 가 함께 찾은 근거는 덧붙인다
         const have = new Set(a.rows.map((r) => r.id));
         const links = a.findings?.flatMap((f) => f.affected.map((x) => `gap:${f.id}:${x}`)) ?? [];
@@ -521,7 +535,7 @@ ${more}` : rule.text) : g.answer;
         onSelect(first.id);
         return { text: `「${first.title}」(${first.sub})로 이동했습니다.`, engine };
       }
-      return { text: NOT_READ, examples: samples, engine };
+      return { text: late ? LATE : NOT_READ, examples: samples, engine };
     });
   };
 
