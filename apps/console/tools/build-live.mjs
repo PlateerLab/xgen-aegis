@@ -432,7 +432,9 @@ function screenMenus(screens) {
       return out(fx);
     }
     if (pool && pool.length <= 500) why.push(`이 원본의 줄 ${pool.length}`);
-    const rowsFx = pool && pool.length <= 500 ? { rows: pool.map((o) => o.id) } : {};
+    // 쓰는 줄: 종류에 키 속성이 있으면 키(설치가 바뀌어도 같은 줄을 가리킨다), 없으면 id
+    const keyed2 = S.OT[t]?.props.some((p) => p.key === 'key');
+    const rowsFx = pool && pool.length <= 500 ? (keyed2 ? { keys: pool.map((o) => String(o.props.key)) } : { rows: pool.map((o) => o.id) }) : {};
     const cands = writable(t, own.keys.length ? own.keys : Object.keys(propsBy));
     // 요소 이름이 선택지 이름이면 그 값으로(「회수」 → 상태 회수), 예/아니요 속성 이름이 들면 그 속성(「비활성화」 → 활성 끄기), 속성 이름이면 그 속성
     const byOption = cands.filter((p) => p.type === 'enum').flatMap((p) => Object.entries(p.options ?? {}).filter(([, l]) => flat(l) === flat(name)).map(([v]) => [p, v]));
