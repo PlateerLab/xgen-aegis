@@ -141,7 +141,7 @@ export function ManageScreen({ ont, req, onClose, onSelect, onDetail, onDone }: 
                 <button type="button" className="btn small" onClick={() => { setGone((g) => new Set([...g, p.key])); p.cancel(); }}>취소</button>
               </div>
             ))}
-            <div className="ms-prop-hint">대화창에 「적용해」 · 「취소」라고 말해도 됩니다.</div>
+            <div className="ms-prop-hint">아래 입력 막대에 「적용해」 · 「취소」라고 말해도 됩니다.</div>
           </div>
         )}
         <div className="ms-bar">

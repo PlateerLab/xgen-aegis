@@ -23,12 +23,12 @@ interface Props {
   ont: Ontology;
   selected: string | null;
   onSelect: (id: string | null) => void;
-  /** 개요 등에서 넘어온 통제 공백 질문(대화창에 넣고 비운다) */
+  /** 개요 등에서 넘어온 통제 공백 질문(대화에 넣고 비운다) */
   question: Category | 'all' | null;
   onQuestion: (q: Category | 'all' | null) => void;
   view: MapView;
   onView: (v: MapView) => void;
-  /** 왼쪽 메뉴에서 고른 관리 화면(대화창에 그 화면의 항목을 넣고 비운다) */
+  /** 왼쪽 메뉴에서 고른 관리 화면(대화에 그 화면의 항목을 넣고 비운다) */
   menuFocus?: { label: string; types: string[]; menu?: string; id?: number } | null;
   onMenuFocus?: (m: null) => void;
   root: string;
@@ -44,7 +44,7 @@ interface Props {
 
 const ALL_GROUPS: Group[] = ['subject', 'agent', 'means', 'asset', 'control', 'evidence', 'infra'];
 
-/** 관제: 그래프 하나와 오른쪽 대화창. 질문의 답을 그래프에서 강조하고, 고른 항목의 이어 묻기 · 조작 · 상세는 대화창에서 한다. */
+/** 관제: 전체 폭 그래프 하나와 그 위의 대화(아래 입력 막대 · 오른쪽 위 답 카드). 질문의 답을 그래프에서 강조하고, 고른 항목의 이어 묻기 · 조작은 답 카드에서, 상세는 오른쪽 구역에서 한다. */
 export function MapPage({ ont, selected, onSelect, question, onQuestion, view, onView, menuFocus, onMenuFocus, root, onRoot, hubFocus, onHubFocus, full = false, onFull, flash = null }: Props) {
   // 사람 목록: 좁은 화면(1360 미만)에서는 접어 두고 그림에 자리를 준다
   const [listOpen, setListOpen] = useState(() => window.innerWidth >= 1360);
@@ -218,7 +218,7 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
   const viewBox = (
     <div className={`ctl-view ${view !== 'universe' ? 'low' : orbit ? '' : 'low right'}`} ref={menuBox}>
       {onFull && (
-        <button type="button" className="ctl-view-btn ctl-full-btn" aria-pressed={full} aria-label={full ? '화면 줄이기' : '전체 화면'} title={full ? '화면 줄이기(Esc)' : '전체 화면: 그래프와 대화창만'} onClick={() => { setViewMenu(false); onFull(!full); }}>
+        <button type="button" className="ctl-view-btn ctl-full-btn" aria-pressed={full} aria-label={full ? '화면 줄이기' : '전체 화면'} title={full ? '화면 줄이기(Esc)' : '전체 화면: 그래프와 대화만'} onClick={() => { setViewMenu(false); onFull(!full); }}>
           {full ? <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4v3a2 2 0 0 1-2 2H4M15 4v3a2 2 0 0 0 2 2h3M15 20v-3a2 2 0 0 1 2-2h3M9 20v-3a2 2 0 0 0-2-2H4" /></svg> : <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3" /></svg>}
         </button>
       )}

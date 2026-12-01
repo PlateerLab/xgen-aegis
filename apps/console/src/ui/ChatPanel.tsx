@@ -19,7 +19,7 @@ export type ChatCommand =
   | { full: boolean }
   | { reset: true };
 
-/** 바깥(개요의 타일 · 메뉴)에서 대화창에 넣는 질문. answer 가 있으면 그 답을 그대로 쓴다. */
+/** 바깥(개요의 타일 · 메뉴)에서 대화에 넣는 질문. answer 가 있으면 그 답을 그대로 쓴다. */
 export interface ChatIntent { id: number; text: string; answer?: Answer }
 
 export interface ChatFocus { nodes: Set<string>; links: Set<string> | null; /** 답의 근거 항목(찾은 항목). 그래프에 1 · 2 … 번호로 찍는다 */ marks?: string[] }
