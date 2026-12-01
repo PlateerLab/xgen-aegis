@@ -5,9 +5,9 @@ import { evaluate, judge, type Finding, type Unjudged } from './model/rules';
 import { applyPatches, type CaseData, type Patch, World } from './model/world';
 import { expand, normalize, type ChangeSet, type PropEdit } from './model/manage';
 
-// 화면이 보는 데이터는 하나(XGEN 실데이터). 사이트가 열린 뒤에도 새 판으로 바뀐다(App.tsx 가 /data/live.json 을 다시 읽어 바꿔 끼움).
+// 화면이 보는 데이터는 하나(XGEN 실데이터). 사이트가 열린 뒤에도 새 판으로 바뀐다(App.tsx 가 새 판을 받아 cases/live 의 putLive 로 바꿔 끼움).
 // 통제 수준이 높은 설치(금융권 등)는 별도 데이터가 아니라 기준안의 강화 선택으로 다룬다.
-export const MODEL: { data: CaseData } = { data: LIVE };
+export const MODEL: { data: CaseData } = LIVE;
 
 /** 적용 상태: 기준안 위에 켠 강화 선택(option id)과 제품 보강 포함 여부. */
 export interface Applied {

@@ -13,8 +13,8 @@ import { SchemaPage } from './pages/SchemaPage';
 import { SetupPage } from './pages/SetupPage';
 import { TasksPage } from './pages/TasksPage';
 import { MODEL, buildOntology, levelName, useOntology, type Applied } from './useOntology';
-import { caseFromSnapshot, type LiveSnapshot } from './adapters/xgenAdmin';
-import { LIVE_SNAPSHOT } from './cases/live';
+import type { LiveSnapshot } from './adapters/xgenAdmin';
+import { LIVE, fetchLive, fetchLiveMeta, putLive } from './cases/live';
 import { LivePanel } from './ui/LivePanel';
 import { HelpButton } from './ui/Help';
 import { ChangeChip, ChangesPanel } from './ui/ManageKit';
@@ -74,7 +74,7 @@ function AppInner() {
   const initMap = init.p === 'map';
   const [page, setPage] = useState<Page>(init.p);
   const [applied, setApplied] = useState<Applied | null>(null);
-  const [live, setLive] = useState<LiveSnapshot>(LIVE_SNAPSHOT);
+  const [live, setLive] = useState<LiveSnapshot>(LIVE.snap);
   const [liveVersion, setLiveVersion] = useState(0);
   const [liveNote, setLiveNote] = useState<string | null>(null);
   // 방금 동기화로 추가 · 변경된 항목(관제 그래프에서 잠시 빛나게)
@@ -137,30 +137,29 @@ function AppInner() {
     setMapView('universe');
     setPage('map');
   };
-  // 실시간 반영: 1분마다 /data/live.json 을 다시 읽고, 바뀐 판이면 그래프 · 규칙을 다시 돌린다(새로 고침 없이)
+  // 실시간 반영: 1분마다 작은 판 정보(data/live-meta.json)만 읽고, 판이 바뀌었으면 data/live.json 을 받아 그래프 · 규칙을 다시 돌린다(새로 고침 없이).
+  // 판 정보가 없는 사이트면 전체를 받아 비교한다. 탭이 가려져 있는 동안은 읽지 않고, 다시 보이면 바로 한 번 읽는다
   useEffect(() => {
     let stop = false;
+    const checked = (at?: string) => setLive((prev) => (prev.checkedAt === at ? prev : { ...prev, checkedAt: at }));
     const tick = async () => {
-      try {
-        const r = await fetch(`/data/live.json?t=${Date.now()}`, { cache: 'no-store' });
-        if (!r.ok) return;
-        const s = (await r.json()) as LiveSnapshot & { checkedAt?: string };
-        if (stop) return;
-        setLive((prev) => {
-          if (s.readAt === prev.readAt && (s as { checkedAt?: string }).checkedAt === (prev as { checkedAt?: string }).checkedAt) return prev;
-          if (s.readAt !== prev.readAt) {
-            MODEL.data = caseFromSnapshot(s);
-            setLiveVersion((v) => v + 1);
-            const c = s.changes[0];
-            if (c) { const parts = ([['추가', c.added.length], ['삭제', c.removed.length], ['변경', c.changed.length], ['공백 발생', c.opened.length], ['공백 해소', c.closed.length]] as const).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`); if (parts.length) setLiveNote(`새 데이터 · ${parts.join(' · ')}`); const ids = new Set([...c.added.map((x) => x.id), ...c.changed.map((x) => x.id)]); if (ids.size) setFlash({ ids, at: performance.now() }); }
-          }
-          return s;
-        });
-      } catch { /* 오프라인이면 다음 번에 */ }
+      if (document.hidden) return;
+      const m = await fetchLiveMeta();
+      if (stop) return;
+      if (m && m.readAt === LIVE.snap.readAt) return checked(m.checkedAt);
+      const s = await fetchLive();
+      if (stop || !s) return;
+      if (s.readAt === LIVE.snap.readAt) return checked(s.checkedAt);
+      putLive(s);
+      setLiveVersion((v) => v + 1);
+      setLive(s);
+      const c = s.changes[0];
+      if (c) { const parts = ([['추가', c.added.length], ['삭제', c.removed.length], ['변경', c.changed.length], ['공백 발생', c.opened.length], ['공백 해소', c.closed.length]] as const).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`); if (parts.length) setLiveNote(`새 데이터 · ${parts.join(' · ')}`); const ids = new Set([...c.added.map((x) => x.id), ...c.changed.map((x) => x.id)]); if (ids.size) setFlash({ ids, at: performance.now() }); }
     };
-    tick();
     const t = window.setInterval(tick, 60000);
-    return () => { stop = true; window.clearInterval(t); };
+    const onShow = () => { if (!document.hidden) void tick(); };
+    document.addEventListener('visibilitychange', onShow);
+    return () => { stop = true; window.clearInterval(t); document.removeEventListener('visibilitychange', onShow); };
   }, []);
   useEffect(() => { if (!liveNote) return; const t = window.setTimeout(() => setLiveNote(null), 8000); return () => window.clearTimeout(t); }, [liveNote]);
 
@@ -324,7 +323,7 @@ function AppInner() {
             {/* 설치를 아직 읽지 않았으면(설치 데이터 없음) 보이는 것은 예시 조직이다: 그 설치의 것처럼 보이지 않게 머리 줄에 적는다 */}
             {live.source === '예시'
               ? <span className="live-chip" title="설치 데이터가 없어 제품 예시를 보입니다">예시 데이터 · 설치를 읽지 않음</span>
-              : <button className="live-chip" onClick={() => { setLiveOpen(!liveOpen); setChangesOpen(false); }} title="변경 이력"><span className="live-dot" />동기화 {fmtTime((live as { checkedAt?: string }).checkedAt ?? live.readAt)}</button>}
+              : <button className="live-chip" onClick={() => { setLiveOpen(!liveOpen); setChangesOpen(false); }} title="변경 이력"><span className="live-dot" />동기화 {fmtTime(live.checkedAt ?? live.readAt)}</button>}
           </div>
         </header>
 

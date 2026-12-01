@@ -48,6 +48,9 @@ else from the file the install file points at. They are never printed or stored.
   the same cookies without opening any page. ArgoCD tokens are reused the same way.
 - GETs that write an audit row in XGEN on every read (DB management audit, batch and schedule lists) are never read.
 - Alerts that the collector account's own login sets off are left out of the graph.
+- Per-item details (agent definitions, role permissions, the agents of each model, approval form details) are read again
+  only when their list row's change marks (update time, counts) differ from the last read, and all of them once an hour.
+  `.live-raw/raw.json` `details.missed` counts details that had changed while their marks had not.
 - Activity is read from the admin dashboard's log feed one day at a time and kept in `.live-raw/raw.json` as a rolling
   30-day window: a past day is read once after it ends, today only for its new rows. The collector account's own logins,
   the alerts they set off and the errors its reads cause are left out. New activity changes the data but is not listed as
@@ -56,8 +59,8 @@ else from the file the install file points at. They are never printed or stored.
 ## Install folder
 
 `AEGIS_HOME` is the installation folder (default: this folder). It holds `install.json` (or set `AEGIS_INSTALL`),
-`.live-raw/` (what was read; private) and `public/data/live.json` (the published graph, names masked). None of it belongs
-in this repository.
+`.live-raw/` (what was read; private) and `public/data/` (the published graph `live.json`, names masked, and `live-meta.json`
+with its version times). None of it belongs in this repository.
 
 ```bash
 export AEGIS_HOME=/srv/aegis/my-install
@@ -66,8 +69,12 @@ python tools/sync-infra.py  $AEGIS_HOME/.live-raw --no-ssh   # infrastructure th
 node   tools/scan-screens.mjs <xgen-frontend repo> origin/<branch>  # screens and actions from the screen contracts
 python tools/scan-kinds.py   <xgen-workflow repo> origin/<branch> $AEGIS_HOME/.live-raw/kinds.json   # tool bundle definitions
 node   tools/build-live.mjs                                  # normalize, mask names, check, diff → public/data/live.json
-npm run build                                                # the console with that data (AEGIS_OUT for the output folder)
+npm run build                                                # the console (AEGIS_OUT for the output folder)
 ```
+
+The build holds no installation data: the console fetches `data/live.json` once when it opens, then reads only the small
+`data/live-meta.json` every minute (not while the tab is hidden) and fetches the graph again only when its version changed.
+Publishing new data is replacing those two files next to the build.
 
 Masking: people's names come from the installation's own user list (full names in any script, and for person accounts also
 their name words, account ids and mail names); words of the product's own vocabulary are not names. Customer names cannot
