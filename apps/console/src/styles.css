@@ -592,9 +592,9 @@ textarea.prop-input { width: 100%; resize: vertical; line-height: 1.5; display: 
 .top-menu button { text-align: left; color: var(--gray-700); }
 .top-menu button.on { color: var(--gray-900); font-weight: 700; background: var(--gray-50); }
 .top-right { display: flex; align-items: center; gap: 8px; }
-/* 대시보드: 왼쪽 대화(관제와 같은 대화 · 조치), 오른쪽 수치 · 표. 관리 화면 창 · 항목 상세는 오른쪽 구역 위에 뜬다 */
+/* 대시보드: 왼쪽 수치 · 표, 오른쪽 대화(관제와 같은 대화 · 조치). 관리 화면 창 · 항목 상세는 오른쪽 구역 위에 뜬다 */
 .dash-wrap { flex: 1; display: flex; min-width: 0; min-height: 0; height: 100%; }
-.dash-chat { flex: none; width: clamp(320px, 32vw, 440px); height: 100%; min-height: 0; border-right: 1px solid var(--gray-200); background: #fff; }
+.dash-chat { flex: none; width: clamp(320px, 32vw, 440px); height: 100%; min-height: 0; border-left: 1px solid var(--gray-200); background: #fff; }
 .dash-main { flex: 1; position: relative; display: flex; min-width: 0; min-height: 0; }
 .dash-main > .page { flex: 1; min-width: 0; overflow: auto; }
 .dash-main > .dash-side { position: absolute; top: 0; right: 0; bottom: 0; z-index: 41; width: min(460px, 92%); box-shadow: -12px 0 32px rgba(15, 23, 42, 0.14); }

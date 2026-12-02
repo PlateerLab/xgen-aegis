@@ -131,7 +131,7 @@ a.ms-route { color: #3b5bdb; }
 .chat-proposal-hint { font-size: 12px; color: var(--gray-500); margin-top: 6px; }
 .chat-cta { margin-top: 6px; border: 1px solid #3b5bdb; color: #3b5bdb; background: #eef2ff; border-radius: 999px; padding: 3px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
 
-/* 옆에 붙은 대화(side, 대시보드 왼쪽): 대시보드와 같은 흰 톤. 답 영역은 chat-pane 이라 그래프 위 답 카드(chat-card)의 어두운 색을 받지 않는다.
+/* 옆에 붙은 대화(side, 대시보드 오른쪽): 대시보드와 같은 흰 톤. 답 영역은 chat-pane 이라 그래프 위 답 카드(chat-card)의 어두운 색을 받지 않는다.
    입력 막대 · 예시 칩 · 대화 단추만 흰 톤으로 덮는다(그래프 위 대화는 그대로) */
 .chat.side { position: relative; height: 100%; display: flex; flex-direction: column; background: #fff; }
 .chat-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }

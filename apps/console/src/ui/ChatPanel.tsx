@@ -104,7 +104,7 @@ interface Props {
   onScreen: (r: ScreenOpen) => void;
   /** 관리 화면 모달에서 끝난 조작(결과를 대화에 잇는다) */
   opDone: { id: number; r: RunResult } | null;
-  /** 옆에 붙은 대화(대시보드 왼쪽): 그래프가 없어 답은 이 창과 관리 화면 창에 보인다 */
+  /** 옆에 붙은 대화(대시보드 오른쪽): 그래프가 없어 답은 이 창과 관리 화면 창에 보인다 */
   side?: boolean;
 }
 

@@ -75,7 +75,7 @@ fact evidence, rules not judged, and what to change for each gap. Python depende
   through their screen or a setting in scope, items that belong to one person or agent only when that owner is in scope),
   what its agents use, and the gaps on those items as judged on the whole install. The chat sends that scope and the
   search server answers from those items only.
-- **Dashboard with the chat**: the dashboard has the console chat on its left, the same conversation as on the graph, with
+- **Dashboard with the chat**: the dashboard has the console chat on its right, the same conversation as on the graph, with
   the same actions: the result window, proposals to apply, management screens and their operations, approvals and the item
   detail. Gap and approval tiles ask the chat.
 - A rule that looks up a setting or approval action this install does not have, and so finds nothing, is reported as

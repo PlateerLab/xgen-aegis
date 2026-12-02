@@ -13,7 +13,7 @@ import { Panel } from '../ui/Panel';
 // 대시보드: 설치 한 벌을 숫자와 표로 본다(그래프가 첫 화면이 아닌 설치의 첫 화면, 설치 파일 console.home).
 // 역할을 고르면 그 역할의 층(보는 메뉴 · 바꾸는 통제 · 감독 범위의 사람과 에이전트 · 허용된 도구 · 모델 · 데이터)만 센다.
 // 같은 역할 고르기가 관제 그래프에서도 그 층만 드러낸다(onLens)
-// 왼쪽은 관제와 같은 대화(같은 대화 기록): 답의 결과 창 · 제안 적용 · 관리 화면 조작 · 결재 · 항목 상세 조작을 대시보드에서 한다
+// 오른쪽은 관제와 같은 대화(같은 대화 기록): 답의 결과 창 · 제안 적용 · 관리 화면 조작 · 결재 · 항목 상세 조작을 대시보드에서 한다
 
 interface Props {
   ont: Ontology;
@@ -77,9 +77,6 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
 
   return (
     <div className="dash-wrap">
-      <aside className="dash-chat" aria-label="대화">
-        <ChatPanel side ont={view} selected={realSel} onSelect={(id) => onSelect(id)} onFocus={() => undefined} focused={false} onCommand={() => onGo('map')} intent={intent} onScreen={openScreen} opDone={opDone} />
-      </aside>
       <div className="dash-main">
     <div className="page dash">
       <div className="dash-head">
@@ -248,6 +245,9 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
           </aside>
         )}
       </div>
+      <aside className="dash-chat" aria-label="대화">
+        <ChatPanel side ont={view} selected={realSel} onSelect={(id) => onSelect(id)} onFocus={() => undefined} focused={false} onCommand={() => onGo('map')} intent={intent} onScreen={openScreen} opDone={opDone} />
+      </aside>
     </div>
   );
 }
