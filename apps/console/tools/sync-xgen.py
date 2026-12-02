@@ -477,6 +477,9 @@ with sync_playwright() as p:
         if KIND != "browser-form":
             return
         got = {}
+        # 죽은 세션의 쿠키를 든 채 로그인 화면에 가면 프론트가 로그인된 줄 알고 다른 화면(SSO 등)으로 보낸다.
+        # 이 수집기 브라우저의 쿠키만 비운다(제품의 로그아웃 API 는 부르지 않는다)
+        ctx.clear_cookies()
         pg = ctx.new_page()
         pg.set_default_timeout(30000)
 
@@ -501,7 +504,8 @@ with sync_playwright() as p:
                 got["token"] = got["token"].strip('"')
         pg.close()
         ctx.storage_state(path=str(SESSION))
-        bearer = got.get("token") or bearer
+        # 새 로그인의 토큰만 쓴다(앞 토큰은 거부된 것이다). 못 잡으면 쿠키로 읽는다
+        bearer = got.get("token")
         if bearer:
             BEARER_FILE.write_text(json.dumps({"token": bearer}), encoding="utf-8")
         logged_in_at = install.stamp(INSTALL)
