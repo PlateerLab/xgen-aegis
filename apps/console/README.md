@@ -47,6 +47,11 @@ fact evidence, rules not judged, and what to change for each gap. Python depende
   install serves (`tools/scan-served.py` reads the API paths in the login page's shared bundle, without logging in, and the
   frontend branch whose code calls them best is the default for the other repos); else unknown, and nothing is filled in
   with develop. When the images name one branch and the served bundle fits another, the report says so.
+- **Deployed code**: facts, screens, tool bundle definitions and error sources are read at the commit the install runs,
+  not at the branch tip. Tags like `latest` do not name a commit, so the branch step keeps an upper bound per repo: the
+  earliest start of the pods running that repo's image, and for the front end the time a new served bundle was first seen
+  when that came after the last infrastructure read. The last first-parent commit before it is read
+  (`branches.deployed_ref`); without a bound the tip is read. Commits merged but not yet deployed do not move anything.
 - **Screens, menus, permissions, actions** come from the screen contracts and permission taxonomy of the frontend branch
   the install runs. A branch without contract files (site branches cut before the contracts) gets the same shape from its
   code: API functions (`client.get('/api/…')`, path constants resolved), the admin feature modules' sidebar items with their
