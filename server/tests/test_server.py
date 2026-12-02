@@ -13,6 +13,8 @@ from xgen_aegis_server import agent as G
 from xgen_aegis_server import index as A
 
 GRAPH = Path(__file__).parent / "fixtures" / "example-graph.json"
+CORE = Path(__file__).parent / "fixtures" / "core-graph.json"
+SITE_KEY = "k" * 32
 RAW = json.loads(GRAPH.read_text(encoding="utf-8"))
 
 
@@ -107,6 +109,7 @@ def server(monkeypatch):
     monkeypatch.setenv("AEGIS_LLM_URL", "http://llm.example/v1")
     monkeypatch.setenv("AEGIS_LLM_MODEL", "some-model")
     monkeypatch.delenv("AEGIS_LLM_KEY", raising=False)
+    monkeypatch.setenv("AEGIS_SITES", json.dumps({"other": {"graph": str(CORE), "key": SITE_KEY}}))
     importlib.reload(G)
     from xgen_aegis_server import http as H
     H = importlib.reload(H)
@@ -116,8 +119,9 @@ def server(monkeypatch):
     srv.shutdown()
 
 
-def call(url, body=None, origin=None):
-    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), headers={"Content-Type": "application/json", **({"Origin": origin} if origin else {})})
+def call(url, body=None, origin=None, headers=None):
+    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", **({"Origin": origin} if origin else {}), **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.status, dict(r.headers), json.loads(r.read())
@@ -140,6 +144,23 @@ def test_http_health_search_and_ask_without_a_key(server):
     assert st == 503 and r["missing"] == ["AEGIS_LLM_KEY"]
     st, _, _ = call(server + "/search", {"q": ""})
     assert st == 400
+
+
+def test_another_site_gets_its_own_graph_only_with_its_key(server):
+    core = json.loads(CORE.read_text(encoding="utf-8"))
+    site = {"X-Aegis-Site": "other", "X-Aegis-Key": SITE_KEY}
+    st, _, h = call(server + "/health", headers=site)
+    assert st == 200 and h["items"] == len(core["nodes"]) + len(core["gaps"])
+    st, _, r = call(server + "/search", {"q": "Report writer tools"}, headers=site)
+    assert st == 200 and r["exact"] == ["agent:a1"]
+    # 같은 질문이라도 사이트 머리가 없으면 이 서버의 그래프로 답한다
+    st, _, r = call(server + "/search", {"q": "Report writer tools"})
+    assert st == 200 and "agent:a1" not in r["exact"]
+    # 열쇠가 틀리거나 없는 사이트는 그래프를 보지 못한다
+    for bad in ({"X-Aegis-Site": "other", "X-Aegis-Key": "x" * 32}, {"X-Aegis-Site": "other"}, {"X-Aegis-Site": "none", "X-Aegis-Key": SITE_KEY}):
+        assert call(server + "/health", headers=bad)[0] == 403
+        assert call(server + "/search", {"q": "Report writer tools"}, headers=bad)[0] == 403
+        assert call(server + "/ask", {"q": "Report writer tools"}, headers=bad)[0] == 403
 
 
 def test_reads_the_core_graph_too():

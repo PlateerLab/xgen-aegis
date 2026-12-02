@@ -485,17 +485,19 @@ SYSTEM = ("너는 AI 거버넌스 관제 도우미다. 주어진 근거(항목 �
           "근거에 없는 사실을 만들지 않는다. 항목 이름은 근거의 표기 그대로 쓴다. 통제 공백이 있으면 무엇을 고쳐야 하는지 한 줄 덧붙인다.")
 
 _lock = threading.Lock()
-_cache: Dict[str, Any] = {"idx": None, "mtime": None, "path": None}
+# 그래프 파일마다 색인 하나(한 서버를 여러 설치 사이트가 같이 쓴다). 파일이 바뀌면 그 파일 색인만 다시 만든다
+_cache: Dict[str, Any] = {}
 
 
 def index_from(path: str) -> AegisIndex:
     mt = os.path.getmtime(path)
     with _lock:
-        if _cache["idx"] is not None and _cache["mtime"] == mt and _cache["path"] == path:
-            return _cache["idx"]
+        hit = _cache.get(path)
+        if hit and hit[0] == mt:
+            return hit[1]
         with open(path, encoding="utf-8") as f:
             idx = AegisIndex(json.load(f))
-        _cache.update(idx=idx, mtime=mt, path=path)
+        _cache[path] = (mt, idx)
         return idx
 
 
