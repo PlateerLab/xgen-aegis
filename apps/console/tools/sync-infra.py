@@ -187,7 +187,7 @@ def ssh_connect(cred):
         route["why"] = "jump host rejected the login (1 attempt, not retried)"
         return None, None
     except Exception as e:  # noqa: BLE001
-        route["why"] = f"jump host not reachable or host key not accepted: {type(e).__name__}"
+        route["why"] = f"jump host not reachable or host key not accepted: {type(e).__name__} {str(e)[:100]}".strip()
         return None, None
     meta["commands"].append(f"ssh login {JUMP_IP}:{JUMP_PORT} -> ok")
     try:
@@ -205,7 +205,7 @@ def ssh_connect(cred):
         route["why"] = f"host {HOST_IP} rejected the login (1 attempt, not retried)"
         return jump, None
     except Exception as e:  # noqa: BLE001
-        route["why"] = f"host {HOST_IP} session failed or host key differs from known_hosts: {type(e).__name__}"
+        route["why"] = f"host {HOST_IP} session failed or host key differs from known_hosts: {type(e).__name__} {str(e)[:100]}".strip()
         return jump, None
     meta["commands"].append(f"ssh login {HOST_IP}:22 via jump -> ok")
     route["ok"] = True

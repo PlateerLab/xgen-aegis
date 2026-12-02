@@ -164,11 +164,19 @@ def fetch_repos():
 
 
 def sync_infra():
-    """인프라는 천천히 바뀐다: 1시간에 한 번만 다시 읽고, 읽지 못하면 앞 판(infra.json)을 그대로 쓴다."""
+    """인프라는 천천히 바뀐다: 1시간에 한 번만 다시 읽고, 읽지 못하면 앞 판(infra.json)을 그대로 쓴다.
+    읽지 못하면 6시간 쉰다(ssh 길에서 실패하는 로그인을 주기마다 되풀이해 서버 계정이 잠기지 않게). 바로 다시 읽으려면 infra-wait.json 을 지운다."""
     cur = RAW / "infra.json"
     if cur.exists() and time.time() - cur.stat().st_mtime < 3600:
         return
+    wait = RAW / "infra-wait.json"
+    try:
+        if time.time() < json.loads(wait.read_text(encoding="utf-8")).get("until", 0):
+            return
+    except (OSError, ValueError):
+        pass
     tmp = RAW / "infra-next"
+    new = {}
     r = run([sys.executable, str(TOOLS / "sync-infra.py"), str(tmp)], timeout=900)
     nxt = tmp / "infra.json"
     try:
@@ -182,8 +190,11 @@ def sync_infra():
         ok = False
     if ok:
         shutil.copyfile(nxt, cur)
+        wait.unlink(missing_ok=True)
     else:
-        log(f"infra 읽기 실패 · 앞 판 유지 {r.stderr.strip()[-160:]}")
+        why = "; ".join(f"{k} {v.get('why')}" for k, v in ((new.get("meta") or {}).get("routes") or {}).items() if not v.get("ok") and v.get("why"))
+        wait.write_text(json.dumps({"until": time.time() + 6 * 3600, "why": why}, ensure_ascii=False), encoding="utf-8")
+        log(f"infra 읽기 실패 · 앞 판 유지 · 6시간 뒤 다시 {why[:240]} {r.stderr.strip()[-160:]}")
     shutil.rmtree(tmp, ignore_errors=True)
 
 
