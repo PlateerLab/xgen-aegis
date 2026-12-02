@@ -592,6 +592,12 @@ textarea.prop-input { width: 100%; resize: vertical; line-height: 1.5; display: 
 .top-menu button { text-align: left; color: var(--gray-700); }
 .top-menu button.on { color: var(--gray-900); font-weight: 700; background: var(--gray-50); }
 .top-right { display: flex; align-items: center; gap: 8px; }
+/* 대시보드: 왼쪽 대화(관제와 같은 대화 · 조치), 오른쪽 수치 · 표. 관리 화면 창 · 항목 상세는 오른쪽 구역 위에 뜬다 */
+.dash-wrap { flex: 1; display: flex; min-width: 0; min-height: 0; height: 100%; }
+.dash-chat { flex: none; width: clamp(320px, 32vw, 440px); height: 100%; min-height: 0; border-right: 1px solid var(--gray-200); background: #0b1020; }
+.dash-main { flex: 1; position: relative; display: flex; min-width: 0; min-height: 0; }
+.dash-main > .page { flex: 1; min-width: 0; overflow: auto; }
+.dash-main > .dash-side { position: absolute; top: 0; right: 0; bottom: 0; z-index: 41; width: min(460px, 92%); box-shadow: -12px 0 32px rgba(15, 23, 42, 0.14); }
 /* 보는 역할: 고르면 콘솔 전체가 그 역할에게 보이는 범위로 바뀐다. 범위로 보는 중이면 색으로 드러낸다 */
 .role-view { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--gray-200); background: #fff; color: var(--gray-600); border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .role-view select { border: 0; background: transparent; font: inherit; color: var(--gray-800); padding: 2px 4px; cursor: pointer; max-width: 160px; }

@@ -33,6 +33,27 @@ export function screenFor(ont: Ontology, type: string): { menu: string; types: s
 }
 
 /** 화면의 탭 순서: 이 화면이 대표인 종류 먼저. */
+/** 대화 · 메뉴에서 연 관리 화면 요청(항목 · 메뉴 · 대화 결과)을 띄울 화면으로 바꾼다. 관제와 대시보드가 같이 쓴다. 띄울 화면이 없으면 null */
+export function screenReqOf(ont: Ontology, r: ScreenOpen): ScreenReq | null {
+  const w = ont.world;
+  const o = r.focus ? w.get(r.focus) : undefined;
+  const found = r.menu ? ont.data.menus.find((m) => m.menu === r.menu) : undefined;
+  // 대화 결과는 그 항목들 중 가장 많은 종류의 관리 화면에 띄운다
+  const ids = (r.result?.ids ?? []).filter((id) => w.has(id));
+  const top = ids.length ? [...ids.reduce((n, id) => n.set(w.get(id)!.type, (n.get(w.get(id)!.type) ?? 0) + 1), new Map<string, number>()).entries()].sort((a, b) => b[1] - a[1])[0][0] : null;
+  // 항목이 자기 관리 화면을 알면(운영 설정의 「화면」) 그 화면에 띄운다: 설정 하나를 그 종류의 대표 화면(다른 설정 화면)으로 열지 않게
+  const homes = [...new Set((o ? [o.id] : ids).map((id) => String(w.get(id)?.props.menu ?? '')))];
+  const own = homes.length === 1 && homes[0] ? ont.data.menus.find((m) => m.menu === homes[0]) : undefined;
+  const ownType = o?.type ?? top;
+  // 자기 화면을 적었는데 그 화면이 제품 화면 목록에 없으면(코드에 고정된 동작 등) 그 종류의 이 관제 목록 화면에 띄운다
+  const sc = found ? orderTypes(found)
+    : own && ownType ? (({ types, ...rest }) => ({ ...rest, types: [ownType, ...types.filter((t) => t !== ownType)] }))(orderTypes(own))
+      : homes.length === 1 && homes[0] && ownType ? { menu: `Aegis > ${OT[ownType]?.label ?? ownType}`, types: [ownType] }
+        : o ? screenFor(ont, o.type) : top ? screenFor(ont, top) : null;
+  if (!sc) return null;
+  return { id: Date.now(), menu: sc.menu, types: sc.types, route: sc.route, focus: o?.id ?? null, op: r.op ?? null, preset: r.preset, result: ids.length ? { ...r.result!, ids } : undefined, proposals: r.proposals?.length ? r.proposals : undefined };
+}
+
 export function orderTypes(m: Menu): { menu: string; types: string[]; route?: string } {
   const p = m.primary ?? [];
   const ts = m.types ?? [];

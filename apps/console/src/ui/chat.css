@@ -131,6 +131,11 @@ a.ms-route { color: #3b5bdb; }
 .chat-proposal-hint { font-size: 12px; color: var(--gray-500); margin-top: 6px; }
 .chat-cta { margin-top: 6px; border: 1px solid #3b5bdb; color: #3b5bdb; background: #eef2ff; border-radius: 999px; padding: 3px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
 
+/* 옆에 붙은 대화(side, 대시보드 왼쪽): 관제와 같은 답 카드가 위를 채우고 입력 막대는 아래 */
+.chat.side { position: relative; height: 100%; display: flex; flex-direction: column; background: #0b1020; }
+.chat.side .chat-card { position: static; flex: 1 1 auto; width: auto; max-height: none; min-height: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+.chat.side .chat-bar { position: static; transform: none; width: auto; margin-top: auto; padding: 10px 12px 14px; }
+
 /* 그래프 위 대화(dock): 아래 입력 막대와 오른쪽 위 답 카드. 그래프는 전체 폭 */
 .chat.dock { position: absolute; inset: 0; z-index: 45; display: block; height: auto; background: transparent; pointer-events: none; }
 .chat.dock > * { pointer-events: auto; }

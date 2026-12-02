@@ -1,14 +1,19 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { KIND_LABEL, SEVERITY_LABEL } from '../model/rules';
 import { roleLayer, rolesOf, type RoleLayer } from '../model/roleLayer';
 import { OT } from '../model/schema';
 import type { Obj } from '../model/world';
 import type { LiveSnapshot } from '../adapters/xgenAdmin';
 import type { Ontology } from '../useOntology';
+import type { RunResult } from '../model/manage';
+import { ChatPanel, type ChatIntent } from '../ui/ChatPanel';
+import { ManageScreen, screenReqOf, type ScreenOpen, type ScreenReq } from '../ui/ManageScreen';
+import { Panel } from '../ui/Panel';
 
 // 대시보드: 설치 한 벌을 숫자와 표로 본다(그래프가 첫 화면이 아닌 설치의 첫 화면, 설치 파일 console.home).
 // 역할을 고르면 그 역할의 층(보는 메뉴 · 바꾸는 통제 · 감독 범위의 사람과 에이전트 · 허용된 도구 · 모델 · 데이터)만 센다.
 // 같은 역할 고르기가 관제 그래프에서도 그 층만 드러낸다(onLens)
+// 왼쪽은 관제와 같은 대화(같은 대화 기록): 답의 결과 창 · 제안 적용 · 관리 화면 조작 · 결재 · 항목 상세 조작을 대시보드에서 한다
 
 interface Props {
   ont: Ontology;
@@ -17,7 +22,12 @@ interface Props {
   onRole: (id: string | null) => void;
   /** 관제 그래프에서 이 역할의 층을 본다 */
   onLens: (id: string) => void;
-  onSelect: (id: string) => void;
+  /** 대화 · 조치가 쓰는 판(역할로 보는 중이면 그 범위) */
+  view: Ontology;
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+  /** 사람 중심으로 관제 그래프에서 보기 */
+  onCenter: (id: string) => void;
   onGo: (page: 'map', q?: 'all') => void;
 }
 
@@ -30,8 +40,25 @@ const byType = (xs: Obj[]) => {
   return [...m].sort((a, b) => b[1] - a[1]).map(([ty, c]) => ({ label: OT[ty]?.label ?? ty, count: c }));
 };
 
-export function Dashboard({ ont, live, role, onRole, onLens, onSelect, onGo }: Props) {
+export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onSelect, onCenter, onGo }: Props) {
   const { world: w, findings, unjudged } = ont;
+  // 대화 · 관리 화면 창 · 항목 상세(관제 화면과 같은 동작)
+  const [intent, setIntent] = useState<ChatIntent | null>(null);
+  const [screen, setScreen] = useState<ScreenReq | null>(null);
+  const [opDone, setOpDone] = useState<{ id: number; r: RunResult } | null>(null);
+  const [detail, setDetail] = useState(false);
+  const realSel = selected && view.world.has(selected) ? selected : null;
+  useEffect(() => { if (!selected) setDetail(false); }, [selected]);
+  const openScreen = (r: ScreenOpen) => {
+    const req = screenReqOf(view, r);
+    if (!req) return;
+    if (req.focus) onSelect(req.focus);
+    setScreen(req);
+  };
+  /** 항목을 고르고 상세(속성 · 연결 · 조작)를 연다. 대화창에도 그 항목의 이어 묻기 · 조작이 뜬다 */
+  const showItem = (id: string) => { if (!view.world.has(id)) return; onSelect(id); setDetail(true); };
+  /** 대화에 질문을 넣는다(답 · 결과 창 · 조치하기) */
+  const ask = (text: string) => setIntent({ id: Date.now(), text });
   const roles = useMemo(() => rolesOf(w), [w]);
   const layers = useMemo(() => roles.map((r) => roleLayer(w, r.id, findings)).filter((x): x is RoleLayer => !!x), [w, roles, findings]);
   const cur = role ? layers.find((l) => l.role.id === role) ?? null : null;
@@ -49,6 +76,11 @@ export function Dashboard({ ont, live, role, onRole, onLens, onSelect, onGo }: P
   const gaps = cur ? cur.gaps : findings;
 
   return (
+    <div className="dash-wrap">
+      <aside className="dash-chat" aria-label="대화">
+        <ChatPanel side ont={view} selected={realSel} onSelect={(id) => onSelect(id)} onFocus={() => undefined} focused={false} onCommand={() => onGo('map')} intent={intent} onScreen={openScreen} opDone={opDone} />
+      </aside>
+      <div className="dash-main">
     <div className="page dash">
       <div className="dash-head">
         <div>
@@ -79,12 +111,12 @@ export function Dashboard({ ont, live, role, onRole, onLens, onSelect, onGo }: P
           <div className="tile"><div className="tile-label">사용자</div><div className="tile-value">{n(people.length)}</div><div className="tile-sub">역할 없음 {n(noRole)}</div></div>
           <div className="tile"><div className="tile-label">역할</div><div className="tile-value">{n(roles.length)}</div><div className="tile-sub">감독 관계 {n(w.links.filter((x) => x.type === 'supervises').length)}</div></div>
           <div className="tile"><div className="tile-label">에이전트</div><div className="tile-value">{n(agents.length)}</div><div className="tile-sub">배포 {n(deployed)}</div></div>
-          <button className="tile tile-btn" onClick={() => onGo('map', 'all')}>
+          <button className="tile tile-btn" title="대화에서 통제 공백과 조치를 봅니다" onClick={() => ask('통제 공백 전체')}>
             <div className="tile-label">통제 공백</div><div className={`tile-value ${findings.length ? 'bad' : 'ok'}`}>{n(findings.length)}</div>
             <div className="tile-sub">위험 높음 {n(high)}{unjudged.length ? ` · 판정 못 함 ${n(unjudged.length)}` : ''}</div>
           </button>
           <div className="tile"><div className="tile-label">관리 권한</div><div className="tile-value">{n(w.ofType('ManageRight').length)}</div><div className="tile-sub">바꾸는 통제 {n(w.links.filter((x) => x.type === 'governs').length)}</div></div>
-          <div className="tile"><div className="tile-label">결재 대기</div><div className="tile-value">{n(waiting)}<span className="tile-of">건</span></div></div>
+          <button className="tile tile-btn" title="대화에서 결재 대기 건을 보고 결재합니다" onClick={() => ask('결재 대기')}><div className="tile-label">결재 대기</div><div className="tile-value">{n(waiting)}<span className="tile-of">건</span></div></button>
           <div className="tile"><div className="tile-label">데이터 분류</div><div className="tile-value">{n(w.ofType('DataCategory').length)}</div></div>
           <div className="tile"><div className="tile-label">도구 묶음</div><div className="tile-value">{n(w.ofType('ToolBundle').length)}</div><div className="tile-sub">역할에 허용 {n(w.links.filter((x) => x.type === 'allows').length)}</div></div>
         </div>
@@ -94,7 +126,7 @@ export function Dashboard({ ont, live, role, onRole, onLens, onSelect, onGo }: P
           <div className="tile"><div className="tile-label">범위 안 에이전트</div><div className="tile-value">{n(cur.agents.length)}</div><div className="tile-sub">배포 {n(cur.agents.filter((a) => a.props.stage === 'deployed').length)}</div></div>
           <div className="tile"><div className="tile-label">보는 관리 메뉴</div><div className="tile-value">{n(cur.menus.length)}</div><div className="tile-sub">조회 권한 {n(cur.rightsView.length)} · 변경 권한 {n(cur.rightsChange.length)}</div></div>
           <div className="tile"><div className="tile-label">바꾸는 통제</div><div className="tile-value">{n(cur.canChange.length)}</div><div className="tile-sub">보기만 {n(cur.viewOnly.length)}</div></div>
-          <button className="tile tile-btn" onClick={() => onLens(cur.role.id)}>
+          <button className="tile tile-btn" title="대화에서 범위 안 통제 공백과 조치를 봅니다" onClick={() => ask('통제 공백 전체')}>
             <div className="tile-label">범위 안 통제 공백</div><div className={`tile-value ${cur.gaps.length ? 'bad' : 'ok'}`}>{n(cur.gaps.length)}</div>
             <div className="tile-sub">위험 높음 {n(cur.gaps.filter((f) => f.severity === 'high').length)}</div>
           </button>
@@ -164,7 +196,7 @@ export function Dashboard({ ont, live, role, onRole, onLens, onSelect, onGo }: P
             {[['도구 묶음', cur.bundles], ['모델', cur.models], ['데이터 분류', cur.dataCategories], ['토큰 한도 정책', cur.quotas]].map(([label, xs]) => (
               <div key={label as string} className="dash-kv">
                 <span className="muted">{label as string}</span>
-                {(xs as Obj[]).map((x) => <button key={x.id} className="chip-btn" onClick={() => onSelect(x.id)}>{x.title}</button>)}
+                {(xs as Obj[]).map((x) => <button key={x.id} className="chip-btn" onClick={() => showItem(x.id)}>{x.title}</button>)}
                 {!(xs as Obj[]).length && <span className="muted">없음</span>}
               </div>
             ))}
@@ -181,7 +213,7 @@ export function Dashboard({ ont, live, role, onRole, onLens, onSelect, onGo }: P
           <thead><tr><th>심각도</th><th>통제 공백</th><th>조치 구분</th></tr></thead>
           <tbody>
             {gaps.slice(0, 12).map((f) => (
-              <tr key={f.id} className="clickable" onClick={() => onSelect(f.affected[0] ?? f.anchor ?? '')}>
+              <tr key={f.id} className="clickable" title="대화에서 이 공백과 조치를 봅니다" onClick={() => ask(f.title)}>
                 <td className={f.severity === 'high' ? 'bad-text' : 'muted'}>{SEVERITY_LABEL[f.severity]}</td>
                 <td>{f.title}</td>
                 <td className="muted">{KIND_LABEL[f.kind]}</td>
@@ -206,6 +238,16 @@ export function Dashboard({ ont, live, role, onRole, onLens, onSelect, onGo }: P
           </table>
         </section>
       )}
+    </div>
+        {screen && (
+          <ManageScreen ont={view} req={screen} onClose={() => setScreen(null)} onSelect={(id) => onSelect(id)} onDetail={showItem} onDone={(r) => setOpDone({ id: Date.now(), r })} />
+        )}
+        {detail && realSel && (
+          <aside className="dash-side ctl-side">
+            <Panel ont={view} id={realSel} onSelect={(id) => onSelect(id)} onClose={() => setDetail(false)} onRecenter={onCenter} fill />
+          </aside>
+        )}
+      </div>
     </div>
   );
 }

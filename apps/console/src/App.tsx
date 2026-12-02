@@ -363,7 +363,7 @@ function AppInner() {
             onSelect={(id) => { if (!DRAWER_PAGES.includes(page)) setPage('data'); setSelected(id); }}
           />
         )}
-        <div className={`content ${page === 'map' || page === 'desk' ? 'content-map' : ''}`}>
+        <div className={`content ${page === 'map' || page === 'desk' || page === 'dashboard' ? 'content-map' : ''}`}>
           {page === 'overview' && <Overview ont={view} onGo={go} onSelect={(id) => { keepSelected.current = true; setSelected(id); }} />}
           {page === 'dashboard' && (
             <Dashboard
@@ -380,7 +380,10 @@ function AppInner() {
                 setMapView('universe');
                 setPage('map');
               }}
-              onSelect={(id) => { if (id) { setSelected(id); setPage('data'); } }}
+              view={view}
+              selected={selected}
+              onSelect={setSelected}
+              onCenter={(id) => { chooseRoot(id); setSelected(null); setMapView('explore'); setPage('map'); }}
               onGo={go}
             />
           )}

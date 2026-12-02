@@ -104,6 +104,8 @@ interface Props {
   onScreen: (r: ScreenOpen) => void;
   /** 관리 화면 모달에서 끝난 조작(결과를 대화에 잇는다) */
   opDone: { id: number; r: RunResult } | null;
+  /** 옆에 붙은 대화(대시보드 왼쪽): 그래프가 없어 답은 이 창과 관리 화면 창에 보인다 */
+  side?: boolean;
 }
 
 // 화면을 옮겨도 대화가 남도록 모듈에 둔다(새로 고침하면 비운다)
@@ -172,7 +174,7 @@ function readCommand(text: string): { cmd: ChatCommand; reply: string } | null {
   return null;
 }
 
-export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand, intent, onScreen, opDone }: Props) {
+export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand, intent, onScreen, opDone, side = false }: Props) {
   const { world: w, findings } = ont;
   const [msgs, setMsgsRaw] = useState<Msg[]>(store);
   const setMsgs = (f: (m: Msg[]) => Msg[]) => setMsgsRaw((m) => { store = f(m); return store; });
@@ -811,16 +813,16 @@ ${more}` : rule.text) : g.answer;
       <button type="submit" className="chat-arrow" disabled={!text.trim()} aria-label="보내기" title="보내기"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
     </form>
   );
-  const showCard = card && (msgs.length > 0 || !!sel);
+  const showCard = (side || card) && (msgs.length > 0 || !!sel);
   return (
-    <div className="chat dock">
+    <div className={`chat ${side ? 'side' : 'dock'}`}>
       {showCard && (
         <div className="chat-card" role="region" aria-label="온톨로지 관제 답">
           <div className="chat-head">
-            <b><span className="chat-card-dot" aria-hidden="true" />{focused && active !== null ? '그래프에 표시한 답' : '온톨로지 관제'}</b>
+            <b><span className="chat-card-dot" aria-hidden="true" />{!side && focused && active !== null ? '그래프에 표시한 답' : '온톨로지 관제'}</b>
             <span className="chat-head-acts">
               {msgs.length > 0 && <button type="button" className="btn-text sm" onClick={clearAll}>대화 지우기</button>}
-              <button type="button" className="icon-btn" aria-label="답 카드 닫기" title="닫기(지난 대화는 아래 「대화」 에서 다시 엽니다)" onClick={() => setCard(false)}>×</button>
+              {!side && <button type="button" className="icon-btn" aria-label="답 카드 닫기" title="닫기(지난 대화는 아래 「대화」 에서 다시 엽니다)" onClick={() => setCard(false)}>×</button>}
             </span>
           </div>
           {msgs.length > 0 && <div className="chat-log" ref={log} aria-live="polite">{shown.map(renderMsg)}</div>}
@@ -830,7 +832,7 @@ ${more}` : rule.text) : g.answer;
       <div className="chat-bar">
         {msgs.length === 0 && !sel && (
           <div className="chat-intro">
-            <p>무엇을 찾을까요? 이름이나 관리 질문을 입력하면 답을 그래프에서 보여 드립니다.</p>
+            <p>무엇을 찾을까요? 이름이나 관리 질문을 입력하면 답을 {side ? '여기와 관리 화면 창에서' : '그래프에서'} 보여 드리고, 조치도 바로 할 수 있습니다.</p>
             <div className="chat-chips">
               {samples.map((x) => <button key={x} type="button" className="chat-chip" onClick={() => run(x)}>{x}</button>)}
             </div>
