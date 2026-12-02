@@ -326,7 +326,7 @@ function screenMenus(screens) {
     const keys = Object.keys(feeds).filter((k) => s.apis.some((a) => (!picks(a, s.id) || k === `screen:${s.id}`) && ((a.method === 'GET' && hit(a.path, raw.urls[k])) || under(a.path, raw.urls[k]))));
     if (!keys.some((k) => feeds[k].length)) continue;
     const menu = s.menu ? s.menu.join(' > ') : s.title;
-    const m = byMenu.get(menu) ?? { menu, route: s.route, order: s.order ?? 9999, sources: [], apis: [], ids: [] };
+    const m = byMenu.get(menu) ?? { menu, route: s.route, order: s.order ?? 9999, scope: s.scope ?? null, sources: [], apis: [], ids: [] };
     m.sources = [...new Set([...m.sources, ...keys])];
     m.apis.push(...s.apis.map((a) => ({ ...a, sid: s.id })));
     m.ids.push(s.id);
@@ -367,7 +367,7 @@ function screenMenus(screens) {
   for (const sc of screens.filter((x) => x.scope === 'admin' && x.menu)) {
     const name = sc.menu.join(' > ');
     if (!byMenu.has(name)) {
-      const m = { menu: name, route: sc.route, order: sc.order ?? 9999, sources: [], apis: [...sc.apis], screens: [sc.id], types: [], tab: true };
+      const m = { menu: name, route: sc.route, order: sc.order ?? 9999, scope: sc.scope, sources: [], apis: [...sc.apis], screens: [sc.id], types: [], tab: true };
       byMenu.set(name, m);
       menus.push(m);
     }

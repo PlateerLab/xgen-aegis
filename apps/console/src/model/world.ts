@@ -95,6 +95,8 @@ export interface Menu {
   types: string[];
   /** 제품 안의 화면 주소(예: /admin?view=…). 실데이터에서만 */
   route?: string;
+  /** 제품의 어느 화면인가: admin(관리설정 사이드바) · main(사용자 화면). 왼쪽 탭은 관리설정 화면만 */
+  scope?: string | null;
   /** 이 화면이 대표 화면인 종류 */
   primary?: string[];
   /** 화면 계약의 쓰기 API(조작). 모의로만 적용한다 */

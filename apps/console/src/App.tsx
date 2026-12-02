@@ -180,9 +180,10 @@ function AppInner() {
   const view = useMemo(() => scopeOntology(ont, roleLens), [ont, roleLens]);
   const data = view.data;
   // 분류 › 화면 메뉴 트리(제품 메뉴 순서 그대로)와 이 도구 자리
+  // 왼쪽 탭은 제품 관리설정(관리자 사이드바)의 화면만. 사용자 화면(scope main)은 탭에 두지 않고 대화 · 항목에서 열 때만 쓴다
   const sidebar = useMemo(() => {
     const cats = new Map<string, string[]>();
-    data.menus.forEach((m) => {
+    data.menus.filter((m) => m.scope !== 'main').forEach((m) => {
       const [cat, pg] = splitMenu(m.menu);
       const items = cats.get(cat) ?? [];
       if (!items.includes(pg)) items.push(pg);
