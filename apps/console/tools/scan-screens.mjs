@@ -108,6 +108,8 @@ for (const f of files.filter((x) => /^features\/[^/]+\/contracts\/screen\.contra
 // 계약 파일이 없는 판(화면 계약이 생기기 전 가지 · 다른 사이트 가지): 같은 꼴을 그 판의 코드에서 뽑는다
 //   API 함수   내보낸 함수 안에서 <클라이언트>.<get|post|put|patch|delete>('/api/…') 를 부르는 것 → 함수 이름 · 메서드 · 경로
 //   화면       기능 모듈의 sidebarItems { id, titleKey } (제목은 그 판의 ko 문구), 주소 /admin?view=<id>
+//   메뉴       그 판의 기능 등록부(apps/*/src/features/*registry.ts)가 실제로 불러오는(import) 기능만, 등록부의 섹션 순서 · 섹션 제목 · 등록 순서.
+//              관리자 사이드바의 거버넌스 묶음(여러 gov 섹션을 한 섹션으로, 허용 항목만 정한 순서로)도 등록부의 상수대로. 등록부에 없는 화면은 그 설치에 없다
 //   화면 API   그 기능 소스가 부르는 API 함수(이름이 나오는 것)와 소스에서 직접 부르는 「/api/…」
 //   권한       분류표 ADMIN_ITEM_PERMISSION_PREFIXES[화면 id] 의 권한 자원(메뉴 위치 · 바꾸는 권한)
 // 요소 단위 정보(어느 칸 · 표 · 입력)가 없어 조작은 기록만 되는 꼴이 된다. 못 다 뽑았을 수 있어 「다 읽음」으로 보지 않는다(skipped 에 남김)
@@ -200,32 +202,105 @@ if (!files.some((x) => /^features\/[^/]+\/contracts\/screen\.contract\.ts$/.test
     for (let d = 0; d < 3 && edge.length; d++) edge = edge.flatMap((x) => [...importsOf(x)].filter((y) => !seen.has(y) && seen.add(y)));
     return [...seen];
   };
+  // 기능 모듈마다 사이드바 항목. 항목을 선언한 객체의 섹션(adminSection: 관리자 사이드바, sidebarSection: 사용자 사이드바)을 함께 적는다
+  const declared = new Map();
   for (const feature of features) {
-    const own = reach(feature).flatMap((x) => srcFiles.filter((f) => f.startsWith(`features/${x}/src/`)));
-    const idx = own.find((x) => x.startsWith(`features/${feature}/src/`) && /\/src\/index\.tsx?$/.test(x));
+    const idx = srcFiles.find((x) => x.startsWith(`features/${feature}/src/`) && /^features\/[^/]+\/src\/index\.tsx?$/.test(x));
     if (!idx) continue;
     const sf = ts.createSourceFile(idx, textOf.get(idx), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const items = [];
     const visit = (node) => {
       if (ts.isPropertyAssignment(node) && node.name?.getText?.(sf) === 'sidebarItems' && ts.isArrayLiteralExpression(node.initializer)) {
+        const owner = ts.isObjectLiteralExpression(node.parent) ? node.parent.properties.filter(ts.isPropertyAssignment) : [];
+        const sec = owner.find((x) => ['adminSection', 'sidebarSection'].includes(x.name.getText(sf)) && ts.isStringLiteral(x.initializer));
         node.initializer.elements.filter(ts.isObjectLiteralExpression).forEach((o) => {
           const v = Object.fromEntries(o.properties.filter(ts.isPropertyAssignment).map((p) => [p.name.getText(sf), ts.isStringLiteral(p.initializer) ? p.initializer.text : null]));
-          if (v.id) items.push(v);
+          if (v.id) items.push({ ...v, section: sec ? sec.initializer.text : null, admin: sec ? sec.name.getText(sf) === 'adminSection' : /\badminSection\s*:/.test(textOf.get(idx)) });
         });
       }
       ts.forEachChild(node, visit);
     };
     visit(sf);
-    if (!items.length) continue;
+    if (items.length) declared.set(feature, items);
+  }
+  // 제품 사이드바: 기능 등록부를 읽는다. 상수(문자열 · 문자열 배열 · 문자열 Set · { id, titleKey } 배열)와 불러오는 패키지(등록 순서), 사용자 사이드바의 섹션 순서와 섹션 제목 문구 키
+  const regFiles = files.filter((x) => /^apps\/[^/]+\/src\/features\/[\w-]*registry\.tsx?$/.test(x));
+  const C = new Map();
+  const imported = [];
+  let mainOrder = null;
+  let mainKey = null;
+  for (const f of regFiles) {
+    const sf = ts.createSourceFile(f, show(f), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const val = (n) => {
+      if (!n) return undefined;
+      if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return n.text;
+      if (ts.isIdentifier(n)) return C.get(n.text);
+      if (ts.isAsExpression(n) || ts.isParenthesizedExpression(n)) return val(n.expression);
+      if (ts.isArrayLiteralExpression(n)) return n.elements.map(val);
+      if (ts.isNewExpression(n) && n.expression.getText(sf) === 'Set') return val(n.arguments?.[0]) ?? [];
+      if (ts.isObjectLiteralExpression(n)) return Object.fromEntries(n.properties.filter(ts.isPropertyAssignment).map((x) => [x.name.getText(sf), val(x.initializer)]));
+      return undefined;
+    };
+    const visit = (node) => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && !ts.isArrayLiteralExpression(node.initializer) || (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isArrayLiteralExpression(node.initializer) && !node.initializer.elements.some((e) => ts.isCallExpression(e)))) {
+        const v = val(node.initializer);
+        if (v !== undefined) C.set(node.name.text, v);
+      }
+      if (ts.isPropertyDeclaration(node) && node.name?.getText?.(sf) === 'sectionOrder' && node.initializer) mainOrder = val(node.initializer);
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) imported.push(node.arguments[0].text);
+      if (ts.isTemplateExpression(node) && node.templateSpans.length === 1 && /sidebar\.$/.test(node.head.text) && ts.isIdentifier(node.templateSpans[0].expression)) mainKey = [node.head.text, node.templateSpans[0].literal.text];
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+  const adminOrder = [...C.values()].find((v) => Array.isArray(v) && v.length && v.every((x) => x && typeof x === 'object' && x.id && x.titleKey)) ?? null;
+  const gov = { merge: new Set(C.get('GOVERNANCE_MERGE_SOURCE_SECTION_IDS') ?? []), into: C.get('GOVERNANCE_ACCORDION_SECTION_ID'), allow: C.get('GOVERNANCE_SIDEBAR_ITEM_IDS_ALLOWED'), order: C.get('GOVERNANCE_ITEM_ORDER') ?? [] };
+  const rank = (id) => (gov.order.includes(id) ? gov.order.indexOf(id) : 1000);
+  // 섹션마다 항목(등록 순서). 등록부가 같은 패키지를 여러 번 불러오면(기능 + 탭) 처음 것
+  const slot = new Map();
+  if (imported.length && (adminOrder || mainOrder)) {
+    const bucket = new Map();
+    const seenFeature = new Set();
+    for (const pkg of imported) {
+      const feature = pkgOf.get(pkg) ?? pkgOf.get(pkg.split('/').slice(0, 2).join('/'));
+      if (!feature || seenFeature.has(feature)) continue;
+      seenFeature.add(feature);
+      for (const it of declared.get(feature) ?? []) {
+        if (!it.section) continue;
+        const sec = it.admin && gov.merge.has(it.section) ? gov.into : it.section;
+        if (it.admin && sec === gov.into && Array.isArray(gov.allow) && !gov.allow.includes(it.id)) continue;
+        const key = `${it.admin ? 'admin' : 'main'}:${sec}`;
+        if (!bucket.has(key)) bucket.set(key, []);
+        bucket.get(key).push({ ...it, feature });
+      }
+    }
+    const sections = [
+      ...(adminOrder ?? []).map((x) => ({ key: `admin:${x.id}`, titleKey: x.titleKey, scope: 'admin' })),
+      ...(mainOrder ?? []).filter((x) => typeof x === 'string').map((id) => ({ key: `main:${id}`, titleKey: mainKey ? `${mainKey[0]}${id}${mainKey[1]}` : null, scope: 'main' })),
+    ];
+    sections.forEach((sec, si) => {
+      let items = bucket.get(sec.key) ?? [];
+      if (sec.key === `admin:${gov.into}` && gov.order.length) items = [...items].sort((a, b) => rank(a.id) - rank(b.id));
+      // 섹션 제목: 등록부의 문구 키, 없으면 분류표에서 그 섹션 항목의 메뉴 위치
+      const first = items.map((it) => (itemPrefix[it.id] ?? itemPrefix[`admin-${it.id}`] ?? [])).flat().map((x) => String(x).replace(/[:.*]+$/, '')).find((r) => place.has(r));
+      const title = (sec.titleKey && say(sec.titleKey)) ?? (first ? place.get(first).path[0] : sec.key.split(':')[1]);
+      items.forEach((it, ii) => slot.set(`${sec.scope}:${it.feature}:${it.id}`, { menu: [title, say(it.titleKey) ?? it.id], order: si * 1000 + ii, scope: sec.scope }));
+    });
+  }
+  let notRegistered = 0;
+  for (const [feature, items] of declared) {
+    const own = reach(feature).flatMap((x) => srcFiles.filter((f) => f.startsWith(`features/${x}/src/`)));
     const apis = new Map();
     for (const f of own) {
       const text = textOf.get(f);
       for (const [fn, method, path] of callsIn(text, f)) apis.set(`${method} ${path}`, { method, path, operation: null });
       for (const m of fnRe ? text.matchAll(fnRe) : []) { const a = apiFns.get(m[1]); if (a) apis.set(`${a.method} ${a.path}`, { ...a, operation: m[1] }); }
     }
-    // 관리 화면 모듈(adminSection 이 있다)은 /admin, 그 밖은 사용자 화면 /main
-    const admin = /\badminSection\s*:/.test(textOf.get(idx));
     for (const it of items) {
+      // 관리 화면 항목(adminSection 객체)은 /admin, 그 밖은 사용자 화면 /main. 등록부가 있으면 등록부의 자리(섹션 · 차례), 등록부에 없으면 그 설치에 없는 화면
+      const admin = it.admin;
+      const at2 = slot.get(`${admin ? 'admin' : 'main'}:${feature}:${it.id}`);
+      if (slot.size && !at2) { notRegistered++; continue; }
       // 메뉴 권한: 분류표의 그 화면 id, 없으면 「admin-」 을 붙인 id(분류표가 거버넌스 화면을 그렇게 적는다)
       const prefixes = itemPrefix[it.id] ?? itemPrefix[`admin-${it.id}`] ?? [];
       const resource = (Array.isArray(prefixes) ? prefixes : [prefixes]).map((p) => String(p).replace(/[:.*]+$/, '')).find((r) => place.has(r)) ?? null;
@@ -237,12 +312,18 @@ if (!files.some((x) => /^features\/[^/]+\/contracts\/screen\.contract\.ts$/.test
       const list = [...apis.values()].map((a) => ({ ...a, action: a.method === 'GET' ? 'read' : 'write', name: `${VERB[a.method] ?? a.method} · ${a.operation ?? a.path}`, role: null, views: [], perms: resource ? [resource] : [] }));
       screens.push({
         id: it.id, title, description: say(it.descriptionKey) ?? '', route: `/${admin ? 'admin' : 'main'}?view=${it.id}`,
-        scope: at?.scope ?? null, menu: at ? [at.path[0], title] : null, order: at?.order ?? 9999, resource,
+        scope: at2?.scope ?? at?.scope ?? null, menu: at2?.menu ?? (at ? [at.path[0], title] : null), order: at2?.order ?? at?.order ?? 9999, resource,
         rights: resource && list.some((a) => a.method !== 'GET') ? [resource] : [], apis: list, derived: true,
       });
     }
   }
-  skipped.push('계약 파일이 없는 판: 코드(API 함수 · 기능 모듈 · 권한 분류표)에서 뽑음');
+  // 권한 자원의 메뉴 위치도 등록부의 자리로 맞춘다(그 자원을 쓰는 화면 가운데 앞선 자리). 관리 권한의 「제품 메뉴」 와 역할 범위의 메뉴가 왼쪽 탭 이름과 같게
+  if (slot.size) {
+    for (const sc of screens.filter((x) => x.derived && x.resource && x.menu).sort((a, b) => b.order - a.order)) {
+      place.set(sc.resource, { ...(place.get(sc.resource) ?? {}), scope: sc.scope, path: sc.menu, order: sc.order });
+    }
+  }
+  skipped.push(`계약 파일이 없는 판: 코드(API 함수 · 기능 모듈 · 기능 등록부 · 권한 분류표)에서 뽑음${slot.size ? `, 등록부에 없는 화면 ${notRegistered}개는 뺌` : ', 기능 등록부를 못 찾아 메뉴는 권한 분류표로'}`);
   // 그 판 프론트 코드 어디에서든 부르는 API 경로(화면에 묶이지 않은 것 포함): 수집기가 「이 설치에 없는 원본」을 가른다(install.api_of)
   apiPaths = [...new Set(srcFiles.flatMap((f) => callsIn(textOf.get(f), f).map(([, m, p]) => `${m} ${p}`)))].sort();
 }
