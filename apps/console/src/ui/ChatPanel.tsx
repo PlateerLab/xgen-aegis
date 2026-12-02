@@ -76,12 +76,12 @@ async function gptAsk(body: Record<string, unknown>): Promise<Gpt | 'failed' | n
   }
   return 'failed';
 }
-async function omnifuse(q: string): Promise<Omni | null> {
+async function omnifuse(q: string, scope?: string[]): Promise<Omni | null> {
   if (!SEARCH_API) return null;
   const ctl = new AbortController();
   const t = window.setTimeout(() => ctl.abort(), 8000);
   try {
-    const r = await fetch(`${SEARCH_API}/search`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q }), signal: ctl.signal });
+    const r = await fetch(`${SEARCH_API}/search`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(scope ? { q, scope } : { q }), signal: ctl.signal });
     return r.ok ? ((await r.json()) as Omni) : null;
   } catch {
     return null;
@@ -497,7 +497,8 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       // 질문이 통제 공백 제목을 그대로 담으면(「조치하기」 · 공백 이름으로 묻기) 제목 속 낱말을 종류로 읽은 계산은 쓰지 않는다
       const namesGap = findings.some((f) => f.title.length >= 6 && resolved.includes(f.title));
       const rule = a && !a.generic && !namesGap ? a : null;
-      const reply = await gptAsk({ q: resolved, selected: sel?.id ?? null, history, local: rule?.text ?? null, local_ids: rule ? rule.rows.map((r) => r.id).slice(0, 60) : [] });
+      // 역할로 보는 중이면 그 범위를 넘겨 서버도 범위 안 항목 · 공백만 찾는다
+      const reply = await gptAsk({ q: resolved, selected: sel?.id ?? null, history, local: rule?.text ?? null, local_ids: rule ? rule.rows.map((r) => r.id).slice(0, 60) : [], ...(ont.scope ? { scope: ont.scope.ids } : {}) });
       const g = reply === 'failed' ? null : reply;
       const late = reply === 'failed';
       // GPT 빈 답은 「화면 규칙 계산이 답을 다 했다」는 뜻이다
@@ -526,7 +527,7 @@ ${more}` : rule.text) : g.answer;
           engine: `대화 모델 ${g.model} · ${tools} · ${(g.took / 1000).toFixed(1)}초${rule ? ' · 화면 규칙 계산 참고' : ''}`,
         };
       }
-      const o = await omnifuse(resolved);
+      const o = await omnifuse(resolved, ont.scope?.ids);
       const engine = o ? `대화 모델 응답 없음 · 옴니퓨즈 ${o.version} · 근거 ${o.items.length} · ${o.took}ms` : '검색 서버에 닿지 않아 화면 규칙으로 답했습니다';
       // 대화 모델 없이 답할 때: 통제 공백 제목을 담은 질문(「조치하기」 · 공백 이름으로 묻기)은 제목 속 낱말을 종류로 읽은 화면 규칙 계산을 쓰지 않는다
       // omnifuse 근거 → 답 목록 줄 · 통제 공백(그래프에 있는 항목만)

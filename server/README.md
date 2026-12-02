@@ -22,6 +22,7 @@ python -m xgen_aegis_server.http
 | `AEGIS_HOST`, `AEGIS_PORT` | bind address, default `127.0.0.1:7842` (put it behind a tunnel or reverse proxy) |
 | `AEGIS_RATE`, `AEGIS_RATE_ASK`, `AEGIS_ASK_DAILY` | requests per IP per minute, chat questions per IP per minute, chat questions per day |
 | `AEGIS_ASK_BUDGET_S` | time limit for one chat question in seconds (default 45) |
+| `AEGIS_MAX_BODY` | request body limit in bytes (default 512 KiB). `/search` and `/ask` take an optional `scope`, the item ids a console role view shows, and answer only from those items and their gaps |
 | `AEGIS_SITES` | other installations sharing this server, JSON `{"<site>": {"graph": "<file>", "key": "<at least 24 chars>"}}`. The site's own host forwards `/health`, `/search`, `/ask` with headers `X-Aegis-Site` and `X-Aegis-Key` (and `X-Aegis-Client-IP` for rate limits); a wrong key gets 403. Keep the key on the site's server side (for example a Worker secret) so a site behind a login does not leak its graph through this open address |
 
 The tests run on a graph made from the console's product example (`tests/fixtures/example-graph.json`):

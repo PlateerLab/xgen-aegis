@@ -3,7 +3,7 @@ import type { Category } from './model/rules';
 import { staleOf } from './model/manage';
 import { DataPage } from './pages/DataPage';
 import { Dashboard } from './pages/Dashboard';
-import { roleLayer } from './model/roleLayer';
+import { roleLayer, rolesOf } from './model/roleLayer';
 import { DeskPage } from './pages/DeskPage';
 import { GenyFlowPage } from './pages/GenyFlowPage';
 import { InfraPage } from './pages/InfraPage';
@@ -14,7 +14,7 @@ import { ResourcePage } from './pages/ResourcePage';
 import { SchemaPage } from './pages/SchemaPage';
 import { SetupPage } from './pages/SetupPage';
 import { TasksPage } from './pages/TasksPage';
-import { MODEL, buildOntology, levelName, useOntology, type Applied } from './useOntology';
+import { MODEL, buildOntology, levelName, scopeOntology, useOntology, type Applied } from './useOntology';
 import type { LiveSnapshot } from './adapters/xgenAdmin';
 import { LIVE, fetchLive, fetchLiveMeta, putLive } from './cases/live';
 import { LivePanel } from './ui/LivePanel';
@@ -80,7 +80,7 @@ function AppInner() {
   const initMap = init.p === 'map';
   const [page, setPage] = useState<Page>(init.p);
   const HOME = homePage();
-  // 역할 렌즈: 대시보드에서 고른 역할. 관제 그래프로 넘기면 그 역할의 층만 드러낸다(lensReq 가 바뀔 때마다 한 번)
+  // 보는 역할: 머리 줄 · 대시보드에서 고른 역할. 고르면 메뉴 · 관제 그래프 · 요소 · 대화가 그 역할에게 보이는 범위로 바뀐다(대시보드는 설치 전체에서 그 역할의 층을 보인다)
   const [roleLens, setRoleLens] = useState<string | null>(null);
   const [lensReq, setLensReq] = useState<{ id: number; label: string; ids: string[]; text: string } | null>(null);
   const [applied, setApplied] = useState<Applied | null>(null);
@@ -174,7 +174,11 @@ function AppInner() {
   useEffect(() => { if (!liveNote) return; const t = window.setTimeout(() => setLiveNote(null), 8000); return () => window.clearTimeout(t); }, [liveNote]);
 
   const ont = useOntology(applied, liveVersion, mg.changes);
-  const data = ont.data;
+  const roles = useMemo(() => rolesOf(ont.world), [ont.world]);
+  // 고른 역할이 새 데이터에서 사라지면 전체로 돌아간다
+  useEffect(() => { if (roleLens && !ont.world.has(roleLens)) setRoleLens(null); }, [roleLens, ont.world]);
+  const view = useMemo(() => scopeOntology(ont, roleLens), [ont, roleLens]);
+  const data = view.data;
   // 분류 › 화면 메뉴 트리(제품 메뉴 순서 그대로)와 이 도구 자리
   const sidebar = useMemo(() => {
     const cats = new Map<string, string[]>();
@@ -205,8 +209,10 @@ function AppInner() {
   }, [mg.notice]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { gapCount.current = ont.findings.length; });
 
-  // 고른 항목이 그래프에서 사라지면(삭제 조작 · 되돌리기 · 다시 동기화) 상세를 닫는다
-  useEffect(() => { if (selected && !ont.world.has(selected)) setSelected(null); }, [selected, ont.world]);
+  // 고른 항목이 그래프에서 사라지면(삭제 조작 · 되돌리기 · 다시 동기화 · 역할 범위 밖) 상세를 닫는다
+  useEffect(() => { if (selected && !view.world.has(selected)) setSelected(null); }, [selected, view.world]);
+  // 사람별 탐색의 가운데 사람이 역할 범위 밖이면 범위 안 사람으로 옮긴다
+  useEffect(() => { if (root && !view.world.has(root)) chooseRoot(view.world.ofType('Person')[0]?.id ?? ''); }, [view.world]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 화면(탭)을 바꾸면 변경 이력 · 로컬 변경 서랍을 닫는다
   useEffect(() => { setLiveOpen(false); setChangesOpen(false); }, [page]);
@@ -324,6 +330,16 @@ function AppInner() {
             ? <div className="live-toast mg-notice" data-mg="notice" role="status" title={toast} onClick={mg.clearNotice}>{toast}</div>
             : liveNote && <button type="button" className="live-toast" role="status" title={`${liveNote} · 변경 이력 보기`} onClick={() => { setLiveOpen(true); setChangesOpen(false); setLiveNote(null); }}>{liveNote}</button>}
           <div className="top-right mg-top">
+            {roles.length > 0 && (
+              <label className={`role-view ${roleLens ? 'on' : ''}`} title="역할을 고르면 메뉴 · 관제 그래프 · 요소 · 대화가 그 역할에게 보이는 범위로 바뀝니다(그 역할의 메뉴, 감독 범위 사람과 그 사람들의 에이전트, 범위 안 통제 공백)">
+                <span>보는 역할</span>
+                <select value={roleLens ?? ''} onChange={(e) => { setRoleLens(e.target.value || null); setSelected(null); setMenuFocus(null); }}>
+                  <option value="">전체</option>
+                  {roles.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
+                </select>
+                {view.scope && <span className="role-view-n">{view.world.objects.length.toLocaleString()}개 · 공백 {view.findings.length}</span>}
+              </label>
+            )}
             <HelpButton page={page} />
             {applied ? (
               <span className="state-chip applied">
@@ -342,13 +358,13 @@ function AppInner() {
         {liveOpen && <LivePanel snap={live} onClose={() => setLiveOpen(false)} onSelect={(id) => { setPage('map'); setMapView('explore'); chooseRoot(id); setSelected(id); setLiveOpen(false); }} />}
         {changesOpen && (
           <ChangesPanel
-            ont={ont}
+            ont={view}
             onClose={() => setChangesOpen(false)}
             onSelect={(id) => { if (!DRAWER_PAGES.includes(page)) setPage('data'); setSelected(id); }}
           />
         )}
         <div className={`content ${page === 'map' || page === 'desk' ? 'content-map' : ''}`}>
-          {page === 'overview' && <Overview ont={ont} onGo={go} onSelect={(id) => { keepSelected.current = true; setSelected(id); }} />}
+          {page === 'overview' && <Overview ont={view} onGo={go} onSelect={(id) => { keepSelected.current = true; setSelected(id); }} />}
           {page === 'dashboard' && (
             <Dashboard
               ont={ont}
@@ -358,6 +374,7 @@ function AppInner() {
               onLens={(id) => {
                 const l = roleLayer(ont.world, id, ont.findings);
                 if (!l) return;
+                setRoleLens(id);
                 setLensReq({ id: Date.now(), label: `역할 「${l.role.title}」 의 층`, ids: [...l.ids], text: `역할 「${l.role.title}」 의 층은 구성원 ${l.members.length}명, 범위 에이전트 ${l.agents.length}개, 바꾸는 통제 ${l.canChange.length}개, 보기만 ${l.viewOnly.length}개, 범위 안 통제 공백 ${l.gaps.length}건입니다.` });
                 setSelected(null);
                 setMapView('universe');
@@ -369,7 +386,7 @@ function AppInner() {
           )}
           {page === 'desk' && (
             <DeskPage
-              ont={ont}
+              ont={view}
               view={desk.view}
               onView={(view) => { setDesk((d) => ({ ...d, view })); setSelected(null); }}
               user={desk.user}
@@ -379,25 +396,25 @@ function AppInner() {
               onCenter={(id) => { chooseRoot(id); setSelected(null); setMapView('explore'); setPage('map'); }}
             />
           )}
-          {page === 'resources' && <ResourcePage ont={ont} selected={selected} onSelect={setSelected} onCenter={(id) => { chooseRoot(id); setSelected(null); setMapView('explore'); setPage('map'); }} />}
-          {page === 'infra' && <InfraPage ont={ont} selected={selected} onSelect={setSelected} onCenter={(id) => { setSelected(id); setMapView('universe'); setPage('map'); }} />}
+          {page === 'resources' && <ResourcePage ont={view} selected={selected} onSelect={setSelected} onCenter={(id) => { chooseRoot(id); setSelected(null); setMapView('explore'); setPage('map'); }} />}
+          {page === 'infra' && <InfraPage ont={view} selected={selected} onSelect={setSelected} onCenter={(id) => { setSelected(id); setMapView('universe'); setPage('map'); }} />}
           {page === 'map' && (
-            <MapPage lens={lensReq} onLens={() => setLensReq(null)} ont={ont} selected={selected} onSelect={setSelected} question={question} onQuestion={(q) => { setQuestion(q); setSelected(null); if (q) setMenuFocus(null); }} view={mapView} onView={(v) => { setMapView(v); setSelected(null); }} menuFocus={menuFocus} onMenuFocus={() => setMenuFocus(null)} root={root} onRoot={(id) => { chooseRoot(id); setSelected(null); }} hubFocus={hubFocus} onHubFocus={setHubFocus} full={full} onFull={setFullScreen} flash={flash} />
+            <MapPage lens={lensReq} onLens={() => setLensReq(null)} ont={view} selected={selected} onSelect={setSelected} question={question} onQuestion={(q) => { setQuestion(q); setSelected(null); if (q) setMenuFocus(null); }} view={mapView} onView={(v) => { setMapView(v); setSelected(null); }} menuFocus={menuFocus} onMenuFocus={() => setMenuFocus(null)} root={root} onRoot={(id) => { chooseRoot(id); setSelected(null); }} hubFocus={hubFocus} onHubFocus={setHubFocus} full={full} onFull={setFullScreen} flash={flash} />
           )}
-          {page === 'matrix' && <MatrixPage ont={ont} applied={!!applied} onSelect={(id) => { setSelected(id); setPage('data'); }} />}
+          {page === 'matrix' && <MatrixPage ont={view} applied={!!applied} onSelect={(id) => { setSelected(id); setPage('data'); }} />}
           {page === 'setup' && (
             <SetupPage
-              ont={ont}
+              ont={view}
               applied={applied}
               onApply={setApplied}
               onReset={() => setApplied(null)}
               onGo={(p) => go(p)}
             />
           )}
-          {page === 'flow' && <GenyFlowPage ont={ont} onFocus={(t) => { setFocusType(t); setPage('schema'); }} />}
-          {page === 'tasks' && <TasksPage ont={ont} />}
-          {page === 'schema' && <SchemaPage ont={ont} focusType={focusType} />}
-          {page === 'data' && <DataPage ont={ont} selected={selected} onSelect={setSelected} />}
+          {page === 'flow' && <GenyFlowPage ont={view} onFocus={(t) => { setFocusType(t); setPage('schema'); }} />}
+          {page === 'tasks' && <TasksPage ont={view} />}
+          {page === 'schema' && <SchemaPage ont={view} focusType={focusType} />}
+          {page === 'data' && <DataPage ont={view} selected={selected} onSelect={setSelected} />}
         </div>
       </main>
     </div>

@@ -9,7 +9,8 @@
 다른 설치도 같은 서버를 쓸 수 있다(AEGIS_SITES). 그 설치 사이트는 자기 주소에서 요청을 받아 사이트 이름 · 열쇠를 붙여 넘기고,
 서버는 열쇠가 맞을 때만 그 설치의 그래프로 답한다(로그인을 건 사이트의 그래프가 열린 서버 주소로 새지 않게).
 공개 사이트에서 부르므로 허용 출처 · 질문 길이 · 요청 수를 제한한다. 읽기 전용이며 아무것도 쓰지 않는다.
-    POST /ask      {"q", "selected"?, "history"?, "local"?, "local_ids"?} → GPT 도구 호출 답(aegis_agent) · 근거 항목 · 조치 제안
+    POST /ask      {"q", "selected"?, "history"?, "local"?, "local_ids"?, "scope"?} → GPT 도구 호출 답(aegis_agent) · 근거 항목 · 조치 제안
+    scope(항목 id 목록)가 있으면 그 범위 안 항목 · 공백만으로 찾고 답한다(콘솔에서 역할로 볼 때). /search 도 같다
 GPT 키는 AEGIS_LLM_KEY(없으면 대화만 꺼지고 검색은 된다). GPT 질문은 IP 당 분당 · 하루 전체 상한을 따로 둔다(비용 상한).
 """
 from __future__ import annotations
@@ -38,6 +39,21 @@ ORIGINS = {o.strip() for o in os.getenv("AEGIS_ORIGINS", "").split(",") if o.str
 SITES = {str(k): {"graph": str(v.get("graph") or ""), "key": str(v.get("key") or "")}
          for k, v in json.loads(os.getenv("AEGIS_SITES", "").strip() or "{}").items()}
 MAX_Q = 300
+# 요청 본문 상한: 역할 범위(항목 id 목록)를 실어 보내므로 질문만보다 크다
+MAX_BODY = int(os.getenv("AEGIS_MAX_BODY", str(512 * 1024)))
+MAX_SCOPE = 20000
+
+
+def scope_of(body: dict) -> "list[str] | None":
+    s = body.get("scope")
+    if not isinstance(s, list) or not s:
+        return None
+    return [str(x) for x in s[:MAX_SCOPE]]
+
+
+def index_for(graph: str, body: dict):
+    scope = scope_of(body)
+    return A.index_scoped(graph, scope) if scope else A.index_from(graph)
 RATE = int(os.getenv("AEGIS_RATE", "60"))  # IP 당 분당 요청 수
 RATE_ASK = int(os.getenv("AEGIS_RATE_ASK", "20"))  # GPT 질문: IP 당 분당
 ASK_DAILY = int(os.getenv("AEGIS_ASK_DAILY", "1500"))  # GPT 질문: 하루 전체 상한(비용 상한)
@@ -87,10 +103,11 @@ def note(msg: str) -> None:
 def ask(body: dict, graph: str = "") -> dict:
     """GPT 도구 호출 답. 고른 항목 · 최근 대화 · 화면 규칙 계산을 함께 넘긴다."""
     graph = graph or GRAPH
-    idx = A.index_from(graph)
+    idx = index_for(graph, body)
+    scope = scope_of(body)
     hist = [h for h in (body.get("history") or []) if isinstance(h, dict)][-6:]
     local_ids = [str(x) for x in (body.get("local_ids") or [])][:60]
-    key = (graph, idx.read_at, " ".join(str(body["q"]).split()), body.get("selected"), body.get("local") or "", tuple(local_ids)) if not hist else None
+    key = (graph, hash(tuple(sorted(scope))) if scope else 0, idx.read_at, " ".join(str(body["q"]).split()), body.get("selected"), body.get("local") or "", tuple(local_ids)) if not hist else None
     if key in _ANSWERS:
         _ANSWERS.move_to_end(key)
         note(f"ask 같은 답 다시 씀 · {str(body['q'])[:30]}")
@@ -108,9 +125,9 @@ def ask(body: dict, graph: str = "") -> dict:
     return out
 
 
-def search(q: str, graph: str = "") -> dict:
+def search(q: str, graph: str = "", body: "dict | None" = None) -> dict:
     t0 = time.perf_counter()
-    idx = A.index_from(graph or GRAPH)
+    idx = index_for(graph or GRAPH, body or {})
     ex = A.explore(idx, q)
     answer = A.plain_answer(idx, ex)
     llm = False
@@ -191,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(429, {"error": "too many requests"})
         try:
             n = int(self.headers.get("Content-Length", "0"))
-            if n <= 0 or n > 16384:
+            if n <= 0 or n > MAX_BODY:
                 return self._json(400, {"error": "bad request"})
             body = json.loads(self.rfile.read(n).decode("utf-8"))
             q = str(body.get("q", "")).strip()
@@ -205,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(503, {"error": "gpt off", "missing": G.missing_config() or ["AEGIS_LLM_KEY"]})
                 body["q"] = q
                 return self._json(200, ask(body, graph))
-            return self._json(200, search(q, graph))
+            return self._json(200, search(q, graph, body))
         except Exception as e:
             note(f"{kind} 실패 {type(e).__name__}: {str(e)[:120]} · {q[:30]}")
             return self._json(502 if kind == "ask" else 500, {"error": type(e).__name__})

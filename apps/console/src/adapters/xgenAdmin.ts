@@ -257,9 +257,11 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // 설정 카탈로그를 목록(region · table)으로 읽는 화면 가운데, 화면의 API 중 설정 카탈로그 API 비중이 가장 큰 화면(설정 전용 화면)
   const cfgPath = String(raw.urls?.config ?? '').split('?')[0].replace(/\/+$/, '');
   const share = (sc: J) => { const apis = (sc?.apis ?? []) as J[]; return apis.filter((a) => String(a?.path ?? '').startsWith(cfgPath)).length / Math.max(1, apis.length); };
-  const configScreen = !cfgPath ? undefined : ((raw.screens?.screens ?? []) as J[])
-    .filter((sc) => ((sc?.apis ?? []) as J[]).some((a) => a?.method === 'GET' && sameApi(a.path, cfgPath) && ['region', 'table'].includes(a.role)))
-    .sort((a, b) => share(b) - share(a))[0];
+  // 코드에서 뽑은 화면 기록(계약 파일이 없는 판)에는 API 의 쓰임(region · table)이 없다: 그때는 설정 카탈로그 API 를 쓰는 화면 가운데 그 비중이 가장 큰 화면
+  const screens = (raw.screens?.screens ?? []) as J[];
+  const listed = screens.filter((sc) => ((sc?.apis ?? []) as J[]).some((a) => a?.method === 'GET' && sameApi(a.path, cfgPath) && ['region', 'table'].includes(a.role)));
+  const fromCode = screens.filter((sc) => sc?.derived && (sc?.menu ?? []).length && ((sc?.apis ?? []) as J[]).some((a) => String(a?.path ?? '').startsWith(`${cfgPath}/`) || sameApi(a?.path, cfgPath)));
+  const configScreen = !cfgPath ? undefined : (listed.length ? listed : fromCode).sort((a, b) => share(b) - share(a))[0];
   addSettings(d, { o, l, has: (id) => has.has(id), objects, menu: configScreen ? (configScreen.menu ?? []).join(' > ') : '', idOf: settingIdOf });
   /** 설정 키로 운영 설정 아이디를 찾는다(없으면 그 키의 새 아이디: 링크는 양끝이 있을 때만 생긴다) */
   const sid = (key: string) => objects.find((x) => x.type === 'Setting' && x.props.key === key)?.id ?? settingIdOf(key);

@@ -592,6 +592,11 @@ textarea.prop-input { width: 100%; resize: vertical; line-height: 1.5; display: 
 .top-menu button { text-align: left; color: var(--gray-700); }
 .top-menu button.on { color: var(--gray-900); font-weight: 700; background: var(--gray-50); }
 .top-right { display: flex; align-items: center; gap: 8px; }
+/* 보는 역할: 고르면 콘솔 전체가 그 역할에게 보이는 범위로 바뀐다. 범위로 보는 중이면 색으로 드러낸다 */
+.role-view { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--gray-200); background: #fff; color: var(--gray-600); border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.role-view select { border: 0; background: transparent; font: inherit; color: var(--gray-800); padding: 2px 4px; cursor: pointer; max-width: 160px; }
+.role-view.on { border-color: #b9c8f7; background: var(--primary-bg); color: var(--primary); }
+.role-view-n { font-weight: 500; color: var(--gray-500); padding-right: 6px; }
 .top-home { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
 .top-home:hover { color: #3b5bdb; }
 /* 그래프 오른쪽 위: 보기 · 전체 화면. 대화창을 접으면 오른쪽에 펼치기 손잡이 */

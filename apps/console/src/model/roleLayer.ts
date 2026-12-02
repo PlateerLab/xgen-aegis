@@ -7,7 +7,8 @@
 //   허용        도구 묶음(allows) · 모델(allowsModel) · 데이터 분류(grantedTo) · 토큰 한도 정책(limits)
 // 역할 하나만 본다: 사람마다 따로 준 · 막은 권한과 슈퍼유저는 사람 항목에서 본다
 import type { Finding } from './rules';
-import type { Obj, World } from './world';
+import { LINK_TYPES } from './schema';
+import type { Menu, Obj, World } from './world';
 
 export interface RoleLayer {
   role: Obj;
@@ -58,6 +59,50 @@ export function roleLayer(w: World, roleId: string, findings: Finding[] = []): R
   const ids = new Set<string>([roleId, ...[members, supervises, supervisedBy, rightsChange, rightsView, canChange, viewOnly, scopePeople, agents, bundles, models, dataCategories, quotas].flat().map((x) => x.id)]);
   const gaps = findings.filter((f) => f.affected.some((a) => ids.has(a)) || (f.anchor && ids.has(f.anchor)));
   return { role, members, supervises, supervisedBy, rightsChange, rightsView, menus, canChange, viewOnly, scopePeople, agents, bundles, models, dataCategories, quotas, ids, gaps };
+}
+
+// 한 사람 · 한 에이전트에 딸린 항목을 가르는 연결: 스키마에서 출발 쪽이 하나(1:1 · 1:N)인 연결
+const BELONGS = new Set(LINK_TYPES.filter((t) => /^1:/.test(t.card)).map((t) => t.id));
+const SUBJECT = new Set(['Person', 'Agent']);
+// 설정 저장소 항목: 같은 API 를 여러 화면이 같이 써서 항목의 메뉴(props.menu)가 그 설정을 바꾸는 화면이다(tools/build-live.mjs 의 운영 설정과 같은 기준)
+const SHARED_STORE = new Set(['Setting', 'SettingGroup']);
+
+/** 역할로 볼 때 콘솔에 남길 항목. 제품이 그 역할에게 보이는 범위를 따른다:
+ *  층(역할 · 구성원 · 감독 · 권한 · 통제 · 범위 사람 · 범위 에이전트 · 허용)
+ *  + 그 역할 메뉴의 화면이 다루는 항목. 관리 권한이 다스리는 항목은 그 역할 권한이 다스리는 것만(층에 이미 있다),
+ *    화면(메뉴)이 정해진 항목은 그 메뉴를 가진 역할에게만, 화면을 모르는 설정은 범위 안 설정과 이어진 것만,
+ *    사람 · 에이전트에 딸린 항목은 범위 사람 · 범위 에이전트 것만(제품의 감독 범위 규칙)
+ *  + 범위 에이전트가 쓰는 항목(에이전트에서 나가는 링크 한 단계)
+ *  + 범위 안 통제 공백(그 기준 항목도 남긴다) */
+export function roleScope(w: World, l: RoleLayer, menus: Menu[], findings: Finding[]): { ids: Set<string>; gaps: Finding[] } {
+  const ids = new Set(l.ids);
+  const subjects = new Set([...l.scopePeople, ...l.agents].map((x) => x.id));
+  const types = new Set(menus.filter((m) => l.menus.includes(m.menu)).flatMap((m) => m.types));
+  const known = new Set(menus.map((m) => m.menu));
+  const later: Obj[] = [];
+  types.forEach((t) => w.ofType(t).forEach((o) => {
+    if (SUBJECT.has(o.type)) {
+      if (subjects.has(o.id)) ids.add(o.id);
+      return;
+    }
+    if (w.in(o.id, 'governs').some((x) => x.type === 'ManageRight')) return;
+    const menu = typeof o.props.menu === 'string' && known.has(o.props.menu) ? o.props.menu : '';
+    if (menu) {
+      if (l.menus.includes(menu)) ids.add(o.id);
+      return;
+    }
+    if (SHARED_STORE.has(o.type)) {
+      later.push(o);
+      return;
+    }
+    const parents = w.inLinks(o.id).filter((x) => BELONGS.has(x.type) && SUBJECT.has(w.get(x.from)?.type ?? '')).map((x) => x.from);
+    if (!parents.length || parents.some((p) => subjects.has(p))) ids.add(o.id);
+  }));
+  l.agents.forEach((a) => w.out(a.id).forEach((x) => { if (x.type !== 'Person' && x.type !== 'Role') ids.add(x.id); }));
+  later.forEach((o) => { if ([...w.out(o.id), ...w.in(o.id)].some((x) => x.type === 'Setting' && ids.has(x.id))) ids.add(o.id); });
+  const gaps = findings.filter((f) => f.affected.some((a) => ids.has(a)) || (f.anchor && ids.has(f.anchor)));
+  gaps.forEach((f) => { if (f.anchor) ids.add(f.anchor); });
+  return { ids, gaps };
 }
 
 /** 그래프의 역할 전부(구성원 수 · 이름 순) */

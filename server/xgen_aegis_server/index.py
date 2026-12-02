@@ -11,13 +11,14 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
 import re
 import threading
 import time
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from omnifuse.backends.memory import InMemoryGraph, InMemoryVector
@@ -489,16 +490,47 @@ _lock = threading.Lock()
 _cache: Dict[str, Any] = {}
 
 
-def index_from(path: str) -> AegisIndex:
+# 범위(역할로 보기)마다 색인 하나. 그래프 파일 · 범위가 같으면 다시 쓴다(최근 것 몇 개만 둔다)
+_scoped: "OrderedDict[tuple, AegisIndex]" = OrderedDict()
+SCOPED_KEEP = 16
+
+
+def _load(path: str) -> "tuple[float, Dict[str, Any], AegisIndex]":
     mt = os.path.getmtime(path)
     with _lock:
         hit = _cache.get(path)
         if hit and hit[0] == mt:
-            return hit[1]
+            return hit
         with open(path, encoding="utf-8") as f:
-            idx = AegisIndex(json.load(f))
-        _cache[path] = (mt, idx)
-        return idx
+            data = from_core(json.load(f))
+        _cache[path] = (mt, data, AegisIndex(data))
+        return _cache[path]
+
+
+def index_from(path: str) -> AegisIndex:
+    return _load(path)[2]
+
+
+def index_scoped(path: str, scope: List[str]) -> AegisIndex:
+    """범위 안 항목만 남긴 색인: 항목 · 연결(두 끝이 범위 안) · 통제 공백(기준이나 대상이 범위 안, 대상은 범위 안 것만).
+    콘솔이 역할로 볼 때 보내는 범위(그 역할에게 보이는 항목)를 그대로 따른다."""
+    mt, data, _ = _load(path)
+    ids = set(scope)
+    key = (path, mt, hashlib.sha1("\n".join(sorted(ids)).encode("utf-8")).hexdigest())
+    with _lock:
+        if key in _scoped:
+            _scoped.move_to_end(key)
+            return _scoped[key]
+    gaps = [{**g, "affected": [a for a in g.get("affected") or [] if a in ids]}
+            for g in data.get("gaps") or [] if g.get("anchor") in ids or any(a in ids for a in g.get("affected") or [])]
+    sub = {**data, "nodes": [n for n in data["nodes"] if n["id"] in ids],
+           "edges": [e for e in data["edges"] if e["s"] in ids and e["o"] in ids], "gaps": gaps}
+    idx = AegisIndex(sub)
+    with _lock:
+        _scoped[key] = idx
+        while len(_scoped) > SCOPED_KEEP:
+            _scoped.popitem(last=False)
+    return idx
 
 
 def explore(idx: AegisIndex, question: str, *, evidence_k: int = 24, rel_limit: int = 80) -> Dict[str, Any]:

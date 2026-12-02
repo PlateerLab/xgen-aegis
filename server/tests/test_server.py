@@ -163,6 +163,23 @@ def test_another_site_gets_its_own_graph_only_with_its_key(server):
         assert call(server + "/ask", {"q": "Report writer tools"}, headers=bad)[0] == 403
 
 
+def test_scope_limits_search_and_gaps_to_the_role_view(server):
+    agents = [n for n in RAW["nodes"] if n["type"] == "Agent"]
+    keep, out = agents[0], agents[1]
+    gap = next(g for g in RAW["gaps"] if keep["id"] in g["affected"])
+    scope = [keep["id"], gap["anchor"]]
+    i = A.index_scoped(str(GRAPH), scope)
+    assert out["id"] not in i.node and keep["id"] in i.node
+    assert all(set(g["affected"]) <= set(scope) for g in (n["gap"] for n in i.node.values() if n.get("gap")))
+    assert A.index_scoped(str(GRAPH), list(reversed(scope))) is i
+    st, _, r = call(server + "/search", {"q": out["title"], "scope": scope})
+    assert st == 200 and out["id"] not in r["exact"] and all(it["id"] in scope or it["id"].startswith("gap") for it in r["items"])
+    st, _, r = call(server + "/search", {"q": out["title"]})
+    assert out["id"] in r["exact"]
+    i2 = A.index_scoped(str(CORE), ["agent:a1"])
+    assert list(i2.node) and "agent:a1" in i2.node
+
+
 def test_reads_the_core_graph_too():
     # @xgen-aegis/core 의 toSearchGraph 로 만든 그래프(examples/demo/export-graph.ts): 연결이 줄, 조치는 입력 칸 하나
     i = A.index_from(str(Path(__file__).parent / "fixtures" / "core-graph.json"))

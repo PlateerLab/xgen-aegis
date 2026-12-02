@@ -600,6 +600,28 @@ engine('항목 상태를 물으면 지금 값으로 답함', () => {
   const a = SE.ask(w, o.findings, `${set.title} 지금 어떤 상태야?`);
   return [!!a && a.nodes?.[0] === set.id && /지금 「/.test(a.text), a ? a.text : '답 없음'];
 });
+const RL = await server.ssrLoadModule('/src/model/roleLayer.ts');
+engine('역할로 보기: 범위 안 항목 · 그 역할 메뉴 · 설치 전체 판정의 공백만', () => {
+  // 역할마다 자른 온톨로지가 범위 밖 항목 · 끊긴 연결 · 범위 밖 대상을 가리키는 공백 · 다시 판정한 공백 · 그 역할 밖 메뉴를 갖지 않는다(설치 판 · 예시 판 모두)
+  const bad = [];
+  let roles = 0;
+  for (const d of [SETS.live, SETS.geny, SETS.bank]) {
+    const o = m.buildOntology(d, null);
+    const full = new Set(o.findings.map((f) => f.id));
+    for (const r of RL.rolesOf(o.world)) {
+      roles++;
+      const v = m.scopeOntology(o, r.id);
+      const l = RL.roleLayer(o.world, r.id, o.findings);
+      const ids = new Set(v.scope?.ids ?? []);
+      const w = v.world;
+      if (!w.has(r.id) || w.objects.some((x) => !ids.has(x.id))) bad.push(`${r.title}: 범위 밖 항목`);
+      if (w.links.some((x) => !w.has(x.from) || !w.has(x.to))) bad.push(`${r.title}: 끊긴 연결`);
+      if (v.findings.some((f) => !full.has(f.id) || (f.anchor && !w.has(f.anchor)) || f.affected.some((a) => !w.has(a)))) bad.push(`${r.title}: 공백이 범위 밖을 가리킴`);
+      if (v.data.menus.some((x) => !l.menus.includes(x.menu))) bad.push(`${r.title}: 역할 밖 메뉴`);
+    }
+  }
+  return [roles > 0 && bad.length === 0, `역할 ${roles}개${bad.length ? ` · ${bad.slice(0, 3).join(' | ')}` : ''}`];
+});
 console.log(`엔진 시험 ${enginePassed}/${engineTotal}${engineSkipped ? ` · 건너뜀 ${engineSkipped}(화면 계약이 없거나 그 종류의 조작이 없는 판: 그 기능이 있는 설치 데이터로 돌리면 함께 돈다, AEGIS_HOME=<설치 폴더>)` : ''}`);
 await server.close();
 if (fail) { console.error(`검사 실패 ${fail}건`); process.exit(1); }
