@@ -70,6 +70,11 @@ fact evidence, rules not judged, and what to change for each gap. Python depende
   supervises, one level, as the product computes it), their agents and the agents shared with the role, and the tool
   bundles, models, data categories and token policies granted to it. The dashboard lists every role's layer and the graph
   can show one layer.
+- **View as one role**: the header's role picker scopes the whole console (menus, graph, element pages, chat) to what that
+  role sees: its layer, the items of its menus (an item with a known screen only for roles with that menu, settings only
+  through their screen or a setting in scope, items that belong to one person or agent only when that owner is in scope),
+  what its agents use, and the gaps on those items as judged on the whole install. The chat sends that scope and the
+  search server answers from those items only.
 - A rule that looks up a setting or approval action this install does not have, and so finds nothing, is reported as
   *not judged* rather than passed.
 
