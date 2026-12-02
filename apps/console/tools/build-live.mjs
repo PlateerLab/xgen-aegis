@@ -348,7 +348,9 @@ function screenMenus(screens) {
     const h = (m) => home(m).reduce((n, k) => n + handles(m, k), 0);
     // 화면 목록(screen:<화면>)이 만든 종류는 그 화면이 대표다(같은 경로를 다른 화면도 읽더라도)
     const mine = (m) => Number(home(m).some((k) => k.startsWith('screen:') && (m.ids ?? []).includes(k.slice(7))));
-    const top = ranked.filter((x) => x.d === best).sort((a, b) => mine(b.m) - mine(a.m) || w(b.m) - w(a.m) || h(b.m) - h(a.m) || a.m.sources.length - b.m.sources.length || b.m.apis.length - a.m.apis.length);
+    // 그 화면이 있으면 그 화면만 그 종류를 보인다(같은 목록을 고르는 칸 · 필터로 부르는 다른 화면에는 붙이지 않는다)
+    const owners = ranked.filter((x) => x.d === best && mine(x.m));
+    const top = (owners.length ? owners : ranked.filter((x) => x.d === best)).sort((a, b) => mine(b.m) - mine(a.m) || w(b.m) - w(a.m) || h(b.m) - h(a.m) || a.m.sources.length - b.m.sources.length || b.m.apis.length - a.m.apis.length);
     // DEBUG_SCREENS=종류,종류 로 그 종류의 원본 거리와 후보 화면을 찍는다
     if (process.env.DEBUG_SCREENS?.split(",").includes(t)) console.log("[화면]", t, "원본", Object.keys(feeds).filter((k) => dist(k, t) < Infinity).sort((a, b) => dist(a, t) - dist(b, t)).map((k) => `${k}:${dist(k, t)}`).join(" "), "| 후보", top.map((x) => `${x.m.menu} w${w(x.m)} h${h(x.m)} s${x.m.sources.length}`).join(" / "));
     top.forEach((x) => { x.m.types = [...(x.m.types ?? []), t]; });
@@ -358,14 +360,14 @@ function screenMenus(screens) {
     const own = Object.keys(feeds).filter((k) => feeds[k].includes(t) && rowsOf(k, t));
     const width = Math.min(...own.map((k) => feeds[k].length));
     const narrow = own.filter((k) => feeds[k].length === width);
-    menus.filter((m) => !(m.types ?? []).includes(t) && m.apis.some((a) => a.method === 'GET' && !picks(a, a.sid) && narrow.some((k) => hit(a.path, raw.urls[k])))).forEach((m) => { m.types = [...(m.types ?? []), t]; });
+    if (!owners.length) menus.filter((m) => !(m.types ?? []).includes(t) && m.apis.some((a) => a.method === 'GET' && !picks(a, a.sid) && narrow.some((k) => hit(a.path, raw.urls[k])))).forEach((m) => { m.types = [...(m.types ?? []), t]; });
   }
   // 제품 메뉴 순서(권한 분류표 차례)로 둔다
   // 왼쪽 관리 탭의 화면은 데이터가 없어도 싣는다(그 화면의 조작을 쓸 수 있게)
   for (const sc of screens.filter((x) => x.scope === 'admin' && x.menu)) {
     const name = sc.menu.join(' > ');
     if (!byMenu.has(name)) {
-      const m = { menu: name, route: sc.route, order: sc.order ?? 9999, sources: [], apis: [...sc.apis], screens: [sc.id], types: [] };
+      const m = { menu: name, route: sc.route, order: sc.order ?? 9999, sources: [], apis: [...sc.apis], screens: [sc.id], types: [], tab: true };
       byMenu.set(name, m);
       menus.push(m);
     }
@@ -585,7 +587,8 @@ function screenMenus(screens) {
       nActions++;
     }
   }
-  const out = menus.filter((m) => m.types?.length || m.actions?.length).sort((a, b) => a.order - b.order).map(({ sources, apis, order, screens: _s, ids: _i, ...m }) => ({ ...m, types: m.types ?? [] }));
+  // 제품 관리 탭은 Aegis 가 읽는 항목 · 조작이 없어도 싣는다(왼쪽 탭이 제품 사이드바와 같게). 그런 화면은 「읽는 항목 · 조작 없음」 으로 보인다
+  const out = menus.filter((m) => m.types?.length || m.actions?.length || m.tab).sort((a, b) => a.order - b.order).map(({ sources, apis, order, screens: _s, ids: _i, tab: _t, ...m }) => ({ ...m, types: m.types ?? [] }));
   const acts = out.flatMap((m) => m.actions ?? []);
   const nKind = (k) => acts.filter((a) => a.kind === k).length;
   console.log(`관리 화면 ${out.length}(제품 화면 계약 ${screens.length}) · 원본 키 ${Object.keys(feeds).length} · 화면 있는 종류 ${out.reduce((a, m) => a + (m.primary?.length ?? 0), 0)}/${Object.keys(base.all).length} · 조작 ${nActions}(줄 ${acts.filter((a) => a.types.length).length}) · 그래프를 바꾸는 조작 ${acts.length - nKind('run')}(값 ${nKind('update')} · 새로 ${nKind('create')} · 지우기 ${nKind('delete')})`);
@@ -598,7 +601,7 @@ const partial = Object.entries(raw.partial ?? {}).map(([k, v]) => ({ source: k, 
 const carried = Object.fromEntries(Object.entries(raw.carried ?? {}).filter(([k]) => bad.some(([b]) => b === k)));
 const unread = { failed: Object.fromEntries(bad), ...(Object.keys(carried).length ? { carried } : {}), quiet, ...(absent.length ? { absent } : {}), ...(partial.length ? { partial } : {}), rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread, ...(u.missing?.length ? { missing: u.missing } : {}) })) };
 // 설치 구조: 이 판이 읽은 프론트 판(가지 · 커밋, 어디서 정했는지)과 설치의 권한 자원 수, 이 설치에 없어 뺀 화면
-const structure = { front: screensDoc?.ref ?? null, head: screensDoc?.head ?? null, frontFrom: screensDoc?.refFrom ?? null, rights: envRes.size, notHere: notHere.map((x) => x.title),
+const structure = { front: screensDoc?.ref ?? null, head: screensDoc?.head ?? null, frontFrom: screensDoc?.refFrom ?? null, screens: screensDoc?.source ?? null, rights: envRes.size, notHere: notHere.map((x) => x.title),
   kinds: raw.kinds ? { ref: raw.kinds.ref, head: raw.kinds.head, from: raw.kinds.refFrom ?? null, count: raw.kinds.kinds.length } : null };
 const snap = { readAt: raw.readAt, source: c.source, basis: c.basis, desc: c.desc, objects: c.objects, links: c.links, menus, structure, types: c.types ?? [], unread, ...(policy ? { policy } : {}), ...(consoleConf ? { console: consoleConf } : {}), changes };
 // 판이 같으면(통제 · 활동 기록 · 관리 화면 · 설치 구조 · 미연결 · 운영 정책이 모두 같으면) 공개 파일은 앞 판 그대로 둔다: 글자 하나 바뀌지 않아

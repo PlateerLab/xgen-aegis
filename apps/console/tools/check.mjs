@@ -136,6 +136,8 @@ const desk = (data, applied = null) => {
 const ctxOf = (w, o) => ({ w, target: o, actor: null });
 // 설치 데이터가 없는 판(제품 예시)에는 화면 계약이 없어 계약 조작도 없다: 그 조작이 있어야 도는 시험은 건너뛰고(이유를 적는다), 계약이 있는데 조작이 없으면 실패
 const HAS_CONTRACT = (SNAP.menus ?? []).some((x) => x.actions?.length);
+// 화면 계약 파일이 없어 코드에서 뽑은 판: 조작에 칸 정보가 없어(어느 값을 바꾸는지 모름) 조작을 찾아 쓰는 시험은 판정하지 않는다
+const FROM_CODE = SNAP.structure?.screens === 'code';
 class NoContract extends Error {}
 // 설치 계약이 있어도 그 종류를 다루는 조작이 하나도 없으면(제품에 그 기능이 없는 판: 결재 엔진이 없는 사이트 가지 등) 건너뛴다.
 // 그 종류의 조작은 있는데 이 조작만 없으면 실패다(계약 판의 회귀)
@@ -143,6 +145,7 @@ const typed = (type) => (SNAP.menus ?? []).some((m) => (m.actions ?? []).some((a
 const need = (d, what, type) => {
   if (d) return d;
   if (!HAS_CONTRACT) throw new NoContract(what);
+  if (FROM_CODE) throw new NoContract(`${what} · 코드에서 뽑은 화면 기록이라 조작의 칸 정보가 없음`);
   if (type && !typed(type)) throw new NoContract(`${what} · 이 설치 계약에 그 종류의 조작이 없음`);
   throw new Error(`조작 없음: ${what}`);
 };

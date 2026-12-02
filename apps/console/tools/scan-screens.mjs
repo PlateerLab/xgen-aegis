@@ -172,6 +172,15 @@ if (!files.some((x) => /^features\/[^/]+\/contracts\/screen\.contract\.ts$/.test
   for (const f of [...srcFiles].sort((a, b) => (b.startsWith('packages/api-client/') ? 1 : 0) - (a.startsWith('packages/api-client/') ? 1 : 0))) {
     for (const [fn, method, path] of callsIn(textOf.get(f), f)) if (fn && !apiFns.has(fn)) apiFns.set(fn, { method, path });
   }
+  // 다른 이름으로 다시 내보내거나 들여온 API 함수(export { a as b } · import { a as b }): 화면은 바꾼 이름으로 부른다
+  for (const f of srcFiles) {
+    for (const blk of textOf.get(f).matchAll(/\b(?:export|import)\s*(?:type\s*)?\{([^}]*)\}/g)) {
+      for (const part of blk[1].split(',')) {
+        const m = /^\s*(\w+)\s+as\s+(\w+)\s*$/.exec(part);
+        if (m && apiFns.has(m[1]) && !apiFns.has(m[2])) apiFns.set(m[2], apiFns.get(m[1]));
+      }
+    }
+  }
   // ko 문구(기능 · 공용 locales/ko.ts 를 합친 것)
   const ko = {};
   const merge = (a, b) => { for (const [k, v] of Object.entries(b ?? {})) { if (v && typeof v === 'object' && !Array.isArray(v)) merge((a[k] ??= {}), v); else if (!(k in a)) a[k] = v; } };
@@ -227,6 +236,8 @@ if (!files.some((x) => /^features\/[^/]+\/contracts\/screen\.contract\.ts$/.test
   const regFiles = files.filter((x) => /^apps\/[^/]+\/src\/features\/[\w-]*registry\.tsx?$/.test(x));
   const C = new Map();
   const imported = [];
+  // 탭 플러그인 묶음: 등록부가 불러온 패키지 묶음 뒤에 register<종류>Plugin 으로 등록하는 것(종류 → 패키지들)
+  const pluginPkgs = new Map();
   let mainOrder = null;
   let mainKey = null;
   for (const f of regFiles) {
@@ -249,9 +260,31 @@ if (!files.some((x) => /^features\/[^/]+\/contracts\/screen\.contract\.ts$/.test
       if (ts.isPropertyDeclaration(node) && node.name?.getText?.(sf) === 'sectionOrder' && node.initializer) mainOrder = val(node.initializer);
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) imported.push(node.arguments[0].text);
       if (ts.isTemplateExpression(node) && node.templateSpans.length === 1 && /sidebar\.$/.test(node.head.text) && ts.isIdentifier(node.templateSpans[0].expression)) mainKey = [node.head.text, node.templateSpans[0].literal.text];
+      // 패키지 묶음(import() 배열) 다음 문장들에서 register<종류>Plugin 을 부르면 그 묶음은 그 종류의 탭 플러그인이다(다음 묶음이 나오기 전까지)
+      if (ts.isArrayLiteralExpression(node) && node.elements.some(isImport)) {
+        const pkgs = node.elements.filter(isImport).map((e) => e.arguments[0].text);
+        let st = node;
+        while (st.parent && !ts.isBlock(st.parent) && !ts.isSourceFile(st.parent)) st = st.parent;
+        const list = st.parent?.statements ?? [];
+        for (const next of list.slice(list.indexOf(st) + 1)) {
+          if (hasImportArray(next)) break;
+          for (const kind of pluginKinds(next)) pkgs.forEach((x) => pluginPkgs.set(kind, [...new Set([...(pluginPkgs.get(kind) ?? []), x])]));
+        }
+      }
       ts.forEachChild(node, visit);
     };
+    const isImport = (e) => ts.isCallExpression(e) && e.expression.kind === ts.SyntaxKind.ImportKeyword && e.arguments[0] && ts.isStringLiteral(e.arguments[0]);
+    const hasImportArray = (n) => { let hit = false; const v = (x) => { if (hit) return; if (ts.isArrayLiteralExpression(x) && x.elements.some(isImport)) hit = true; else ts.forEachChild(x, v); }; v(n); return hit; };
+    const pluginKinds = (n) => { const out = new Set(); const v = (x) => { if (ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression)) { const m = /^register(\w+)Plugin$/.exec(x.expression.name.text); if (m) out.add(m[1]); } ts.forEachChild(x, v); }; v(n); return out; };
     visit(sf);
+  }
+  // 탭 플러그인을 꺼내 쓰는 기능(get<종류>Plugins): 그 화면의 API 에 플러그인 패키지의 API 를 더한다
+  const plugged = new Map();
+  for (const [kind, pkgs] of pluginPkgs) {
+    const re = new RegExp(`\\bget${kind}Plugins\\b`);
+    const hosts = features.filter((ft) => srcFiles.some((f) => f.startsWith(`features/${ft}/src/`) && re.test(textOf.get(f))));
+    const fs = pkgs.map((x) => pkgOf.get(x) ?? pkgOf.get(x.split('/').slice(0, 2).join('/'))).filter(Boolean);
+    hosts.forEach((h) => plugged.set(h, [...new Set([...(plugged.get(h) ?? []), ...fs.filter((x) => x !== h)])]));
   }
   const adminOrder = [...C.values()].find((v) => Array.isArray(v) && v.length && v.every((x) => x && typeof x === 'object' && x.id && x.titleKey)) ?? null;
   const gov = { merge: new Set(C.get('GOVERNANCE_MERGE_SOURCE_SECTION_IDS') ?? []), into: C.get('GOVERNANCE_ACCORDION_SECTION_ID'), allow: C.get('GOVERNANCE_SIDEBAR_ITEM_IDS_ALLOWED'), order: C.get('GOVERNANCE_ITEM_ORDER') ?? [] };
@@ -289,7 +322,7 @@ if (!files.some((x) => /^features\/[^/]+\/contracts\/screen\.contract\.ts$/.test
   }
   let notRegistered = 0;
   for (const [feature, items] of declared) {
-    const own = reach(feature).flatMap((x) => srcFiles.filter((f) => f.startsWith(`features/${x}/src/`)));
+    const own = [...new Set([feature, ...(plugged.get(feature) ?? [])].flatMap(reach))].flatMap((x) => srcFiles.filter((f) => f.startsWith(`features/${x}/src/`)));
     const apis = new Map();
     for (const f of own) {
       const text = textOf.get(f);
