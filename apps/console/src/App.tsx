@@ -47,9 +47,9 @@ const NAV_KEY = 'aegis-nav-open';
 // 데이터를 받은 뒤(main.tsx 가 판을 끼운 뒤) 정해지므로 쓸 때마다 읽는다
 const homePage = (): Page => (LIVE.snap?.console?.home === 'dashboard' ? 'dashboard' : 'map');
 
-// 왼쪽 메뉴는 데이터의 관리 화면(실데이터는 제품 화면 계약에서 찾은 것)으로 만든다. 이 도구가 제품 메뉴에 끼는 자리만 정해 둔다
+// 왼쪽 메뉴는 데이터의 관리 화면(실데이터는 제품 화면 계약에서 찾은 것)으로 만든다.
+// 이 관제(거버넌스 온톨로지)는 제품 관리 화면 전체를 한데 묶어 보고 고치는 자리라 제품 메뉴들 위의 큰 탭으로 둔다
 const SELF = '거버넌스 온톨로지';
-const SELF_CAT = 'AI 거버넌스';
 const splitMenu = (menu: string): [string, string] => { const i = menu.indexOf(' > '); return i < 0 ? ['그 밖의 화면', menu] : [menu.slice(0, i), menu.slice(i + 3)]; };
 
 // 주소: #/화면[/고른 점[/가운데 Geny]] (사람별 탐색과 사용자별 관리만 뒤 두 칸을 쓴다. 공유 링크 · 뒤로 가기).
@@ -109,7 +109,7 @@ function AppInner() {
   const chooseRoot = (id: string) => { setRoot(id); setHubFocus(null); };
   const [focusType, setFocusType] = useState<string | undefined>(undefined);
   const [menuFocus, setMenuFocus] = useState<{ label: string; types: string[]; menu?: string; id?: number } | null>(null);
-  const [openCats, setOpenCats] = useState<Set<string>>(() => new Set([SELF_CAT]));
+  const [openCats, setOpenCats] = useState<Set<string>>(() => new Set());
   // 왼쪽 XGEN 메뉴: 기본은 접어 그래프에 자리를 주고, 펼치거나 접은 것은 기억한다
   const [navOpen, setNavOpenRaw] = useState(() => { try { return localStorage.getItem(NAV_KEY) === '1'; } catch { return false; } });
   const setNavOpen = (on: boolean) => { setNavOpenRaw(on); try { localStorage.setItem(NAV_KEY, on ? '1' : '0'); } catch { /* 이번 화면에서만 */ } };
@@ -188,7 +188,6 @@ function AppInner() {
       if (!items.includes(pg)) items.push(pg);
       cats.set(cat, items);
     });
-    cats.set(SELF_CAT, [...(cats.get(SELF_CAT) ?? []), SELF]);
     return [...cats.entries()].map(([label, items]) => ({ label, items }));
   }, [data.menus]);
   // 로컬 변경 가운데 결재 대기 중인 것과, 대상 Object 가 사라졌거나 스키마에서 빠진 속성을 가리키는 것
@@ -274,6 +273,10 @@ function AppInner() {
           <button className="nav-fold" onClick={() => setNavOpen(!navOpen)} title={navOpen ? '메뉴 접기' : '메뉴 펼치기'}>{navOpen ? '‹' : '›'}</button>
         </div>
         <nav>
+          <button type="button" className={`nav-top ${page === 'map' || page === 'dashboard' ? 'on' : ''}`} title="제품 관리 화면 전체를 한데 묶어 보고 고칩니다" onClick={() => { setMenuFocus(null); go(HOME); }}>
+            <span>{SELF}</span>
+            <span className="new">새 메뉴</span>
+          </button>
           {sidebar.map((s) => {
             const open = openCats.has(s.label);
             return (
@@ -285,9 +288,8 @@ function AppInner() {
                 {open && (
                   <div className="nav-items">
                     {s.items.map((i) => (
-                      <div key={i} className={`nav-item ${i === SELF ? 'on' : 'clickable'} ${menuFocus?.label === i ? 'sel' : ''}`} title={i === SELF ? undefined : '그래프 위에 이 관리 화면을 띄웁니다'} onClick={() => (i === SELF ? (setMenuFocus(null), setPage('map')) : openMenu(i, s.label === '그 밖의 화면' ? i : `${s.label} > ${i}`))}>
+                      <div key={i} className={`nav-item clickable ${menuFocus?.label === i ? 'sel' : ''}`} title="그래프 위에 이 관리 화면을 띄웁니다" onClick={() => openMenu(i, s.label === '그 밖의 화면' ? i : `${s.label} > ${i}`)}>
                         {i}
-                        {i === SELF && <span className="new">새 메뉴</span>}
                       </div>
                     ))}
                   </div>

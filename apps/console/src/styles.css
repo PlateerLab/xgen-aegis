@@ -50,6 +50,10 @@ input { font: inherit; }
 .logo { font-weight: 900; font-size: 22px; letter-spacing: 1px; }
 .workroom { border: 1px solid var(--gray-200); border-radius: 10px; padding: 4px 10px; font-size: 12px; }
 nav { padding: 4px 8px; }
+/* 이 관제(거버넌스 온톨로지): 제품 메뉴들 위의 큰 탭 */
+.nav-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin-bottom: 8px; padding: 12px 12px; border: 1px solid var(--gray-200); border-radius: 10px; background: #fff; color: var(--gray-800); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+.nav-top:hover { border-color: #b9c8f7; }
+.nav-top.on { border-color: #b9c8f7; background: var(--primary-bg); color: var(--primary); }
 .nav-sec { margin-bottom: 2px; }
 .nav-head { display: flex; justify-content: space-between; align-items: center; padding: 11px 12px; border-radius: 10px; color: var(--gray-600); cursor: default; }
 .nav-sec.open .nav-head { background: var(--primary-bg); color: var(--primary); font-weight: 600; }
