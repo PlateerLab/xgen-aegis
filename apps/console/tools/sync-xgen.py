@@ -33,10 +33,19 @@ OUT.mkdir(parents=True, exist_ok=True)
 INSTALL = install.load()
 BASE = INSTALL["product"].rstrip("/")
 LOGIN = INSTALL.get("login") or {}
-# 지원하는 로그인 방식은 브라우저 화면 폼 하나다. 설치 파일이 다른 방식을 말하면 그 방식으로 읽는 척하지 않고 이름을 대고 멈춘다
-if LOGIN.get("kind", "browser-form") != "browser-form":
-    print(f"지원하지 않는 로그인 방식: {LOGIN.get('kind')} (지원: browser-form). raw.json 은 그대로입니다.")
+# 로그인 방식(설치 파일 login.kind):
+#   browser-form  제품 로그인 화면을 브라우저로 채운다(화면이 비밀번호를 바꿔 보내는 설치도 그 화면 그대로). 기본
+#   token         로그인하지 않고 액세스 토큰(환경 변수 AEGIS_TOKEN)을 Bearer 로 보낸다
+#   session       운영자가 브라우저로 로그인해 저장한 세션 파일(login.session, Playwright storage state)을 쓴다(SSO 설치). 끝나면 멈춘다
+# 그 밖의 방식은 읽는 척하지 않고 이름을 대고 멈춘다
+KIND = LOGIN.get("kind", "browser-form")
+if KIND not in ("browser-form", "token", "session"):
+    print(f"지원하지 않는 로그인 방식: {KIND} (지원: browser-form · token · session). raw.json 은 그대로입니다.")
     sys.exit(1)
+if KIND == "token" and not os.environ.get("AEGIS_TOKEN"):
+    sys.exit("로그인 방식 token 은 환경 변수 AEGIS_TOKEN 이 있어야 합니다. raw.json 은 그대로입니다.")
+if KIND == "session" and not (LOGIN.get("session") and Path(LOGIN["session"]).is_file()):
+    sys.exit("로그인 방식 session 은 설치 파일 login.session(저장한 세션 파일)이 있어야 합니다. raw.json 은 그대로입니다.")
 # 읽기만 해도 제품에 기록이 남는 GET(제품 사실, 설치마다 같다): xgen-core 의 DB 관리 감사 · 배치 · 예약 조회는 부를 때마다
 # db_admin_audit_logs 에 조회 기록을 남긴다(service/admin_db_jobs/audit_log_helper.py write_admin_db_audit). 설치 파일 quietPaths 로 더 뺄 수 있다.
 # 다른 판에서 새로 생긴 그런 경로는 활동 기록에서 배운다(QUIET_LEARNED: 수집 계정이 읽은 그 경로 · 그 시각에 수집 계정 이름의 감사 줄이 남은 경로)
@@ -53,13 +62,18 @@ def quiet(path):
     """읽지 않을 경로: 그대로 같거나, 「…/*」 로 적은 묶음 아래, 또는 경로 변수({id})가 든 틀에 맞는 것."""
     path = path.split("?")[0]
     return any(path == q or (q.endswith("/*") and path.startswith(q[:-1])) or ("{" in q and install.fits(q, path)) for q in QUIET)
-SESSION = OUT / "session.json"
+SESSION = Path(LOGIN["session"]) if KIND == "session" else OUT / "session.json"
+# 브라우저가 API 에 쓰는 액세스 토큰(로그인 응답 · 로컬 저장소에서 잡은 것). 쿠키만으로 거부되는 설치는 이것을 Bearer 로 붙인다
+BEARER_FILE = OUT / "session-bearer.json"
 
-
-_acct = install.product_account(INSTALL)
-if not _acct:
-    sys.exit("제품 계정을 찾지 못했습니다(AEGIS_USER · AEGIS_PASSWORD 또는 설치 파일 credentials.product).")
-EMAIL, PW = _acct
+if KIND == "browser-form":
+    _acct = install.product_account(INSTALL)
+    if not _acct:
+        sys.exit("제품 계정을 찾지 못했습니다(AEGIS_USER · AEGIS_PASSWORD 또는 설치 파일 credentials.product).")
+    EMAIL, PW = _acct
+else:
+    EMAIL, PW = (os.environ.get("AEGIS_USER") or ""), None
+pace = install.pacer(INSTALL)
 
 # 날짜 창은 설치의 시간대로 센다(install.now)
 TODAY = install.now(INSTALL).date()
@@ -110,6 +124,9 @@ SOURCES = {
     "warnLogs": ("getBackendLogs", "/api/admin/base/backend/logs", "page=1&page_size=300&level=warning&sort_field=created_at&sort_order=desc"),
     "alertSettings": (None, "/api/admin/anomaly-alerts/settings", ""),
     "serverStatus": ("getServerStatus", "/api/server-status", ""),
+    # 역할 감독(위 역할 → 바로 아래 역할) · 데이터 분류(데이터 접근 제어). 이 기능이 없는 설치는 계약 · 코드가 부르지 않아 「이 설치에 없음」
+    "roleSupervision": ("getAllSupervisions", "/api/admin/roles/supervision", ""),
+    "dataCategories": ("getDataCategories", "/api/admin/data-categories", ""),
 }
 # 위 목록 다음에 따로 읽는 원본(쪽 · 건 단위로 읽어 쿼리 · 경로 변수를 그때 붙인다)
 MORE = {
@@ -117,6 +134,7 @@ MORE = {
     "alertHistory": ("getAnomalyHistory", "/api/admin/anomaly-alerts/history"),
     "formDetails": ("getApprovalForm", "/api/admin/approval/forms/{id}"),
     "rolePermissions": ("getRolePermissions", "/api/admin/roles/{id}/permissions"),
+    "dataCategoryGrants": ("getDataCategoryGrants", "/api/admin/data-categories/{id}/grants"),
     "tokenPolicies": ("listTokenQuotaPolicies", "/api/admin/user-token/policy"),
     "tokenPolicyMembers": ("getTokenQuotaPolicyMembers", "/api/admin/user-token/policy/{id}/members"),
     "executionStats": (None, "/api/admin/agentflow/execution-stats/overview"),
@@ -128,8 +146,10 @@ MORE = {
 }
 SCREENS = install.load_screens(OUT)
 SCREENS_COMPLETE = install.screens_complete(OUT)
+# 코드에서 뽑은 계약 판이면 그 판 프론트 코드 전체의 API 경로(코드 어디서도 부르지 않는 원본은 이 설치에 없다)
+SCREEN_PATHS = install.load_api_paths(OUT)
 # 원본 키 → 이 설치에서 읽는 경로와 근거(contract · contract-path · named · contract-unread · absent)
-WHERE = {k: install.api_of(SCREENS, op, known, SCREENS_COMPLETE) for k, (op, known, *_q) in {**SOURCES, **MORE}.items()}
+WHERE = {k: install.api_of(SCREENS, op, known, SCREENS_COMPLETE, SCREEN_PATHS) for k, (op, known, *_q) in {**SOURCES, **MORE}.items()}
 
 
 def src(k, *ids, query=""):
@@ -264,6 +284,10 @@ def trim_logs(b):
 
 
 TRIM = {
+    # 감독 관계는 역할 id 쌍만, 데이터 분류는 이름 · 키 · 연결 수만(설명 글은 버린다)
+    "roleSupervision": lambda b: {"supervisions": [only(x, "supervisor_role_id", "target_role_id") for x in b.get("supervisions") or []]},
+    "dataCategories": lambda b: {"categories": [only(x, "id", "name", "category_key", "is_system", "user_grant_count", "role_grant_count", "workflow_count",
+                                                     "connection_count", "api_tool_count", "updated_at") for x in b.get("categories") or []]},
     "genyLimits": trim_limits,
     "genySandboxes": trim_sandboxes,
     "genySnapshots": trim_snapshots,
@@ -430,21 +454,71 @@ with sync_playwright() as p:
     b = p.chromium.launch(headless=True)
     ctx = b.new_context(locale="ko-KR", storage_state=str(SESSION) if SESSION.exists() else None)
     logged_in_at = None
+    try:
+        bearer = os.environ.get("AEGIS_TOKEN") if KIND == "token" else json.loads(BEARER_FILE.read_text(encoding="utf-8")).get("token")
+    except (OSError, ValueError):
+        bearer = None
+    auth_mode = "bearer" if KIND == "token" else "cookie"
+
+    def token_in(body):
+        """로그인 응답 속 액세스 토큰(access_token · accessToken · token, data 안쪽 포함)."""
+        for d in (body, (body or {}).get("data") if isinstance(body, dict) else None):
+            if isinstance(d, dict):
+                for k in ("access_token", "accessToken", "token"):
+                    if isinstance(d.get(k), str) and len(d[k]) > 20:
+                        return d[k]
+        return None
 
     def login():
-        """화면으로 한 번 로그인하고 쿠키를 저장한다(다음 판은 이 쿠키로 읽는다)."""
-        global logged_in_at
+        """화면으로 한 번 로그인하고 쿠키를 저장한다(다음 판은 이 쿠키로 읽는다). 로그인 응답 · 로컬 저장소의 액세스 토큰도 잡아 둔다."""
+        global logged_in_at, bearer
+        if KIND != "browser-form":
+            return
+        got = {}
         pg = ctx.new_page()
         pg.set_default_timeout(30000)
+
+        def on_resp(r):
+            if r.request.method == "POST" and "login" in r.url.lower():
+                try:
+                    got.setdefault("token", token_in(r.json()))
+                except Exception:  # noqa: BLE001  JSON 이 아닌 응답
+                    pass
+        pg.on("response", on_resp)
         pg.goto(BASE + LOGIN.get("path", "/login"), wait_until="domcontentloaded")
         pg.wait_for_timeout(2500)
         pg.fill("input[type=email], input[name=email], input[type=text]", EMAIL)
         pg.fill("input[type=password]", PW)
         pg.keyboard.press("Enter")
         pg.wait_for_timeout(4500)
+        if not got.get("token"):
+            # 화면이 토큰을 로컬 저장소에 두는 설치: 이름에 token 이 든 값 가운데 JWT 꼴
+            vals = pg.evaluate("() => Object.keys(localStorage).filter(k => /token/i.test(k)).map(k => localStorage.getItem(k))")
+            got["token"] = next((v for v in vals or [] if isinstance(v, str) and re.fullmatch(r"[\w-]+\.[\w-]+\.[\w-]+", v.strip('"'))), None)
+            if got["token"]:
+                got["token"] = got["token"].strip('"')
         pg.close()
         ctx.storage_state(path=str(SESSION))
+        bearer = got.get("token") or bearer
+        if bearer:
+            BEARER_FILE.write_text(json.dumps({"token": bearer}), encoding="utf-8")
         logged_in_at = install.stamp(INSTALL)
+
+    def get(url):
+        """인증을 붙여 GET 한 번(설치 파일 limits.rps 간격). 쿠키로 거부되면 잡아 둔 액세스 토큰으로 다시 한 번 부르고, 되면 그 뒤로 토큰을 쓴다."""
+        global auth_mode
+        pace()
+        hdr = {"Accept": "application/json"}
+        if auth_mode == "bearer" and bearer:
+            hdr["Authorization"] = f"Bearer {bearer}"
+        r = ctx.request.get(BASE + url, headers=hdr, timeout=30000, fail_on_status_code=False)
+        if r.status in (401, 403) and auth_mode == "cookie" and bearer:
+            pace()
+            r2 = ctx.request.get(BASE + url, headers={**hdr, "Authorization": f"Bearer {bearer}"}, timeout=30000, fail_on_status_code=False)
+            if r2.status not in (401, 403):
+                auth_mode = "bearer"
+                return r2
+        return r
 
     def fetch(url, key=None):
         # 어느 원본 키를 어느 API 경로에서 읽었는지 남긴다(제품 화면 계약의 API 와 이어 종류 → 관리 화면을 찾는다)
@@ -455,7 +529,7 @@ with sync_playwright() as p:
         # 읽은 경로 · 시각(읽기가 남긴 감사 줄을 활동 기록에서 찾을 때 쓴다)
         reads.append((urlparse(url).path, round(time.time(), 1)))
         try:
-            r = ctx.request.get(BASE + url, headers={"Accept": "application/json"}, timeout=30000, fail_on_status_code=False)
+            r = get(url)
             st, text = r.status, r.text()
         except Exception:  # noqa: BLE001  연결 실패 · 시간 초과는 0
             return 0, None
@@ -495,7 +569,9 @@ with sync_playwright() as p:
         st0, body0 = first_read()
     if st0 in (401, 403):
         print(f"{FIRST:20s} {st0}")
-        print("로그인 뒤 첫 호출이 거부되어 멈춥니다. 다시 시도하지 않았고 raw.json 은 그대로입니다.")
+        print({"browser-form": "로그인 뒤 첫 호출이 거부되어 멈춥니다. 다시 시도하지 않았고 raw.json 은 그대로입니다.",
+               "token": "액세스 토큰(AEGIS_TOKEN)이 거부되어 멈춥니다. raw.json 은 그대로입니다.",
+               "session": "저장한 세션(login.session)이 거부되어 멈춥니다. 브라우저로 다시 로그인해 세션을 저장하세요. raw.json 은 그대로입니다."}[KIND])
         b.close()
         sys.exit(1)
 
@@ -663,6 +739,22 @@ with sync_playwright() as p:
         if perms is not None:
             data["rolePermissions"][str(r["id"])] = perms
     status["rolePermissions"] = next((c for c in codes if c != 200), 200)
+    # 데이터 분류마다 열람이 허용된 역할(역할 id 만, 사람은 수만). 분류의 변경 표시(수정 시각 · 허용 수)가 그대로면 앞 판을 쓴다
+    data["dataCategoryGrants"], codes = {}, [] if src("dataCategoryGrants") else ["absent"]
+
+    def grants_of(c):
+        s, body = fetch(src("dataCategoryGrants", c["id"]), "dataCategoryGrants")
+        if not isinstance(body, dict):
+            return s, None
+        rid = lambda x: x.get("subject_id") or x.get("role_id") or x.get("id") if isinstance(x, dict) else x  # noqa: E731
+        return s, {"roles": sorted({int(rid(x)) for x in body.get("roles") or [] if str(rid(x)).isdigit()}), "users": len(body.get("users") or [])}
+
+    for c in [x for x in (data.get("dataCategories") or {}).get("categories", []) if x.get("id") is not None and src("dataCategoryGrants")]:
+        s, g = detail("dataCategoryGrants", c["id"], [c.get("updated_at"), c.get("role_grant_count"), c.get("user_grant_count")], lambda: grants_of(c))
+        codes.append(s)
+        if g is not None:
+            data["dataCategoryGrants"][str(c["id"])] = g
+    status["dataCategoryGrants"] = next((c for c in codes if c != 200), 200)
     # 토큰 한도 정책(꺼진 정책 포함, 200건씩 끝까지). 대상 이름 · 메모 · 만든 사람은 버린다
     policies, page, st = [], 1, None if src("tokenPolicies") else "absent"
     while page <= 20 and src("tokenPolicies"):
@@ -904,7 +996,7 @@ with sync_playwright() as p:
         got, miss, where = {}, {}, {}
         for k, (op, known) in si.PRODUCT_GETS.items():
             # 경로는 이 설치의 화면 계약에서(위 원본과 같은 규칙). 이 설치에 없는 것은 부르지 않는다
-            where[k] = install.api_of(SCREENS, op, known, SCREENS_COMPLETE)
+            where[k] = install.api_of(SCREENS, op, known, SCREENS_COMPLETE, SCREEN_PATHS)
             if not where[k]["path"]:
                 miss[k] = "absent"
                 continue
@@ -959,7 +1051,7 @@ def learn_quiet():
 
 new_quiet = learn_quiet()
 carry()
-raw = {"readAt": install.stamp(INSTALL), "usageReadAt": usage_at, "details": details, "partial": partial, "carried": carried, "base": BASE, "install": INSTALL.get("name"), "collector": collector,
+raw = {"readAt": install.stamp(INSTALL), "usageReadAt": usage_at, "details": details, "partial": partial, "carried": carried, "auth": {"kind": KIND, "mode": auth_mode}, "base": BASE, "install": INSTALL.get("name"), "collector": collector,
        "status": status, "urls": urls, "badPaths": bad_paths,
        # 원본마다 이 설치의 어느 경로로 읽었나(화면 계약의 요소 · 계약 밖 · 이 설치에 없음)
        "sources": WHERE, "quietLearned": sorted(QUIET_LEARNED.get("paths") or {}) + new_quiet, "data": data}

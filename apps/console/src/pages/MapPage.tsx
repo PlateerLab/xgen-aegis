@@ -41,12 +41,15 @@ interface Props {
   onFull?: (on: boolean) => void;
   /** 방금 동기화로 추가 · 변경된 항목(그래프에서 잠시 빛나게) */
   flash?: { ids: Set<string>; at: number } | null;
+  /** 대시보드에서 넘어온 역할 층(대화에 그 층의 항목을 넣고 그래프에서 드러낸 뒤 비운다) */
+  lens?: { id: number; label: string; ids: string[]; text: string } | null;
+  onLens?: () => void;
 }
 
 const ALL_GROUPS: Group[] = ['subject', 'agent', 'means', 'asset', 'control', 'evidence', 'infra'];
 
 /** 관제: 전체 폭 그래프 하나와 그 위의 대화(아래 입력 막대 · 오른쪽 위 답 카드). 질문의 답을 그래프에서 강조하고, 고른 항목의 이어 묻기 · 조작은 답 카드에서, 상세는 오른쪽 구역에서 한다. */
-export function MapPage({ ont, selected, onSelect, question, onQuestion, view, onView, menuFocus, onMenuFocus, root, onRoot, hubFocus, onHubFocus, full = false, onFull, flash = null }: Props) {
+export function MapPage({ ont, selected, onSelect, question, onQuestion, view, onView, menuFocus, onMenuFocus, root, onRoot, hubFocus, onHubFocus, full = false, onFull, flash = null, lens = null, onLens }: Props) {
   // 사람 목록: 좁은 화면(1360 미만)에서는 접어 두고 그림에 자리를 준다
   const [listOpen, setListOpen] = useState(() => window.innerWidth >= 1360);
   const [groups, setGroups] = useState<Set<Group>>(new Set(ALL_GROUPS));
@@ -104,6 +107,15 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
     setIntent({ id: Date.now(), text: `「${menuFocus.label}」 화면의 항목`, answer });
     onMenuFocus?.(null);
   }, [menuFocus?.id ?? menuFocus]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 역할 층: 그 층의 항목을 대화 답으로 넣어 그래프에서 드러낸다(층의 종류 묶음은 켠다)
+  useEffect(() => {
+    if (!lens) return;
+    const objs = lens.ids.map((id) => w.get(id)).filter((o): o is NonNullable<typeof o> => !!o);
+    setGroups((g) => new Set([...g, ...objs.map((o) => OT[o.type]?.group).filter(Boolean)]));
+    const answer: Answer = { text: lens.text, rows: objs.map((o) => ({ id: o.id, path: [], facts: [] })), nodes: objs.map((o) => o.id) };
+    setIntent({ id: Date.now(), text: lens.label, answer });
+    onLens?.();
+  }, [lens?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // 선택을 풀면 상세 전체를 닫고 대화창으로 돌아온다
   useEffect(() => { if (!selected) setDetail(false); }, [selected]);
   // 보기 메뉴: 바깥을 누르면 닫는다

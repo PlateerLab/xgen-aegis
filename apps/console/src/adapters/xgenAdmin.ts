@@ -30,6 +30,11 @@ export interface AdminRaw {
   infra?: InfraRaw;
   /** 원본 키별 응답 코드(200 · 404 · 'quiet' 읽지 않기로 한 경로 …) */
   status?: Record<string, number | string>;
+  /** 가지별 사실 덮어쓰기(설치 폴더의 fact-overlays.json): 사실을 읽은 가지와 코드가 다른 가지에서 다시 읽은 결과.
+   *  가지 → 사실 id → { evidence: 그 가지의 근거 줄, props: 고친 값, absent: 그 가지에 없음 } */
+  factOverlays?: Record<string, Record<string, { evidence?: string; props?: Obj['props']; absent?: boolean }>>;
+  /** 설치가 돌리는 제품 가지(tools/branches.py): 저장소 → 가지 · 어디서 알았나, 정하지 못한 저장소의 기본값 */
+  branches?: { repos?: Record<string, { branch: string; from: string }>; default?: { branch: string; from: string } | null };
   /** 서버가 잠시 답하지 못해 앞 판 값을 이어 쓴 원본 → 그 값을 읽은 시각(tools/sync-xgen.py) */
   carried?: Record<string, string>;
   /** 원본 키별로 읽은 경로 */
@@ -193,15 +198,40 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
 
   // 코드에서 확인한 동작 · 내장 도구 · 샌드박스 · 외부 노출 경로(이들끼리의 링크는 오브젝트를 다 만든 뒤 CODE_FACT_LINKS 로)
   GENY.objects.filter((x) => CODE_FACT_IDS.includes(x.id)).forEach((x) => o(x.id, x.type, x.title, { ...x.props }));
-  // 제품 판: 사실을 읽은 저장소마다 설치가 돌리는 가지가 사실의 근거 가지와 같아야 그 설치의 사실로 본다(모르면 확인 안 됨)
-  const branches = productBranches(raw.infra);
-  const factsVerified = Object.keys(FACT_BASIS.commits).every((repo) => branches.get(repo) === FACT_BASIS.branch);
+  // 제품 판: 설치가 돌리는 저장소마다 가지(tools/branches.py: 설치 파일 · 이미지 · 번들 지문). 옛 원본(branches 없음)이면 이미지 경로에서
+  const branches = raw.branches ? new Map(Object.entries(raw.branches.repos ?? {}).map(([r, v]) => [r, v.branch])) : productBranches(raw.infra);
+  const branchOf = (repo: string) => branches.get(repo) ?? raw.branches?.default?.branch;
+  const onBasis = (repo: string) => branchOf(repo) === FACT_BASIS.branch;
+  // 근거 줄이 없는 표(도구 묶음 성격 · 코드 잠금 · 자체 호스팅 제공사 · 제품에 없는 결재 행위)는 사실을 읽은 가지와 같은 설치에서만 쓴다
+  const factsVerified = Object.keys(FACT_BASIS.commits).every(onBasis);
   const basis = `${FACT_BASIS.branch} · ${Object.entries(FACT_BASIS.commits).map(([r, c]) => `${r}@${c}`).join(' · ')}`;
-  objects.forEach((x) => { x.props.basis = basis; if (!factsVerified) x.props.unverified = true; });
-  // 근거 줄 확인(tools/scan-facts.mjs): 사실이 든 근거 줄이 설치가 돌리는 가지에서 그 뒤 바뀌었거나 없어졌거나 읽지 못했으면 바뀐 근거를
-  // 남긴다(staleRefs: 근거 재확인 필요). 근거 줄이 바뀐 것은 사실이 바뀐 것과 같지 않아 판정은 그대로 하고 표시만 한다.
-  // 가지가 다른 설치(위 factsVerified)만 판정에서 뺀다. 확인 결과가 없는 설치(제품 저장소가 없음)는 가지 확인만 한다
+  // 근거 줄 확인(tools/scan-facts.mjs): 근거 줄마다 설치 가지에서 근거 커밋 뒤 바뀌었는지.
+  //  사실을 읽은 가지와 같은 설치: 바뀐 근거가 있어도 판정하고 「근거 재확인 필요」(staleRefs)만 단다(줄이 바뀐 것이 사실이 바뀐 것은 아니다)
+  //  다른 가지의 설치: 근거 줄이 모두 그대로인 사실만 그 설치의 사실로 본다. 바뀌었거나 없어졌거나 읽지 못한 줄이 있으면 「판 확인 안 됨」
+  //  확인 결과가 없는 설치(제품 저장소가 없음): 근거 저장소의 가지가 사실을 읽은 가지와 같아야 한다
   const factResults: Record<string, string> | undefined = raw.facts?.results;
+  // 가지별 사실 덮어쓰기(설치 폴더의 fact-overlays.json): 사실의 근거 저장소가 도는 가지에서 다시 읽은 결과가 있으면 그것으로.
+  // 그 가지에 없는 것(absent)은 그래프에서 빼고, 다르게 동작하는 것은 속성을 고치고, 근거 줄은 그 가지의 것으로 바꾼다
+  const factBranch = (x: Obj) => { const r = parseEvidence(x.props.evidence, EVIDENCE_REPOS, FACT_BASIS.commits)[0]; return r ? branchOf(r.repo) : raw.branches?.default?.branch; };
+  const reread = new Set<string>();
+  for (let i = objects.length - 1; i >= 0; i--) {
+    const x = objects[i];
+    const b = factBranch(x);
+    const ov = b ? raw.factOverlays?.[b]?.[x.id] : undefined;
+    if (!ov) continue;
+    if (ov.absent) { objects.splice(i, 1); has.delete(x.id); continue; }
+    if (ov.props) Object.assign(x.props, ov.props);
+    if (ov.evidence) { x.props.evidence = ov.evidence; reread.add(x.id); }
+  }
+  /** 근거 글이 있는 사실이 이 설치에서 확인됐나(근거 글이 없으면 표와 같이 가지 일치) */
+  const factOk = (evidence: unknown) => {
+    const refs = parseEvidence(evidence, EVIDENCE_REPOS, FACT_BASIS.commits);
+    return refs.length ? refs.every((r) => onBasis(r.repo) || factResults?.[r.key] === 'same') : factsVerified;
+  };
+  objects.forEach((x) => {
+    x.props.basis = reread.has(x.id) ? `${factBranch(x)} 에서 다시 읽음` : basis;
+    if (!factOk(x.props.evidence)) x.props.unverified = true;
+  });
   const markStale = (x: Obj) => {
     if (!factResults) return;
     const stale = parseEvidence(x.props.evidence, EVIDENCE_REPOS, FACT_BASIS.commits).filter((r) => factResults[r.key] !== 'same');
@@ -220,7 +250,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   });
   Object.entries(DEPLOY_TEMPLATES).forEach(([id, props]) => {
     const x = objects.find((y) => y.id === id);
-    if (x) Object.entries(props).forEach(([k, t]) => { x.props[k] = fillDeploy(t, deploy, factsVerified); });
+    if (x) Object.entries(props).forEach(([k, t]) => { x.props[k] = fillDeploy(t, deploy, factOk(x.props.evidence)); });
   });
   // 운영 설정: 설치의 설정 카탈로그 전부(사실의 설정도 설치에 그 키가 있으면 설치 값으로). 메뉴는 그 설치에서 설정 카탈로그를 목록으로 보여 주는 화면
   const sameApi = (a: unknown, b: unknown) => String(a ?? '').split('?')[0].replace(/\/+$/, '') === String(b ?? '').split('?')[0].replace(/\/+$/, '');
@@ -268,6 +298,17 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     o(`tb-${k.id}`, 'ToolBundle', k.name, { key: k.id, locked: !!k.locked, hitl: false, effects: fx ?? [], ...(fx ? {} : { effectsUnknown: true }), rwSplit: false, ...(codeLocked(k.id) ? { codeLocked: true } : {}) });
   });
   Object.values(tpRoles).forEach((r: J) => (r.policy?.kinds ?? []).forEach((k: string) => roleIdByName[r.name] && l('allows', roleIdByName[r.name], `tb-${k}`)));
+  // 역할 감독: 위 역할이 바로 아래 역할의 사람 · 에이전트를 본다(제품: 한 단계만, 공유 대상 고르기는 아래로 끝까지)
+  if (read('roleSupervision')) (d.roleSupervision?.supervisions ?? []).forEach((s: J) => l('supervises', `r-${s.supervisor_role_id}`, `r-${s.target_role_id}`));
+  // 데이터 분류(데이터 접근 제어)와 분류마다 열람이 허용된 역할
+  if (read('dataCategories')) (d.dataCategories?.categories ?? []).forEach((c: J) => {
+    const id = `dc-${c.id}`;
+    o(id, 'DataCategory', String(c.name ?? `분류 #${c.id}`), filled({
+      key: c.category_key ? String(c.category_key) : undefined, system: c.is_system === true, workflows: int(c.workflow_count), connections: int(c.connection_count),
+      apiTools: int(c.api_tool_count), roleGrants: int(c.role_grant_count), userGrants: int(c.user_grant_count),
+    }));
+    (d.dataCategoryGrants?.[String(c.id)]?.roles ?? []).forEach((rid: number) => l('grantedTo', id, `r-${rid}`));
+  });
 
   // 결재: 행위 · 결재선 · 양식 · 평가지
   const formDetail: Record<string, J> = d.formDetails ?? {};
@@ -331,7 +372,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const toolOn = (id: string) => { const g = String(objects.find((x) => x.id === id)?.props.gate ?? ''); return !g || g.split('|').some(gateOn); };
   const sttSet = String(objects.find((x) => x.type === 'Setting' && x.props.key === 'GENY_STT_API_URL')?.props.value ?? '').trim() !== '';
   o('set-toolfamilies', 'Setting', '기본 도구 패밀리', {
-    key: 'GENY_TOOLS_ENABLED', value: TOOL_FAMILIES.filter((f) => famOn(f) && (f !== 'audio' || sttSet)).join(','), exists: true, readFrom: 'code', basis,
+    key: 'GENY_TOOLS_<FAMILY>_ENABLED', value: TOOL_FAMILIES.filter((f) => famOn(f) && (f !== 'audio' || sttSet)).join(','), exists: true, readFrom: 'code', basis,
     ...(factsVerified ? {} : { unverified: true }),
   });
   // 러너 배포 값: 역할은 파드 재고 응답(관리 API)이 먼저, 셸 격리 · 내부 토큰 · 패키지 저장소는 배포 값을 읽었으면 그 값
@@ -465,7 +506,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
       const title = apiName || (opt.mask || res.type !== 'Collection' ? `${res.label} #${rid.split('-')[1]}` : String(n.params?.collection_name).replace(/_[0-9a-f-]{8,}$/, ''));
       // 서버 MCP 는 제품 사실(MCP_SERVER_FACTS: 플랫폼 비밀값 상속 · 세션 생성 인증 없음)을 판 확인과 함께. API 도구의 대상 · 승인 여부는 원본에 없어 비운다
       o(rid, res.type, res.type === 'McpServer' && !opt.mask ? res.label : title, res.type === 'McpServer'
-        ? { ...MCP_SERVER_FACTS.props, evidence: MCP_SERVER_FACTS.evidence, basis, ...(factsVerified ? {} : { unverified: true }) } : {});
+        ? { ...MCP_SERVER_FACTS.props, evidence: MCP_SERVER_FACTS.evidence, basis, ...(factOk(MCP_SERVER_FACTS.evidence) ? {} : { unverified: true }) } : {});
       if (res.type === 'McpServer') markStale(objects.find((x) => x.id === rid)!);
       l('uses', id, rid);
       // 결재 대상 행위는 아래 「자산의 결재」에서 스키마 행위 표(대상 종류)로 잇는다
@@ -869,6 +910,10 @@ export interface LiveSnapshot {
   menus?: Menu[];
   /** 실데이터에서 생긴 종류(제품 화면 목록 줄) */
   types?: DynamicType[];
+  /** 설치 구조(build-live): 읽은 프론트 판(가지 · 커밋, 어디서 정했는지) · 권한 자원 수 · 이 설치에 없는 화면 */
+  structure?: { front?: string | null; head?: string | null; frontFrom?: string | null; rights?: number; notHere?: string[] };
+  /** 설치의 화면 설정(설치 파일 console): 첫 화면(home: dashboard · map), 역할 층 */
+  console?: { home?: 'dashboard' | 'map'; roleLayers?: boolean };
   /** 미연결: 이번 판에 읽지 못한 원본(응답 코드), 일부러 읽지 않은 원본, 그래서 판정하지 못한 규칙 */
   unread?: { failed: Record<string, number | string>; carried?: Record<string, string>; quiet: string[]; absent?: string[]; rules: { rule: string; title: string; objects: string[]; missing?: string[] }[];
     /** 일부만 읽은 원본(최근 몇 건만 읽는 목록 · 상한을 둔 상세): 원본 키, 그 원본이 만드는 종류, 읽은 수 · 전체 수 */

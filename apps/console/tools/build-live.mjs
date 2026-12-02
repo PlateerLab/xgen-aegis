@@ -23,6 +23,8 @@ const raw = JSON.parse(readFileSync(rawPath, 'utf8'));
 const installPath = process.env.AEGIS_INSTALL ?? resolve(HOME, 'install.json');
 const installDoc = existsSync(installPath) ? JSON.parse(readFileSync(installPath, 'utf8')) : {};
 const policy = installDoc.policy ?? undefined;
+// 설치의 화면 설정(첫 화면 · 역할 층). 화면이 판과 함께 받아 쓴다
+const consoleConf = installDoc.console && typeof installDoc.console === 'object' ? installDoc.console : undefined;
 S.setPolicy(policy);
 // 읽지 못한 원본(응답 코드)과 일부러 읽지 않은 원본('quiet': 읽기만 해도 제품에 기록이 남는 경로)
 // 'absent': 이 설치의 화면 계약에 그 원본을 읽는 요소가 없어 부르지 않은 원본(이 설치에 없는 기능, 실패가 아니다)
@@ -142,8 +144,12 @@ if (screensDoc) {
 if (existsSync(sidePath('kinds.json'))) raw.kinds = JSON.parse(readFileSync(sidePath('kinds.json'), 'utf8'));
 // 오류 출처(tools/scan-errors.py): 오류 함수 → 그 함수를 정의한 제품 저장소(오류 묶음 → 워크로드)
 if (existsSync(sidePath('error-sources.json'))) raw.errorSources = JSON.parse(readFileSync(sidePath('error-sources.json'), 'utf8'));
-// 제품 사실 근거 줄 확인(tools/scan-facts.mjs): 근거가 바뀐 사실은 판 확인 안 됨
+// 제품 사실 근거 줄 확인(tools/scan-facts.mjs)과 설치가 돌리는 가지(tools/branches.py): 어댑터가 사실마다 그 설치에서 확인됐는지 정한다
 if (existsSync(sidePath('facts.json'))) raw.facts = JSON.parse(readFileSync(sidePath('facts.json'), 'utf8'));
+if (existsSync(sidePath('branches.json'))) raw.branches = JSON.parse(readFileSync(sidePath('branches.json'), 'utf8'));
+// 가지별 사실 덮어쓰기: 그 설치가 가진 다시 읽은 사실(설치 파일 facts.overlays, 없으면 설치 파일 옆 fact-overlays.json)
+const overlaysPath = resolve(dirname(installPath), installDoc.facts?.overlays ?? 'fact-overlays.json');
+if (existsSync(overlaysPath)) raw.factOverlays = JSON.parse(readFileSync(overlaysPath, 'utf8'));
 let c = A.fromAdminApis(raw, { mask: true, agentName, personName });
 // 화면 목록(screen:*)이 다른 원본과 같은 경로이고 그 원본이 이미 항목을 만들면(그 원본을 빼면 항목이 사라지면) 그 화면 목록은 뺀다(같은 자원을 두 번 올리지 않는다).
 // 경로가 다르면(같은 자원 가족이라도 이력 · 보존 정책처럼 다른 자원) 남긴다. 사용자 글 칸은 동기화가 이미 버린다(sync-xgen trim_screen)
@@ -594,11 +600,11 @@ const unread = { failed: Object.fromEntries(bad), ...(Object.keys(carried).lengt
 // 설치 구조: 이 판이 읽은 프론트 판(가지 · 커밋, 어디서 정했는지)과 설치의 권한 자원 수, 이 설치에 없어 뺀 화면
 const structure = { front: screensDoc?.ref ?? null, head: screensDoc?.head ?? null, frontFrom: screensDoc?.refFrom ?? null, rights: envRes.size, notHere: notHere.map((x) => x.title),
   kinds: raw.kinds ? { ref: raw.kinds.ref, head: raw.kinds.head, from: raw.kinds.refFrom ?? null, count: raw.kinds.kinds.length } : null };
-const snap = { readAt: raw.readAt, source: c.source, basis: c.basis, desc: c.desc, objects: c.objects, links: c.links, menus, structure, types: c.types ?? [], unread, ...(policy ? { policy } : {}), changes };
+const snap = { readAt: raw.readAt, source: c.source, basis: c.basis, desc: c.desc, objects: c.objects, links: c.links, menus, structure, types: c.types ?? [], unread, ...(policy ? { policy } : {}), ...(consoleConf ? { console: consoleConf } : {}), changes };
 // 판이 같으면(통제 · 활동 기록 · 관리 화면 · 설치 구조 · 미연결 · 운영 정책이 모두 같으면) 공개 파일은 앞 판 그대로 둔다: 글자 하나 바뀌지 않아
 // 사이트에 다시 올릴 것도, 화면이 다시 받을 것도 없다. 확인한 시각은 판 정보(live-meta.json)에만 쓴다.
 // 관측 값(네트워크 누계 같은)과 동기화 시각 글귀만 바뀐 것은 다음 판에 같이 실린다
-const restOf = (s) => JSON.stringify([s.source, s.desc, s.menus, s.structure, s.types, s.unread, s.policy ?? null]);
+const restOf = (s) => JSON.stringify([s.source, s.desc, s.menus, s.structure, s.types, s.unread, s.policy ?? null, s.console ?? null]);
 const restSame = same && restOf(prev) === restOf(snap);
 // 관측값만 바뀐 판은 올리기 주기(설치 파일 publish.every, 기본 1800초)마다 한 번 새 판으로 싣는다(그 사이에는 앞 판 그대로)
 const obsDue = obsChanged && Date.parse(raw.readAt) - Date.parse(prev?.readAt ?? '') >= Number(installDoc.publish?.every ?? 1800) * 1000;

@@ -137,14 +137,18 @@ const ctxOf = (w, o) => ({ w, target: o, actor: null });
 // 설치 데이터가 없는 판(제품 예시)에는 화면 계약이 없어 계약 조작도 없다: 그 조작이 있어야 도는 시험은 건너뛰고(이유를 적는다), 계약이 있는데 조작이 없으면 실패
 const HAS_CONTRACT = (SNAP.menus ?? []).some((x) => x.actions?.length);
 class NoContract extends Error {}
-const need = (d, what) => {
+// 설치 계약이 있어도 그 종류를 다루는 조작이 하나도 없으면(제품에 그 기능이 없는 판: 결재 엔진이 없는 사이트 가지 등) 건너뛴다.
+// 그 종류의 조작은 있는데 이 조작만 없으면 실패다(계약 판의 회귀)
+const typed = (type) => (SNAP.menus ?? []).some((m) => (m.actions ?? []).some((a) => (a.types ?? []).includes(type)));
+const need = (d, what, type) => {
   if (d) return d;
   if (!HAS_CONTRACT) throw new NoContract(what);
+  if (type && !typed(type)) throw new NoContract(`${what} · 이 설치 계약에 그 종류의 조작이 없음`);
   throw new Error(`조작 없음: ${what}`);
 };
-const REQUIRED = () => need(MG.opFor('ApprovalAction', 'update', { sets: 'required' }), '결재 필수 바꾸기');
-const settingOp = (w, o) => need(MG.opFor('Setting', 'update', { sets: 'value', ctx: ctxOf(w, o) }), '설정 값 바꾸기');
-const REVOKE = () => need(MG.opFor('ToolException', 'update', { sets: 'status' }), '예외 회수');
+const REQUIRED = () => need(MG.opFor('ApprovalAction', 'update', { sets: 'required' }), '결재 필수 바꾸기', 'ApprovalAction');
+const settingOp = (w, o) => need(MG.opFor('Setting', 'update', { sets: 'value', ctx: ctxOf(w, o) }), '설정 값 바꾸기', 'Setting');
+const REVOKE = () => need(MG.opFor('ToolException', 'update', { sets: 'status' }), '예외 회수', 'ToolException');
 /** 결재 대기가 된 조작은 승인까지 한다(적용된 결과를 보는 시험용). */
 const settle = (s, r) => {
   if (r.ok && r.change.state === 'pending') s.decide(r.change.doc.obj.id, 'approve');
@@ -309,8 +313,8 @@ engine('검증', () => {
     ['한도 0', s.run('quota.create', { ...userQuota(null, 0), targetType: 'all_users' }, { target: null })],
     ['잠긴 묶음', grant(bundle(true), '2099-12-31')],
     ['지난 만료일', grant(bundle(false), '2020-01-01')],
-    ['쓰이는 자산 삭제', s.run(need(MG.opFor(used.type, 'delete', { ctx: ctxOf(w, used) }), '자산 삭제').id, {}, { target: used.id })],
-    ['기본 결재선으로 쓰이는 결재선 삭제', s.run(need(MG.opFor('ApprovalLine', 'delete'), '결재선 삭제').id, {}, { target: line.id })],
+    ['쓰이는 자산 삭제', s.run(need(MG.opFor(used.type, 'delete', { ctx: ctxOf(w, used) }), '자산 삭제', used.type).id, {}, { target: used.id })],
+    ['기본 결재선으로 쓰이는 결재선 삭제', s.run(need(MG.opFor('ApprovalLine', 'delete'), '결재선 삭제', 'ApprovalLine').id, {}, { target: line.id })],
   ];
   const applied = tried.filter(([, r]) => r.ok).map(([name]) => name);
   return [applied.length === 0 && s.st.changes.length === 0, applied.length ? `적용됨 ${applied.join(' · ')}` : ''];
@@ -344,6 +348,8 @@ const unfillable = (def, ctx) => {
 const UNCHANGED = '변경된 값이 없어';
 const NO_LINE = '결재선이 지정되지 않아';
 const FIXED_BUNDLE = '코드에서 고정한 묶음';
+// 값을 읽지 못한 항목(그 설치가 알려 주지 않는 값)에는 조작을 적용하지 않는다(제품과 같다)
+const UNKNOWN_VALUE = '값을 확인하지 못한 항목';
 for (const [id, data] of Object.entries(SETS)) {
   engine(`조작 전수(${id})`, () => {
     const w = m.buildOntology(data, null).world;
@@ -363,6 +369,7 @@ for (const [id, data] of Object.entries(SETS)) {
         if (!r.ok && r.error.startsWith(UNCHANGED)) { skipped.push(def.id); continue; }
         // 결재 필수인데 기본 결재선이 없는 행위는 요청을 받지 않는다(제품과 같다)
         if (!r.ok && r.error.startsWith(NO_LINE)) { skipped.push(`${def.id}(결재선 미지정)`); continue; }
+        if (!r.ok && r.error.startsWith(UNKNOWN_VALUE)) { skipped.push(`${def.id}(값 확인 안 됨)`); continue; }
         if (!r.ok) { failed.push(`${def.id} ${r.error}`); continue; }
         // 결재 대기는 문서만 올린 그래프와 승인된 그래프를 모두 본다
         const states = r.change.state === 'pending' ? ['pending', 'approved'] : [r.change.state];
@@ -593,7 +600,7 @@ engine('항목 상태를 물으면 지금 값으로 답함', () => {
   const a = SE.ask(w, o.findings, `${set.title} 지금 어떤 상태야?`);
   return [!!a && a.nodes?.[0] === set.id && /지금 「/.test(a.text), a ? a.text : '답 없음'];
 });
-console.log(`엔진 시험 ${enginePassed}/${engineTotal}${engineSkipped ? ` · 화면 계약이 없어 건너뜀 ${engineSkipped}(설치 데이터로 돌리면 함께 돈다: AEGIS_HOME=<설치 폴더>)` : ''}`);
+console.log(`엔진 시험 ${enginePassed}/${engineTotal}${engineSkipped ? ` · 건너뜀 ${engineSkipped}(화면 계약이 없거나 그 종류의 조작이 없는 판: 그 기능이 있는 설치 데이터로 돌리면 함께 돈다, AEGIS_HOME=<설치 폴더>)` : ''}`);
 await server.close();
 if (fail) { console.error(`검사 실패 ${fail}건`); process.exit(1); }
 console.log('검사 통과');

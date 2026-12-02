@@ -41,6 +41,11 @@ NS = INSTALL.get("namespaces") or {}
 # 설치 파일에 적힌 네임스페이스만 쓴다. 없으면 개발 설치의 이름으로 채우지 않는다(kubectl 은 전체 네임스페이스를 읽고, 플랫폼 네임스페이스는 데이터 서비스 주소에서 찾는다)
 PRODUCT_NS, PLATFORM_NS = NS.get("product"), NS.get("platform")
 COMPANY_DOMAINS = tuple(INSTALL.get("companyDomains") or [])
+# 인프라 길(설치 파일 infra): routes(쓸 길과 순서), kubectl(그 서버에서 kubectl 을 부르는 말, k3s 노드는 「k3s kubectl」),
+# kubeconfig · context(이 머신의 kubectl 길). 클러스터 객체를 다 보는 길(kubectl · ssh)과 ArgoCD 가 관리하는 것만 보는 길(argocd)을 가른다
+INFRA = INSTALL.get("infra") or {}
+KUBECTL = str(INFRA.get("kubectl") or "kubectl")
+FULL_VIEW = ("ssh", "kubectl")
 CTX = ssl.create_default_context()
 meta = {"commands": [], "missing": [], "routes": {}, "authFailures": {}}
 
@@ -139,6 +144,7 @@ KUBE_CMDS = [
     ("toppods", "kubectl top pods -A --no-headers"),
     ("apps", "kubectl get applications.argoproj.io -A -o json"),
 ]
+KUBE_CMDS = [(k, KUBECTL + c[len("kubectl"):]) for k, c in KUBE_CMDS]
 
 
 def remote_script(cmds):
@@ -289,9 +295,37 @@ def collect_ssh(cred, ports=()):
     return ssh_bundle(hsecs, ksecs)
 
 
-def ssh_bundle(hsecs, ksecs):
+def collect_local():
+    """이 머신의 kubectl 로 같은 목록을 읽는다(설치 파일 infra.kubeconfig · infra.context, 클러스터 안에서 돌면 그 서비스 계정). 호스트 명령은 없다.
+    첫 명령(version)이 안 되면 길이 막힌 것으로 본다."""
+    import shlex
+    flags = (["--kubeconfig", str(INFRA["kubeconfig"])] if INFRA.get("kubeconfig") else []) + (["--context", str(INFRA["context"])] if INFRA.get("context") else [])
+    lead = len(shlex.split(KUBECTL))
+    route = meta["routes"]["kubectl"] = {"path": "this machine kubectl" + (f" (context {INFRA['context']})" if INFRA.get("context") else ""), "ok": False}
+    ksecs = {}
+    for k, c in KUBE_CMDS:
+        args = shlex.split(c)
+        try:
+            r = subprocess.run(args[:lead] + flags + args[lead:], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
+            ksecs[k] = (r.returncode, r.stdout)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            ksecs[k] = (1, "")
+            if k == "version":
+                route["why"] = f"{type(e).__name__}"
+        meta["commands"].append(f"kubectl {c.split(' -o go-template')[0][len(KUBECTL) + 1:][:100]} -> rc {ksecs[k][0]}")
+        if k == "version" and ksecs[k][0] != 0:
+            route.setdefault("why", "kubectl version failed (no kubeconfig, context or access)")
+            missing("route", "kubectl (this machine)", route["why"])
+            return None
+    route["ok"] = True
+    out = ssh_bundle({}, ksecs, "kubectl")
+    out["host"] = None
+    return out
+
+
+def ssh_bundle(hsecs, ksecs, route="ssh"):
     """명령 출력(구역별) → K8s 객체 목록 · Secret 이름 · top · 호스트 한 칸."""
-    objs, out = [], {"route": "ssh"}
+    objs, out = [], {"route": route}
     for k in ("nodes", "pods", "workloads", "net", "istio", "cilium", "storage", "config", "hpa", "apps"):
         rc, body = ksecs.get(k, (1, ""))
         try:
@@ -636,7 +670,7 @@ def build_network(objs, workloads, policies, route):
             "networkPolicies": policies,
             "workloadsWithoutNetworkPolicy": without, "workloadsWithoutEgressPolicy": no_egress,
             "policyCoverage": {"workloads": len(workloads), "withPolicy": len(workloads) - len(without), "withoutPolicy": len(without), "withEgressPolicy": len(workloads) - len(no_egress),
-                               "scope": "all namespaces (kubectl)" if route == "ssh" else "resources managed by ArgoCD apps only; policies created outside ArgoCD and namespaces without an ArgoCD app are not visible"},
+                               "scope": "all namespaces (kubectl)" if route in FULL_VIEW else "resources managed by ArgoCD apps only; policies created outside ArgoCD and namespaces without an ArgoCD app are not visible"},
             "nodePorts": [{"service": f"{s['namespace']}/{s['name']}", "nodePort": p["nodePort"], "port": p["port"]} for s in services for p in s["ports"] if p.get("nodePort")],
             "controllers": {"istio": {"present": bool(kinds & {"Gateway", "VirtualService", "DestinationRule"}) or "istio-system" in ns_seen,
                                       "evidence": sorted(kinds & {"Gateway", "VirtualService", "DestinationRule"})},
@@ -808,7 +842,7 @@ def build_cluster(k8s, pods, workloads):
     gpu_req = sum(gpu_request(w) * max(len(w["pods"]), 1) for w in workloads)
     return {"name": INSTALL.get("cluster") or INSTALL.get("name"), "serverVersion": k8s.get("serverVersion"), "nodes": nodes, "nodeCount": len(nodes), "gpuRequestedByPods": gpu_req,
             "namespacesSeen": sorted({w["namespace"] for w in workloads if w["namespace"]}),
-            "argocdCache": k8s.get("cache"), "source": "kubectl" if k8s["route"] == "ssh" else "argocd-api"}
+            "argocdCache": k8s.get("cache"), "source": "kubectl" if k8s["route"] in FULL_VIEW else "argocd-api"}
 
 
 # ---------------------------------------------------------------- 호스트 · 모델 서빙 · 샌드박스 (product 가 채우는 부분)
@@ -1172,7 +1206,7 @@ def build_sandbox(objs, workloads, configmaps, policies, product, route, service
         if ns:
             in_ns = [p["name"] for p in policies if p["namespace"] == ns]
             out["networkPoliciesInWorkerNamespace"] = in_ns
-            scope = "" if route == "ssh" else " among the ArgoCD-managed resources read (a policy created outside ArgoCD would not be visible on this route)"
+            scope = "" if route in FULL_VIEW else " among the ArgoCD-managed resources read (a policy created outside ArgoCD would not be visible on this route)"
             out["egressControl"] = (f"no NetworkPolicy in namespace {ns}{scope}" if not in_ns
                                     else f"namespace {ns} has NetworkPolicies {in_ns}; worker pod labels were not readable, so whether they select the workers is unknown")
         else:
@@ -1297,13 +1331,18 @@ def main():
     cred = creds()
     # 제품 판을 먼저 읽는다: 호스트 명령이 모델 주소가 가리키는 노드 포트를 쓴다
     product = collect_product(cred, state)
-    # --no-ssh: 주기 실행에서는 SSH 로그인을 반복하지 않고 ArgoCD · 제품 API 만 쓴다
-    k8s = None if "--no-ssh" in sys.argv else collect_ssh(cred, node_model_ports(product))
-    if k8s is None:
-        k8s = collect_argocd(cred, state)
+    # 클러스터 길: 설치 파일 infra.routes 순서(없으면 설치 파일에 적힌 길: kubectl · ssh · argocd). 먼저 되는 길 하나를 쓴다.
+    # --no-ssh 는 ssh 를 뺀다(손으로 돌릴 때)
+    order = INFRA.get("routes") or [r for r, there in (("kubectl", INFRA.get("kubeconfig") or INFRA.get("context")), ("ssh", JUMP_IP or HOST_IP), ("argocd", ARGOCD)) if there]
+    order = [r for r in order if not (r == "ssh" and "--no-ssh" in sys.argv)]
+    k8s = None
+    for r in order:
+        k8s = collect_local() if r == "kubectl" else collect_ssh(cred, node_model_ports(product)) if r == "ssh" else collect_argocd(cred, state) if r == "argocd" else None
+        if k8s is not None:
+            break
     if k8s is None:
         k8s = {"route": "none", "objs": [], "serverVersion": None, "secrets": None, "top": None, "host": None}
-        missing("cluster", "all Kubernetes objects", "neither ssh nor argocd route worked")
+        missing("cluster", "all Kubernetes objects", f"no cluster route worked (tried: {', '.join(order) or 'none configured'})")
     objs = k8s["objs"]
 
     pods = [pod_row(p) for p in of_kind(objs, "Pod")]
@@ -1342,7 +1381,7 @@ def main():
              "gpus": [{k: g.get(k) for k in ("index", "name", "memoryUsedPct", "utilizationPct")} for g in (host or {}).get("gpus") or []],
              "requested": next((n.get("requested") for n in cluster["nodes"] if n.get("requested")), None),
              "sandboxWorkers": {k: sb.get(k) for k in ("countNow", "memoryUsedBytes", "memoryLimitBytes", "coresUsed", "coresLimit")} if sb else None}
-    if k8s["route"] != "ssh":
+    if k8s["route"] not in FULL_VIEW:
         missing("usage", "kubectl top nodes / pods (per-pod CPU and memory)", "metrics API is not readable through ArgoCD or the product API; needs kubectl")
         # 읽지 못한 네임스페이스: 데이터 서비스가 도는 플랫폼 네임스페이스(주소 · 설치 파일에서)와 ArgoCD 자신의 네임스페이스. 이름을 적어 두지 않고 읽은 것에서 댄다
         seen_ns = set(cluster["namespacesSeen"])
@@ -1354,10 +1393,10 @@ def main():
     if not (state / "pg.json").is_file():
         missing("modelServing", "modelConfigRef.pg (LLM model config rows from PostgreSQL)", "pg.json was not present when this ran; the product catalog ids are filled instead")
 
-    routes = [r for r in ("ssh", "argocd", "product") if (meta["routes"].get(r) or {}).get("ok")]
-    source = "+".join({"ssh": "kubectl+host", "argocd": "argocd-api", "product": "product-api"}[r] for r in routes) or "none"
+    routes = [r for r in ("kubectl", "ssh", "argocd", "product") if (meta["routes"].get(r) or {}).get("ok")]
+    source = "+".join({"kubectl": "kubectl", "ssh": "kubectl+host", "argocd": "argocd-api", "product": "product-api"}[r] for r in routes) or "none"
     # 구역마다 어느 길에서 왔는지(kubectl · argocd · host · product-api)
-    kube = {"ssh": "kubectl", "argocd": "argocd"}.get(k8s["route"])
+    kube = {"ssh": "kubectl", "kubectl": "kubectl", "argocd": "argocd"}.get(k8s["route"])
     prod = "product-api" if product else None
 
     def src(*parts):

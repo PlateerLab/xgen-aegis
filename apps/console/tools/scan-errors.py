@@ -4,7 +4,7 @@
 
     python tools/scan-errors.py <원본 폴더>     → <원본 폴더>/error-sources.json
 
-- 저장소 · 가지는 설치 이미지 경로(<레지스트리>/<제품>/<가지>/<저장소>:<태그>, infra.json 의 ArgoCD 이미지)에서, 저장소 폴더는 설치 파일 repos.
+- 저장소 · 가지는 tools/branches.py 가 정한 것(branches.json), 저장소 폴더는 설치 파일 repos.
 - 여러 저장소에 같은 함수가 있으면 그 오류의 경로(api/<마디>/…)를 라우터로 갖는 저장소로 좁힌다. 그래도 여럿이거나 없으면 잇지 않는다(추측하지 않는다).
 - 저장소 커밋 · 함수 목록이 앞 판과 같으면 다시 찾지 않는다. 작업 트리는 건드리지 않고 git 참조에서만 읽는다.
 """
@@ -30,7 +30,6 @@ def git(repo, *a):
 
 def main():
     raw = json.loads((RAW / "raw.json").read_text(encoding="utf-8"))
-    infra = json.loads((RAW / "infra.json").read_text(encoding="utf-8")) if (RAW / "infra.json").exists() else {}
     base = install.repos(INSTALL)
     if not base:
         print("저장소 폴더 없음(설치 파일 repos): 오류 출처를 찾지 않음")
@@ -43,12 +42,15 @@ def main():
         parts = [p for p in str(x.get("endpoint") or "").strip("/").split("/") if p and p != "api" and not p.startswith("v") and re.fullmatch(r"[a-z][\w-]*", p)]
         if x.get("fn") and parts:
             seg.setdefault(str(x["fn"]), set()).add(parts[0])
-    repos = {}
-    for app in infra.get("argocd") or []:
-        for img in app.get("images") or []:
-            m = re.search(r"/([^/:]+)/([^/:]+):[^/]*$", img)
-            if m and (base / m.group(2) / ".git").exists():
-                repos.setdefault(m.group(2), f"origin/{m.group(1)}")
+    # 설치가 돌리는 저장소 · 가지(tools/branches.py). 이미지로 정한 저장소가 없으면 기본 가지(번들 지문 · 설치 파일)를 가진 저장소 모음의 레포
+    try:
+        br = json.loads((RAW / "branches.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        br = {}
+    repos = {r: f"origin/{v['branch']}" for r, v in (br.get("repos") or {}).items() if (base / r / ".git").exists()}
+    if not repos and br.get("default"):
+        d = br["default"]["branch"]
+        repos = {x.name: f"origin/{d}" for x in base.iterdir() if (x / ".git").exists() and git(x, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{d}").strip()}
     heads = {r: git(base / r, "rev-parse", "--verify", "-q", ref).strip() for r, ref in repos.items()}
     heads = {r: h for r, h in heads.items() if h}
     try:

@@ -126,8 +126,9 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
     const gpus: J[] = h.gpus ?? [];
     o(id, 'InfraNode', nodes.length > 1 ? `서버 ${i + 1}` : '서버', filled({
       scope: 'cluster',
-      cpuCores: pct(Number(n.capacity?.cpu ?? h.cpuCount)),
-      memoryGB: n.capacity?.memory ? Math.round(Number(n.capacity.memory) / GB) : undefined,
+      cpuCores: pct(n.capacity?.cpu !== undefined ? milli(n.capacity.cpu) / 1000 : Number(h.cpuCount)),
+      // 노드 용량은 길마다 꼴이 다르다(ArgoCD 길은 바이트 수, kubectl 길은 「131663060Ki」 같은 수량 글자)
+      memoryGB: n.capacity?.memory ? Math.round(memMB(n.capacity.memory) / 1024) : undefined,
       cpuRequestPct: pct(n.requested?.cpuPctOfCapacity),
       memRequestPct: pct(n.requested?.memoryPctOfCapacity),
       cpuUsedPct: pct(h.cpuUsagePct),
@@ -176,7 +177,26 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
   });
   const wlId = new Map<string, string>();
   const wlOfConfig = new Map<string, string[]>();
-  const workloads: J[] = raw.workloads;
+  // 컨트롤러 없이 뜬 파드(샌드박스 워커 · 디버그 파드, 클러스터를 다 읽는 길에서만 보인다)는 이름에 무작위 꼬리 · 노드 이름이 붙어 판마다 바뀐다:
+  // 생성 이름(앞부분)마다 한 워크로드로 묶고(파드 수는 복제 수) 노드 이름은 가린다
+  const nodeNames = ((raw.cluster?.nodes ?? []) as J[]).map((n) => String(n.name ?? '')).filter((n) => n.length >= 3);
+  const baseOf = (name: string) => nodeNames.reduce((s, n) => s.split(n).join('node'), name).replace(/-[0-9a-f]{8,}$/, '').replace(/-[a-z0-9]{5}$/, '');
+  const workloads: J[] = [];
+  const bare = new Map<string, J[]>();
+  ((raw.workloads ?? []) as J[]).forEach((w) => {
+    if (w.kind !== 'Pod') { workloads.push(w); return; }
+    const k = `${w.namespace}/Pod/${baseOf(String(w.name))}`;
+    bare.set(k, [...(bare.get(k) ?? []), w]);
+  });
+  const podAlias = new Map<string, string>();
+  bare.forEach((ws, k) => {
+    ws.forEach((w) => podAlias.set(w.id, k));
+    workloads.push({
+      ...ws[0], id: k, name: k.split('/Pod/')[1], pods: ws.flatMap((w) => w.pods ?? []), nodes: [...new Set(ws.flatMap((w) => w.nodes ?? []))],
+      restarts: ws.reduce((s, w) => s + (Number(w.restarts) || 0), 0),
+      replicas: { desired: ws.length, ready: ws.reduce((s, w) => s + (Number(w.replicas?.ready) || 0), 0), available: null, updated: null },
+    });
+  });
   workloads.forEach((w) => {
     const id = `wl-${slug(`${w.namespace}-${w.name}`)}`;
     wlId.set(w.id, id);
@@ -228,6 +248,8 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
   const workers = raw.sandbox?.workers ?? {};
   // 워커 구역: 제품 응답의 값, 없으면 수집기가 러너 설정 · 설치 파일에서 읽은 값, 워커 파드를 읽었으면 그 구역. 모르면 비워 두고 정책 판정도 하지 않는다
   const workerNs = String(workers.namespace ?? raw.sandbox?.workerNamespace ?? (raw.sandbox?.workerSpec ?? [])[0]?.id?.split('/')[0] ?? '');
+  // 묶은 파드를 가리키던 것(저장소 · 서빙 · 러너)은 묶음 워크로드로
+  podAlias.forEach((to, from) => { const id = wlId.get(to); if (id) wlId.set(from, id); });
   // 워커가 있는 구역에 정책이 하나도 없으면 워커도 제한이 없다(워커를 고르는 정책을 읽은 경우에는 그 값을 따른다)
   const workerPolicies: J[] | null = Array.isArray(raw.sandbox?.networkPoliciesSelectingWorkers) ? raw.sandbox!.networkPoliciesSelectingWorkers : null;
   const nsPolicies = (raw.network?.networkPolicies ?? []).filter((p: J) => p.namespace === workerNs);

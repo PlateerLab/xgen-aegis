@@ -600,3 +600,26 @@ textarea.prop-input { width: 100%; resize: vertical; line-height: 1.5; display: 
 .ctl-rail:hover { background: var(--gray-50); color: #3b5bdb; }
 .ctl-side[hidden] { display: none; }
 .ctl-full-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; padding: 0; }
+
+/* 대시보드(설치 첫 화면 · 역할 층) */
+.dash-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.dash-head h2 { margin: 0 0 4px; font-size: 20px; }
+.dash-roles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.chip-btn { border: 1px solid var(--gray-200); background: #fff; border-radius: 999px; padding: 4px 12px; font-size: 13px; cursor: pointer; color: var(--gray-800); }
+.chip-btn:hover { border-color: var(--primary); }
+.chip-btn.on { background: var(--primary-bg); border-color: var(--primary); color: var(--primary); font-weight: 600; }
+.chip-btn .muted { margin-left: 4px; font-size: 12px; }
+.dash-layers td, .dash-layers th { white-space: nowrap; }
+.dash-layers tr.sel td { background: var(--primary-bg); }
+.dash-bar { position: relative; min-width: 120px; height: 18px; display: flex; align-items: center; }
+.dash-bar span { display: block; height: 8px; border-radius: 0 4px 4px 0; background: var(--primary); opacity: .75; min-width: 2px; }
+.dash-bar em { font-style: normal; margin-left: 8px; font-variant-numeric: tabular-nums; font-size: 13px; }
+.dash-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.dash-grid .card { margin-bottom: 0; }
+.dash-grid + .card { margin-top: 16px; }
+.dash-kv { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 13px; }
+.dash-kv > .muted:first-child { min-width: 96px; }
+.dash-sub { margin-top: 14px; }
+.dash-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.7; max-height: 260px; overflow: auto; }
+@media (max-width: 1200px) { .dash-grid { grid-template-columns: 1fr; } }
+.dash-scroll { overflow-x: auto; }

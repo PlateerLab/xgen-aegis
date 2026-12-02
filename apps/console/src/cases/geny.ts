@@ -4,6 +4,7 @@
 // 자원 종류 · 토큰 관리 뎁스 · 인증 토큰 · 키는 xgen-workflow develop b5c77e2 · xgen-workflow-sandbox develop 424db07 코드에서 읽은 사실이다(근거 속성에 파일 · 줄).
 // 조직 · 사용자 · 에이전트 이름과 수치는 가상 값이다.
 
+import { FACT_EVIDENCE } from './geny-evidence';
 import { buildBaseline } from '../model/baseline';
 import type { CaseData, Link, Obj } from '../model/world';
 
@@ -696,21 +697,21 @@ const PLATFORM_SETTINGS: Obj[] = [
   missingSet('set-turntokens', '한 턴 토큰 한도', 'EXECUTION_MAX_TOKENS', '0', 'budget', '(실행 예산 코드 고정)', '한 턴의 토큰 한도는 0(무제한)으로 고정되어 있고 변경하는 설정이 없습니다. 실행 중인 턴은 사용량 한도로 중단되지 않습니다.'),
   missingSet('set-turncost', '한 턴 비용 한도', 'EXECUTION_MAX_COST', '0', 'budget', '(실행 예산 코드 고정)', '한 턴의 비용 한도는 0(무제한)으로 고정되어 있고 변경하는 설정이 없습니다.'),
   missingSet('set-outputgate', '에이전트 결과물 저장 결재', 'AGENT_OUTPUT_UPLOAD_APPROVAL', 'bypass', 'approval', NONE_MENU, '에이전트가 결과물을 사용자의 파일 저장소 「결과물」 폴더에 저장하는 경로는 파일 저장소 업로드 결재를 거치지 않습니다.'),
-  missingSet('set-reslimitadmin', '자원 한도 관리 화면', 'RESOURCE_LIMIT_ADMIN', 'none', 'budget', NONE_MENU, '워커 파드 자원 · 보관 상한 · 터미널 수 · 환경 캐시 같은 한도는 배포 설정이나 코드 상수로만 정해집니다. 관리 화면 · 권한 키 · 변경 이력이 없습니다.'),
+  missingSet('set-reslimitadmin', '자원 한도 관리 화면', 'RESOURCE_LIMIT_ADMIN', 'none', 'budget', NONE_MENU, '워커 파드 자원 · 터미널 수 · 환경 캐시 같은 한도는 배포 설정이나 코드 상수로만 정해지고 관리 화면 · 권한 키 · 변경 이력이 없습니다. 에이전트별 작업 공간 · 샌드박스 저장 한도와 이를 따르는 보관 상한만 관리 화면에서 바꾸고 변경 이력이 남습니다.'),
   missingSet('set-resaudit', '자원 관리 행위 감사 기록', 'RESOURCE_ADMIN_AUDIT', 'none', 'evidence', NONE_MENU, '파드 삭제 · 샌드박스 비우기 · 작업 공간 회수 · 세션 종료 · 환경 캐시 삭제는 프로세스 로그에만 남습니다. 실행한 관리자와 시각을 조회하는 감사 표가 없습니다(한도 변경은 변경 이력 표에 남습니다).'),
-  missingSet('set-resview', '자원 현황 관리 화면', 'RESOURCE_ADMIN_VIEW', 'none', 'evidence', NONE_MENU, '개인 SSH 서버 · 대화 공유 링크 · 사용자 PC 폴더는 본인만 조회할 수 있습니다. 예약 작업은 에이전트별 작업 목록만 있고 설치 전체 목록이 없습니다. 관리자가 전체 현황을 확인하는 목록이 없습니다.'),
+  missingSet('set-resview', '자원 현황 관리 화면', 'RESOURCE_ADMIN_VIEW', 'none', 'evidence', NONE_MENU, '개인 SSH 서버 · 대화 공유 링크 · 사용자 PC 폴더는 본인만 조회할 수 있습니다. 예약 작업은 에이전트별 · 사용자별 목록과 주인 정보 없이 이름과 다음 실행 시각만 주는 스케줄러 상태 API 만 있습니다. 관리자가 전체 현황을 확인하는 목록이 없습니다.'),
   deploySet('set-sbxrole', '러너 역할', 'SANDBOX_ROLE', 'legacy', 'isolation', SBX_MENU, 'control 은 사용자별 워커 파드를 만들어 명령을 실행하고 legacy 는 한 파드가 모든 소유자를 같은 계정으로 실행합니다. 값을 지정하지 않은 경우 legacy 로 기동합니다.', { evidence: 'SBX@d856c63 app/core/settings.py:217-218' }),
-  deploySet('set-sbxtoken', '러너 내부 토큰', 'SANDBOX_INTERNAL_TOKEN', 'empty', 'isolation', SBX_MENU, '값이 있는 경우 러너 API 와 workflow 내부 색인 API 가 내부 토큰 헤더를 요구합니다. 빈 값인 경우 두 API 가 인증 없이 열리고, 값이 설정됐는지 알려 주는 API 가 없습니다.'),
+  deploySet('set-sbxtoken', '러너 내부 토큰', 'SANDBOX_INTERNAL_TOKEN', 'empty', 'isolation', SBX_MENU, '값이 있는 경우 러너 API 와 workflow 내부 API(색인 · 배포 발행 · 예약 멈춤)가 내부 토큰 헤더를 요구합니다. 빈 값인 경우 이 API 들이 인증 없이 열리고, 값이 설정됐는지 알려 주는 API 가 없습니다.'),
   deploySet('set-pkgindex', '패키지 저장소', 'PIP_INDEX_URL', 'public', 'isolation', SBX_MENU, '패키지 저장소 주소를 지정하지 않은 경우 공용 저장소에서 설치합니다. 러너가 워커 파드에 같은 값을 전달합니다.'),
   deploySet('set-turnidle', '턴 유휴 제한', 'GENY_TURN_IDLE_TIMEOUT_S', '600', 'budget', DEPLOY_MENU, '턴이 아무 동작 없이 이 시간을 넘으면 종료합니다.'),
   deploySet('set-turnwall', '턴 상한', 'GENY_TURN_MAX_WALL_S', '43200', 'budget', DEPLOY_MENU, '턴 하나가 실행될 수 있는 최대 시간입니다.'),
   deploySet('set-appllm', '앱 LLM 요청 한도', 'XGEN_APP_LLM_RPM', '60', 'budget', DEPLOY_MENU, '앱마다 분당 요청 수와 동시 호출 8건을 제한합니다. 토큰은 에이전트 주인의 사용량으로 집계됩니다.'),
-  deploySet('set-gc', '작업 공간 버전 보관', 'XGEN_CLOUD_GC_VERSION_DAYS', '90', 'evidence', DEPLOY_MENU, '작업 공간 파일의 이전 버전을 보관하는 기간입니다. 관리자가 회수를 실행하면 기간이 지난 버전을 삭제합니다.'),
+  deploySet('set-gc', '작업 공간 버전 보관', 'XGEN_CLOUD_GC_VERSION_DAYS', '90', 'evidence', DEPLOY_MENU, '작업 공간 파일의 이전 버전을 보관하는 기간입니다. 하루 한 번 도는 자동 회수와 관리자가 실행하는 회수가 기간이 지난 버전을 삭제합니다.'),
   deploySet('set-freeze', '에이전트 고정 기능', 'AGENT_FREEZE_ENABLED', 'true', 'approval', DEPLOY_MENU, '끄지 않은 경우 켜져 있습니다. 관리 화면의 설정 목록에는 이 키가 없습니다.'),
   deploySet('set-appsenabled', '앱 기능', 'XGEN_APPS_ENABLED', 'true', 'isolation', DEPLOY_MENU, '에이전트가 앱을 만들고 실행하는 기능입니다. 기본은 켜짐이고 비상용으로만 끕니다.'),
   deploySet('set-appllmenabled', '앱 LLM 기능', 'XGEN_APP_LLM_ENABLED', 'true', 'budget', DEPLOY_MENU, '앱 코드가 플랫폼 LLM 을 호출하는 기능입니다. 기본은 켜짐이고 비상용으로만 끕니다.'),
   deploySet('set-appidle', '앱 유휴 종료', 'SANDBOX_APP_IDLE_TTL_S', '0', 'budget', SBX_MENU, '0 은 유휴 상태에서도 앱을 내리지 않습니다.'),
-  deploySet('set-workcache', '작업 캐시 상한', 'SANDBOX_WORK_CACHE_MAX_GB', '10', 'budget', SBX_MENU, '러너가 작업 트리 캐시에 쓰는 디스크 상한입니다.'),
+  deploySet('set-workcache', '작업 캐시 상한', 'SANDBOX_WORK_CACHE_MAX_GB', '10', 'budget', SBX_MENU, '러너 작업 트리의 디스크 사용량을 견주는 상한입니다. 넘어도 지우지 않고 로그와 관리 화면에 초과로만 알립니다.'),
   deploySet('set-mcplogkeep', 'MCP 호출 기록 보존', 'MCP_CALL_LOG_RETENTION_DAYS', '90', 'evidence', DEPLOY_MENU, '이 기간이 지난 MCP 호출 기록을 삭제합니다.'),
 ];
 
@@ -734,7 +735,7 @@ export const ADMIN_SETTINGS: { id: string; title: string; key: string; menu: str
   { id: 'set-llmbinding', title: '이름 붙인 LLM 키 사용', key: 'LLM_CREDENTIAL_BINDING_ENABLED', menu: '환경 설정 > LLM', test: 'false' },
   { id: 'set-inactivity', title: '비활동 세션 만료', key: 'INACTIVITY_TIMEOUT_MIN', menu: '환경 설정 > 전체 설정', test: '0' },
   { id: 'set-impersonate', title: '슈퍼유저 대리 로그인', key: 'SUPERUSER_IMPERSONATION_ENABLED', menu: '환경 설정 > 전체 설정', test: 'false' },
-  { id: 'set-toolfamilies', title: '기본 도구 패밀리', key: 'GENY_TOOLS_ENABLED', menu: DEPLOY_MENU, test: 'web,parsing,ssh,workflow,filesystem,shell,agent_builder' },
+  { id: 'set-toolfamilies', title: '기본 도구 패밀리', key: 'GENY_TOOLS_<FAMILY>_ENABLED', menu: DEPLOY_MENU, test: 'web,parsing,ssh,workflow,filesystem,shell,agent_builder' },
   { id: 'set-agentbuilder', title: '에이전트 만들기 하루 한도', key: 'GENY_AGENT_BUILDER_DAILY_LIMIT', menu: DEPLOY_MENU, test: '20' },
   { id: 'set-kbttl', title: '지식 컬렉션 보관 기한', key: 'KNOWLEDGE_TTL_MAX_DAYS', menu: '지식 운영 > 컬렉션', test: '90' },
   { id: 'set-fsttl', title: '파일 저장소 보관 기한', key: 'FILESTORE_TTL_MAX_DAYS', menu: '지식 운영 > 파일 저장소 관리', test: '90' },
@@ -1037,7 +1038,7 @@ const objects: Obj[] = [
   o('set-toolperm', 'Setting', '도구 권한 판정', { key: 'TOOL_PERMISSION', value: 'off', menu: '사용자 / 접근제어 > 도구 권한', exists: true }),
   o('set-tpdefault', 'Setting', '기본 적용 방식', { key: 'TOOL_PERMISSION_DEFAULT_MODE', value: 'observe', menu: '사용자 / 접근제어 > 도구 권한', exists: true }),
   o('set-apfail', 'Setting', '결재 규칙이 없는 경우', { key: 'APPROVAL_POLICY_MISSING', value: 'pass', menu: '(결재 엔진 공통 동작)', exists: false, failOpen: true, area: 'approval', behavior: '결재 규칙 표에 행이 없는 경우 결재가 필요 없는 것으로 봅니다. 배포 결재 호출부는 규칙을 읽지 못해도 진행합니다. 새 설치는 규칙이 비어 있어 모든 행위가 결재 없이 열립니다.' }),
-  o('set-deployfb', 'Setting', '배포 발행본이 없는 경우', { key: 'DEPLOY_PUBLICATION_FALLBACK', value: 'live_original', menu: '(배포 실행 공통 동작)', exists: false, failOpen: true, area: 'isolation', behavior: '배포 대화가 쓸 발행본이 없거나 조회에 실패한 경우 결재를 거친 사본 대신 원본(라이브) 정의로 답합니다. 승인 뒤 발행까지(15초 주기, 원본에 진행 중인 대화가 있으면 끝날 때까지) 원본이 응답하고, 그동안 게스트 대화는 원본의 기억 · 작업 공간 · 에이전트 단위 샌드박스를 씁니다. 기억 쓰기 도구는 제외되지만 읽기 전용 처리와 증류 끄기는 고정본에만 적용됩니다.' }),
+  o('set-deployfb', 'Setting', '배포 발행본이 없는 경우', { key: 'DEPLOY_PUBLICATION_FALLBACK', value: 'live_original', menu: '(배포 실행 공통 동작)', exists: false, failOpen: true, area: 'isolation', behavior: 'API 키 배포 대화가 쓸 발행본이 없거나 조회에 실패한 경우 결재를 거친 사본 대신 원본(라이브) 정의로 답합니다(공개 배포는 발행본이 없으면 실행하지 않습니다). 승인 뒤 발행까지(15초 주기, 원본에 진행 중인 대화가 있으면 끝난 뒤 최대 5분 더) 원본이 응답하고, 그동안 게스트 대화는 원본의 기억 · 작업 공간 · 에이전트 단위 샌드박스를 씁니다. 기억 쓰기 도구는 제외되지만 읽기 전용 처리와 증류 끄기는 고정본에만 적용됩니다.' }),
   o('set-frozenfail', 'Setting', '제한 턴 정책 적용에 실패한 경우', { key: 'RESTRICTED_TURN_ON_ERROR', value: 'continue', menu: '(제한 턴 공통 동작)', exists: false, failOpen: true, area: 'isolation', behavior: 'API 키 배포 대화에서 도구를 제외하다 오류가 나도 턴을 이어 갑니다(공개 배포는 막습니다). 고정 여부 조회가 실패하면 고정본이 아닌 것으로 30초 동안 그대로 판정해, 사내 고정본 대화의 도구 제외 · 기억 읽기 전용 · 대화별 샌드박스와 RSI 고정본 정리 제외가 함께 풀리고 고정본 IDE 의 쓰기와 터미널이 열립니다. 배포 대화는 도구 제외는 유지되고 기억 · 샌드박스 격리가 풀립니다. 대화 id 가 비었거나 default 인 경우 에이전트 단위 샌드박스를 씁니다.' }),
   o('set-subagent', 'Setting', '배포 턴의 하위 에이전트', { key: 'SUBAGENT_DEPLOY_MODE', value: 'owner_full', menu: '(하위 에이전트 공통 동작)', exists: false, failOpen: true, area: 'tool', behavior: 'API 키 배포에서 호출한 하위 에이전트는 배포 주인 권한 · 전체 도구 · 원본 정의로 실행됩니다(공개 배포는 하위 에이전트 노드를 막습니다).' }),
   o('set-rsi', 'Setting', 'RSI 런타임 도구 보안', { key: 'RSI_TOOL_SECURITY', value: 'none', menu: '(Agent Geny RSI 노드)', exists: false, failOpen: true, area: 'isolation', behavior: 'RSI 런타임(v0.12.1)에는 실행 전 승인 · 결과 필터 필수 · 실행 예산 · 이벤트 가림 설정이 없고, 샌드박스가 없으면 셸이 서버 파드에서 경고만 남기고 실행됩니다.' }),
@@ -1046,7 +1047,7 @@ const objects: Obj[] = [
   o('set-tpscope', 'Setting', '도구 권한 변경 범위', { key: 'TOOL_PERMISSION_ADMIN_SCOPE', value: 'global', menu: '사용자 / 접근제어 > 도구 권한', exists: false, area: 'tool', behavior: '역할 관리 권한 하나로 모든 역할의 허용 묶음 · 기본 적용 방식 · 예외를 변경합니다. 역할 부여에 적용되는 감독 범위와 위임 상한을 보지 않습니다.' }),
   o('set-sharerun', 'Setting', '공유 실행 버전', { key: 'SHARED_RUN_VERSION', value: 'live_original', menu: '(공유 실행 공통 동작)', exists: false, area: 'approval', behavior: '공유받은 사용자는 원본으로 실행합니다. 배포 승인 뒤의 손 수정 · WorkflowSelf 커밋 · RSI 자동 채택이 검토 없이 반영됩니다.' }),
   o('set-recall', 'Setting', '도구 게시 회수', { key: 'TOOL_STORE_RECALL', value: 'none', menu: '(도구 스토어 공통 동작)', exists: false, area: 'evidence', behavior: '게시를 내려도 내려받은 사본은 계속 쓰입니다. 관리자가 사본을 회수하는 수단과 도구 기준 호출 기록이 없습니다.' }),
-  o('set-quotafail', 'Setting', 'LLM 사용량 한도 판정에 실패한 경우', { key: 'LLM_QUOTA_ON_ERROR', value: 'allow', menu: '(사용량 한도 공통 동작)', exists: false, failOpen: true, area: 'budget', behavior: '앱 LLM · RSI 정리 · 품질 평가는 주인 할당량 판정에 실패한 경우 막지 않습니다. 실행 입구와 AI Chat 은 같은 실패에서 실행하지 않고, 에이전트 노드의 모델 층 판정은 턴이 오류로 끝납니다.' }),
+  o('set-quotafail', 'Setting', 'LLM 사용량 한도 판정에 실패한 경우', { key: 'LLM_QUOTA_ON_ERROR', value: 'allow', menu: '(사용량 한도 공통 동작)', exists: false, failOpen: true, area: 'budget', behavior: '앱 LLM · RSI 정리는 주인 할당량, 품질 평가는 평가를 돌린 사용자의 할당량 판정에 실패한 경우 막지 않습니다. 실행 입구와 AI Chat 은 같은 실패에서 실행하지 않고, 에이전트 노드의 모델 층 판정은 턴이 오류로 끝납니다.' }),
   o('set-rsirec', 'Setting', 'RSI 턴 녹화', { key: 'RSI_TURN_RECORDING', value: 'all_turns', menu: '(Agent Geny RSI 노드)', exists: false, area: 'content', behavior: '앞 대화 · 입력 · 기억 검색 결과 · 도구 결과 원문과 답을 에이전트당 60개까지 남깁니다. 키 · 자격 증명만 제외하고 개인정보 통제는 적용되지 않으며, 에이전트 · 고정본을 삭제해도 RSI 표 다섯 개가 남습니다. 고정 · 게스트 턴의 녹화 여부는 런타임 코드로 확인되지 않았습니다.' }),
   o('set-unclassified', 'Setting', '묶음 밖 도구', { key: 'TOOL_PERMISSION_UNCLASSIFIED', value: 'unjudged', menu: '사용자 / 접근제어 > 도구 권한', exists: false, failOpen: true, area: 'tool', behavior: '어느 묶음에도 들지 않는 노드와 기본 도구 패밀리는 판정 · 기록 없이 실행됩니다.' }),
   o('set-newtool', 'Setting', '새 도구 기본값', { key: 'TOOL_NEW_ACTION_DEFAULT', value: 'all', menu: '사용자 / 접근제어 > 도구 권한', exists: false, failOpen: true, area: 'tool', behavior: '이미 분류된 노드 · MCP 서버에 새로 생긴 도구는 그 묶음을 허용한 역할에 바로 열립니다.' }),
@@ -1202,6 +1203,9 @@ const baseLinks: Link[] = [
   // 쓰이는 외부 모델의 등록 · 변경, 역할별 허용 모델
   l('gatedBy', 'llm-ext', 'act-model-change'), l('gatedBy', 'llm-ext2', 'act-model-change'), l('allowsModel', 'role-maker', 'llm-ext2'),
 ];
+
+// 근거 글이 따로 없는 사실에 근거 줄을 붙인다(geny-evidence.ts)
+objects.forEach((x) => { if (!x.props.evidence && FACT_EVIDENCE[x.id]) x.props.evidence = FACT_EVIDENCE[x.id]; });
 
 // 자원 종류 ↔ 제품 결재 행위, 설정 ↔ 대상은 양끝이 이 데이터에 있는 것만 잇는다
 const ids = new Set(objects.map((x) => x.id));

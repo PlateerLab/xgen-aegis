@@ -1,5 +1,5 @@
 // 제품 사실 확인: 사실(src/cases/geny.ts)이 근거로 든 줄이, 그 설치가 돌리는 가지의 지금 코드에서 사실을 읽은 판 이후 바뀌었는가.
-// 저장소 · 가지는 설치 이미지 경로(<레지스트리>/<제품>/<가지>/<저장소>:<태그>, infra.json 의 ArgoCD 이미지), 저장소 폴더는 설치 파일 repos.
+// 저장소 · 가지는 tools/branches.py 가 정한 것(branches.json), 저장소 폴더는 설치 파일 repos.
 // 사용: AEGIS_HOME=<설치 폴더> node tools/scan-facts.mjs <원본 폴더>   → <원본 폴더>/facts.json
 //   same     근거 줄이 그대로다(그 사이 바뀐 덩어리가 근거 줄과 겹치지 않음)
 //   changed  근거 줄이 바뀌었다(다시 확인할 때까지 그 사실은 판 확인 안 됨)
@@ -8,7 +8,7 @@
 // 작업 트리는 건드리지 않고 git 참조에서만 읽는다. 저장소 머리 커밋이 앞 판과 같으면 다시 보지 않는다.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { ssrServer } from './ssr.mjs';
 
 const RAW = resolve(process.argv[2] ?? resolve(process.env.AEGIS_HOME ?? '.', '.live-raw'));
@@ -28,21 +28,23 @@ const server = await ssrServer();
 const G = await server.ssrLoadModule('/src/cases/geny.ts');
 const E = await server.ssrLoadModule('/src/model/evidence.ts');
 await server.close();
-const texts = [...G.GENY.objects.map((o) => o.props.evidence), G.MCP_SERVER_FACTS.evidence].filter((x) => typeof x === 'string');
+// 가지별 덮어쓰기(설치 파일 facts.overlays, 없으면 설치 파일 옆 fact-overlays.json)의 근거 줄도 대조한다: 설치가 그 가지를 돌릴 때 어댑터가 그 근거로 사실을 확인한다
+const overlaysPath = resolve(dirname(installPath), inst.facts?.overlays ?? 'fact-overlays.json');
+const OVERLAYS = existsSync(overlaysPath) ? JSON.parse(readFileSync(overlaysPath, 'utf8')) : {};
+const brNow = existsSync(resolve(RAW, 'branches.json')) ? JSON.parse(readFileSync(resolve(RAW, 'branches.json'), 'utf8')) : {};
+const branchesHere = new Set([...Object.values(brNow.repos ?? {}).map((v) => v.branch), brNow.default?.branch].filter(Boolean));
+const overlayTexts = Object.entries(OVERLAYS).filter(([b]) => branchesHere.has(b)).flatMap(([, m]) => Object.values(m).map((v) => v.evidence));
+const texts = [...G.GENY.objects.map((o) => o.props.evidence), G.MCP_SERVER_FACTS.evidence, ...overlayTexts].filter((x) => typeof x === 'string');
 const refs = [...new Map(texts.flatMap((t) => E.parseEvidence(t, G.EVIDENCE_REPOS, G.FACT_BASIS.commits)).map((r) => [r.key, r])).values()];
 
-// 설치가 돌리는 저장소 가지
-const infra = existsSync(resolve(RAW, 'infra.json')) ? JSON.parse(readFileSync(resolve(RAW, 'infra.json'), 'utf8')) : {};
-const branchOf = new Map();
-(infra.argocd ?? []).forEach((app) => (app.images ?? []).forEach((img) => {
-  const m = /\/([^/:]+)\/([^/:]+):[^/]*$/.exec(String(img));
-  if (m && !branchOf.has(m[2])) branchOf.set(m[2], m[1]);
-}));
+// 설치가 돌리는 저장소 가지(tools/branches.py: 설치 파일 · 이미지 · 번들 지문 순으로 정한 것). 모르면 읽지 않는다
+const br = existsSync(resolve(RAW, 'branches.json')) ? JSON.parse(readFileSync(resolve(RAW, 'branches.json'), 'utf8')) : {};
+const branchOf = (repo) => br.repos?.[repo] ?? br.default ?? null;
 const heads = {};
 for (const repo of new Set(refs.map((r) => r.repo))) {
-  const branch = branchOf.get(repo);
-  const head = reposDir && branch ? git(repo, 'rev-parse', '--verify', '-q', `origin/${branch}`)?.trim() : '';
-  heads[repo] = { branch: branch ?? null, head: head || null };
+  const b = branchOf(repo);
+  const head = reposDir && b ? git(repo, 'rev-parse', '--verify', '-q', `origin/${b.branch}`)?.trim() : '';
+  heads[repo] = { branch: b?.branch ?? null, from: b?.from ?? null, head: head || null };
 }
 const prev = existsSync(OUT) ? JSON.parse(readFileSync(OUT, 'utf8')) : {};
 if (JSON.stringify(prev.heads) === JSON.stringify(heads) && refs.every((r) => prev.results?.[r.key])) {

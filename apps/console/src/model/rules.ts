@@ -2,7 +2,7 @@
 // 같은 규칙이 실데이터 · dev-Geny 예시 · 은행 사례에서 다른 결과를 내는 것이 곧 사례의 차이다.
 
 import type { Obj } from './world';
-import { fmtMB, fmtSetting, fmtValue, NEAR_PCT, POLICY, placeOfType, usageState } from './schema';
+import { fmtMB, fmtSetting, fmtValue, NEAR_PCT, POLICY, placeOfType, usageState, isOffValue } from './schema';
 import { World } from './world';
 import { runners } from './toolJudge';
 import { coverage, membersOf } from './tokenJudge';
@@ -273,7 +273,8 @@ export const RULES: Rule[] = [
     id: 'required-no-line', title: '기본 결재선 없는 필수 결재', category: 'approval',
     when: '결재 대상 행위.결재 필수 = 예 이고 기본 결재선이 없는 경우',
     run: (w) => {
-      const hit = w.ofType('ApprovalAction').filter((a) => a.props.exists !== false && a.props.required && a.props.approverRule !== 'owner' && !w.out(a.id, 'routesTo').length);
+      // 결재선으로 결재자를 정하는 행위만(자원 주인 · 권한 보유자가 결재하는 제품 판은 결재선이 없다)
+      const hit = w.ofType('ApprovalAction').filter((a) => a.props.exists !== false && a.props.required && (a.props.approverRule ?? 'line') === 'line' && !w.out(a.id, 'routesTo').length);
       if (!hit.length) return [];
       return [{
         id: 'required-no-line', rule: 'required-no-line', title: '필수 결재인데 기본 결재선이 없음', severity: 'mid', kind: 'setting', category: 'approval',
@@ -1392,7 +1393,8 @@ export const RULES: Rule[] = [
     when: '설정 XGEN_STORAGE_ENCRYPTION_ENABLED 가 꺼져 있는 경우',
     run: (w) => {
       const s = w.setting('XGEN_STORAGE_ENCRYPTION_ENABLED');
-      if (!s || String(s.props.value) === 'true') return [];
+      // 켜고 끄는 값(true · false)인 판과 방식을 고르는 판(Disable · AES-256 · 다른 방식)이 있다: 꺼짐 값일 때만
+      if (!s || !isOffValue(s.props.value)) return [];
       return [{
         id: 'storage-encryption', rule: 'storage-encryption', title: '저장소 암호화 꺼짐', severity: 'high', kind: 'setting', category: 'isolation',
         affected: ids([...w.out(s.id, 'configures'), ...w.ofType('Workspace'), ...w.ofType('Snapshot')]), anchor: s.id,
@@ -1411,7 +1413,7 @@ export const RULES: Rule[] = [
       if (!people.length) return [];
       const onlySuper = people.every((p) => p.props.isSuperuser === true) && w.ofType('TokenQuotaPolicy').some((p) => p.props.active === true && p.props.targetType === 'non_superusers');
       return [{
-        id: onlySuper ? 'token-uncovered:superuser' : 'token-uncovered', rule: 'token-uncovered', title: onlySuper ? `슈퍼유저 ${people.length}명이 토큰 한도 밖` : `토큰 한도 밖 사용자 ${people.length}명`, severity: 'high', kind: 'setting', category: 'budget',
+        id: onlySuper ? 'token-uncovered:superuser' : 'token-uncovered', rule: 'token-uncovered', title: onlySuper ? `슈퍼유저 ${people.length}명이 토큰 한도 밖` : `토큰 한도 밖 사용자 ${people.length}명`, severity: 'high', kind: w.ofType('TokenQuotaPolicy').some((p) => p.props.origin === 'recommended' && p.props.targetType === 'all_users') ? 'setting' : 'ops', category: 'budget',
         affected: ids([...people, ...people.flatMap((p) => w.out(p.id, 'owns')).filter((a) => a.type === 'Agent')]), anchor: w.ofType('TokenDepth').find((d) => d.props.key === 'all_users')?.id,
         detail: `${onlySuper ? '「모든 비 관리자」 정책은 슈퍼유저에게 적용되지 않습니다. ' : ''}정책이 없는 사용자의 실행은 한도 판정을 통과합니다. 배포 · 앱 호출은 주인 할당량으로 잡히므로 주인이 한도 밖이면 외부 호출도 한도가 없습니다.`,
         fix: '「모든 사용자」 차단 정책을 등록합니다.',

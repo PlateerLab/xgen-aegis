@@ -2,7 +2,7 @@
 // 오브젝트는 아이디가 아니라 키(행위 키 · 설정 키 · 묶음 키 · 정책 종류 · 노출 경로)로 찾는다. 설치마다 다른 것은 조직 값(OrgValues)뿐이다.
 // 대상이 없거나 값이 이미 같으면 패치를 만들지 않는다. 배열 순서: 기준안 설정 → 기준안 제품 보강 → 강화(STRICT_OPTIONS 순서, 각 옵션 안에서 설정 → 제품 보강).
 
-import { placeOfType } from './schema';
+import { placeOfType, isOffValue, onValueOf } from './schema';
 import { World, type Baseline, type Link, type Obj, type Patch, type StrictOption, type Tier, type Val } from './world';
 
 export interface OrgValues {
@@ -456,7 +456,8 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
   strictProduct('promotion');
 
   strict('storage');
-  setValue('XGEN_STORAGE_ENCRYPTION_ENABLED', 'true', ENV);
+  // 켜는 값은 설치의 선택지에서(켜고 끄는 판은 true, 방식을 고르는 판은 꺼짐이 아닌 첫 방식)
+  { const enc = setting('XGEN_STORAGE_ENCRYPTION_ENABLED'); if (enc && isOffValue(enc.props.value)) setValue('XGEN_STORAGE_ENCRYPTION_ENABLED', onValueOf(enc.props.optionValues), ENV); }
   strictProduct('storage');
 
   return { summary: SUMMARY, bullets: BULLETS, options: STRICT_OPTIONS, patches: out };

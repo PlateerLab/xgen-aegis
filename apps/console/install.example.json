@@ -2,23 +2,72 @@
   "name": "my-install",
   "cluster": "my-cluster",
   "product": "https://xgen.example.com",
-  "login": { "kind": "browser-form", "path": "/login" },
+  "login": {
+    "kind": "browser-form",
+    "path": "/login"
+  },
   "credentials": {
     "file": "/secure/path/credentials.md",
     "product": "marker on the product account line",
-    "argocd": ["marker on the ArgoCD line", "ArgoCD"],
+    "argocd": [
+      "marker on the ArgoCD line",
+      "ArgoCD"
+    ],
     "jump": "jump host label",
     "host": "node label",
-    "git": "marker on the line with the token for the product repos"
+    "git": "marker on the line with the token for the product repos",
+    "productUser": "account on that line, when the line holds several"
   },
   "argocd": "https://argocd.example.com",
-  "ssh": { "jump": "203.0.113.10:22", "host": "10.0.0.10" },
-  "namespaces": { "product": "xgen", "platform": "xgen-system" },
-  "postgres": { "service": "cnpg-cluster-rw", "secret": "cnpg-cluster-app" },
-  "companyDomains": ["example.com"],
+  "ssh": {
+    "jump": "203.0.113.10:22",
+    "host": "10.0.0.10"
+  },
+  "namespaces": {
+    "product": "xgen",
+    "platform": "xgen-system"
+  },
+  "postgres": {
+    "service": "cnpg-cluster-rw",
+    "secret": "cnpg-cluster-app"
+  },
+  "companyDomains": [
+    "example.com"
+  ],
   "quietPaths": [],
-  "loginAlertRules": ["admin_offhours"],
+  "loginAlertRules": [
+    "admin_offhours"
+  ],
   "repos": "/srv/xgen/repos",
-  "publish": { "dir": "site", "command": ["python", "publish.py"], "every": 1800 },
-  "policy": { "nearPct": 85, "superuserShare": 20, "superuserMin": 5, "approvalWaitDays": 30 }
+  "publish": {
+    "dir": "site",
+    "command": [
+      "python",
+      "publish.py"
+    ],
+    "every": 1800
+  },
+  "policy": {
+    "nearPct": 85,
+    "superuserShare": 20,
+    "superuserMin": 5,
+    "approvalWaitDays": 30
+  },
+  "infra": {
+    "routes": [
+      "kubectl",
+      "ssh",
+      "argocd"
+    ],
+    "kubectl": "kubectl",
+    "kubeconfig": "/secure/path/kubeconfig",
+    "context": "my-cluster"
+  },
+  "limits": {
+    "rps": 2
+  },
+  "console": {
+    "home": "dashboard"
+  },
+  "branch": "only when neither the images nor the served bundle tell it"
 }

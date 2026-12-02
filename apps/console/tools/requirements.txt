@@ -1,0 +1,7 @@
+# 수집 도구(tools/*.py)의 파이썬 의존성. 판을 고정한다(설치 주기가 남의 서버에서 돌 때 같은 판으로 재현되게)
+#   pip install -r tools/requirements.txt && python -m playwright install chromium
+# 폐쇄망: 인터넷이 되는 곳에서 pip download -r tools/requirements.txt -d wheels 와 playwright 크로미움을 받아 반입하고
+#   pip install --no-index --find-links wheels -r tools/requirements.txt, PLAYWRIGHT_BROWSERS_PATH 에 크로미움 폴더
+playwright==1.61.0        # sync-xgen(제품 로그인 화면 · 관리 API GET)
+paramiko==5.0.0           # sync-infra · sync-pg(점프호스트 → 노드 ssh 길)
+psycopg[binary]==3.3.4    # sync-pg(PostgreSQL 직접 조회 길, 쓰는 설치만)

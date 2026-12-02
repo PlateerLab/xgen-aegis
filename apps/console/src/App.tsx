@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Category } from './model/rules';
 import { staleOf } from './model/manage';
 import { DataPage } from './pages/DataPage';
+import { Dashboard } from './pages/Dashboard';
+import { roleLayer } from './model/roleLayer';
 import { DeskPage } from './pages/DeskPage';
 import { GenyFlowPage } from './pages/GenyFlowPage';
 import { InfraPage } from './pages/InfraPage';
@@ -22,9 +24,10 @@ import { ManageProvider, useManage } from './custom';
 import { agentsFor } from './model/lineage';
 import type { MapView } from './pages/MapPage';
 
-type Page = 'overview' | 'desk' | 'resources' | 'infra' | 'map' | 'flow' | 'matrix' | 'setup' | 'tasks' | 'schema' | 'data';
+type Page = 'dashboard' | 'overview' | 'desk' | 'resources' | 'infra' | 'map' | 'flow' | 'matrix' | 'setup' | 'tasks' | 'schema' | 'data';
 const PAGES: [Page, string][] = [
   ['map', '관제'],
+  ['dashboard', '대시보드'],
   ['overview', '개요'],
   ['desk', '사용자별 관리'],
   ['resources', '자원'],
@@ -40,6 +43,9 @@ const PAGES: [Page, string][] = [
 const MANAGE: Page[] = ['overview', 'desk', 'resources', 'infra', 'matrix', 'setup'];
 const REFER: Page[] = ['flow', 'tasks', 'schema', 'data'];
 const NAV_KEY = 'aegis-nav-open';
+// 설치의 첫 화면(설치 파일 console.home: 「dashboard」 면 대시보드, 아니면 관제 그래프). 주소에 화면이 있으면 그 화면
+// 데이터를 받은 뒤(main.tsx 가 판을 끼운 뒤) 정해지므로 쓸 때마다 읽는다
+const homePage = (): Page => (LIVE.snap?.console?.home === 'dashboard' ? 'dashboard' : 'map');
 
 // 왼쪽 메뉴는 데이터의 관리 화면(실데이터는 제품 화면 계약에서 찾은 것)으로 만든다. 이 도구가 제품 메뉴에 끼는 자리만 정해 둔다
 const SELF = '거버넌스 온톨로지';
@@ -54,7 +60,7 @@ function readHash(): { p: Page; r: string | null; f: string | null } {
   if (['live', 'geny', 'bank'].includes(seg[0])) seg.shift();
   const [p, r, f] = seg;
   const dec = (x?: string) => { try { return x ? decodeURIComponent(x) : null; } catch { return null; } };
-  return { p: (PAGES.some(([k]) => k === p) ? p : 'map') as Page, r: dec(r), f: dec(f) };
+  return { p: (PAGES.some(([k]) => k === p) ? p : homePage()) as Page, r: dec(r), f: dec(f) };
 }
 const has = (id: string | null) => !!id && MODEL.data.objects.some((o) => o.id === id);
 // 상세 서랍이 있는 화면: 변경 목록에서 대상을 누르면 그 화면에서 상세를 연다
@@ -73,6 +79,10 @@ function AppInner() {
   const init = readHash();
   const initMap = init.p === 'map';
   const [page, setPage] = useState<Page>(init.p);
+  const HOME = homePage();
+  // 역할 렌즈: 대시보드에서 고른 역할. 관제 그래프로 넘기면 그 역할의 층만 드러낸다(lensReq 가 바뀔 때마다 한 번)
+  const [roleLens, setRoleLens] = useState<string | null>(null);
+  const [lensReq, setLensReq] = useState<{ id: number; label: string; ids: string[]; text: string } | null>(null);
   const [applied, setApplied] = useState<Applied | null>(null);
   const [live, setLive] = useState<LiveSnapshot>(LIVE.snap);
   const [liveVersion, setLiveVersion] = useState(0);
@@ -286,12 +296,14 @@ function AppInner() {
       <main className="main">
         <header className="top">
           <div className="top-title mg-top-title">
-            <h1><button type="button" className="top-home" title="관제 그래프로" onClick={() => { setFull(false); setMapView('universe'); go('map'); setSelected(null); }}>XGEN Aegis</button></h1>
+            <h1><button type="button" className="top-home" title={HOME === 'dashboard' ? '대시보드로' : '관제 그래프로'} onClick={() => { setFull(false); setMapView('universe'); go(HOME); setSelected(null); }}>XGEN Aegis</button></h1>
             <nav className="top-nav" aria-label="요소">
-              <button type="button" className={page === 'map' ? 'on' : ''} onClick={() => go('map')}>관제</button>
+              {(HOME === 'dashboard' ? (['dashboard', 'map'] as Page[]) : (['map', 'dashboard'] as Page[])).map((k) => (
+                <button key={k} type="button" className={page === k ? 'on' : ''} onClick={() => go(k)}>{k === 'map' ? '관제' : '대시보드'}</button>
+              ))}
               <div className="top-more" onMouseLeave={() => setNavMenu(false)}>
-                <button type="button" className={page !== 'map' ? 'on' : ''} aria-haspopup="menu" aria-expanded={navMenu} onClick={() => setNavMenu(!navMenu)}>
-                  {page !== 'map' ? PAGES.find(([k]) => k === page)?.[1] : '요소'} ▾
+                <button type="button" className={page !== 'map' && page !== 'dashboard' ? 'on' : ''} aria-haspopup="menu" aria-expanded={navMenu} onClick={() => setNavMenu(!navMenu)}>
+                  {page !== 'map' && page !== 'dashboard' ? PAGES.find(([k]) => k === page)?.[1] : '요소'} ▾
                 </button>
                 {navMenu && (
                   <div className="top-menu" role="menu">
@@ -337,6 +349,24 @@ function AppInner() {
         )}
         <div className={`content ${page === 'map' || page === 'desk' ? 'content-map' : ''}`}>
           {page === 'overview' && <Overview ont={ont} onGo={go} onSelect={(id) => { keepSelected.current = true; setSelected(id); }} />}
+          {page === 'dashboard' && (
+            <Dashboard
+              ont={ont}
+              live={live}
+              role={roleLens}
+              onRole={setRoleLens}
+              onLens={(id) => {
+                const l = roleLayer(ont.world, id, ont.findings);
+                if (!l) return;
+                setLensReq({ id: Date.now(), label: `역할 「${l.role.title}」 의 층`, ids: [...l.ids], text: `역할 「${l.role.title}」 의 층은 구성원 ${l.members.length}명, 범위 에이전트 ${l.agents.length}개, 바꾸는 통제 ${l.canChange.length}개, 보기만 ${l.viewOnly.length}개, 범위 안 통제 공백 ${l.gaps.length}건입니다.` });
+                setSelected(null);
+                setMapView('universe');
+                setPage('map');
+              }}
+              onSelect={(id) => { if (id) { setSelected(id); setPage('data'); } }}
+              onGo={go}
+            />
+          )}
           {page === 'desk' && (
             <DeskPage
               ont={ont}
@@ -352,7 +382,7 @@ function AppInner() {
           {page === 'resources' && <ResourcePage ont={ont} selected={selected} onSelect={setSelected} onCenter={(id) => { chooseRoot(id); setSelected(null); setMapView('explore'); setPage('map'); }} />}
           {page === 'infra' && <InfraPage ont={ont} selected={selected} onSelect={setSelected} onCenter={(id) => { setSelected(id); setMapView('universe'); setPage('map'); }} />}
           {page === 'map' && (
-            <MapPage ont={ont} selected={selected} onSelect={setSelected} question={question} onQuestion={(q) => { setQuestion(q); setSelected(null); if (q) setMenuFocus(null); }} view={mapView} onView={(v) => { setMapView(v); setSelected(null); }} menuFocus={menuFocus} onMenuFocus={() => setMenuFocus(null)} root={root} onRoot={(id) => { chooseRoot(id); setSelected(null); }} hubFocus={hubFocus} onHubFocus={setHubFocus} full={full} onFull={setFullScreen} flash={flash} />
+            <MapPage lens={lensReq} onLens={() => setLensReq(null)} ont={ont} selected={selected} onSelect={setSelected} question={question} onQuestion={(q) => { setQuestion(q); setSelected(null); if (q) setMenuFocus(null); }} view={mapView} onView={(v) => { setMapView(v); setSelected(null); }} menuFocus={menuFocus} onMenuFocus={() => setMenuFocus(null)} root={root} onRoot={(id) => { chooseRoot(id); setSelected(null); }} hubFocus={hubFocus} onHubFocus={setHubFocus} full={full} onFull={setFullScreen} flash={flash} />
           )}
           {page === 'matrix' && <MatrixPage ont={ont} applied={!!applied} onSelect={(id) => { setSelected(id); setPage('data'); }} />}
           {page === 'setup' && (

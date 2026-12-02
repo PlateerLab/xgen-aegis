@@ -5,9 +5,11 @@
 
 한 바퀴:
   수집     tools/sync-xgen.py(관리 API GET)
-  레포     설치 이미지(<레지스트리>/<제품>/<가지>/<저장소>:<태그>)가 말하는 제품 레포 가지를 한 시간에 한 번 받는다(원격 참조만)
-  인프라   tools/sync-infra.py 를 한 시간에 한 번(SSH 없이). 못 읽으면 앞 판
-  화면     프론트 가지의 커밋이 바뀌었을 때만 tools/scan-screens.mjs
+  인프라   tools/sync-infra.py 를 한 시간에 한 번(길은 설치 파일 infra: kubectl · ssh · argocd). 못 읽으면 앞 판
+  번들     tools/scan-served.py: 설치가 서빙하는 프론트 번들의 API 경로(번들이 바뀌었을 때만 받는다)
+  가지     tools/branches.py: 저장소마다 가지(설치 파일 → 이미지 → 번들 지문 → 모름). 아래 단계는 모두 이것만 쓴다
+  레포     가지를 아는 제품 레포를 한 시간에 한 번 받는다(원격 참조만)
+  화면     프론트 가지의 커밋이 바뀌었을 때만 tools/scan-screens.mjs(가지를 모르면 앞 판 그대로, 다른 가지로 채우지 않는다)
   묶음     workflow 가지의 커밋이 바뀌었을 때만 tools/scan-kinds.py
   사실 확인 제품 사실의 근거 줄이 설치 가지에서 그대로인가(tools/scan-facts.mjs, 저장소가 바뀌었을 때만)
   오류 출처 오류 로그의 함수를 설치 가지에서 정의한 제품 저장소(tools/scan-errors.py, 바뀌었을 때만)
@@ -29,6 +31,7 @@ import sys
 import time
 from pathlib import Path
 
+import branches
 import install
 
 CONSOLE = Path(__file__).resolve().parent.parent
@@ -99,15 +102,22 @@ def infra():
         return {}
 
 
-def image_refs():
-    """설치 이미지 경로(<레지스트리>/<제품>/<가지>/<저장소>:<태그>)가 말하는 저장소 → 가지."""
-    want = {}
-    for app in infra().get("argocd") or []:
-        for img in app.get("images") or []:
-            m = re.search(r"/([^/:]+)/([^/:]+):[^/]*$", img)
-            if m:
-                want.setdefault(m.group(2), m.group(1))
-    return want
+def branch_of(repo):
+    """그 저장소의 (가지, 어디서 알았나). tools/branches.py 가 정한 것만(모르면 (None, None))."""
+    return branches.branch_of(RAW, repo)
+
+
+def wanted_repos():
+    """받을 제품 레포: 가지를 정한 저장소, 화면 · 묶음 저장소, 사실 확인이 근거로 쓰는 저장소(앞 판 facts.json)."""
+    try:
+        d = json.loads((RAW / "branches.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    try:
+        facts = list((json.loads((RAW / "facts.json").read_text(encoding="utf-8")).get("heads") or {}).keys())
+    except (OSError, ValueError):
+        facts = []
+    return list(dict.fromkeys([*(d.get("repos") or {}).keys(), FRONT_REPO, WORKFLOW_REPO, *facts]))
 
 
 def git_fetch(repo, remote, branch):
@@ -123,7 +133,7 @@ def git_fetch(repo, remote, branch):
 
 
 def fetch_repos():
-    """이미지가 말하는 레포 · 가지를 한 시간에 한 번 받는다. 인증이 거부된 레포만 하루 쉰다(같은 거부를 되풀이하지 않게)."""
+    """가지를 아는 레포를 한 시간에 한 번 받는다. 인증이 거부된 레포만 하루 쉰다(같은 거부를 되풀이하지 않게)."""
     base = install.repos(INSTALL)
     if not base:
         return
@@ -132,8 +142,11 @@ def fetch_repos():
         failed = json.loads(state_f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         failed = {}
-    for repo, branch in image_refs().items():
+    for repo in wanted_repos():
+        branch = branch_of(repo)[0]
         git_dir = base / repo / ".git"
+        if not branch:
+            continue
         if not git_dir.exists() or time.time() - failed.get(repo, 0) < 86400:
             continue
         fetched = git_dir / "FETCH_HEAD"
@@ -156,7 +169,7 @@ def sync_infra():
     if cur.exists() and time.time() - cur.stat().st_mtime < 3600:
         return
     tmp = RAW / "infra-next"
-    r = run([sys.executable, str(TOOLS / "sync-infra.py"), str(tmp), "--no-ssh"], timeout=900)
+    r = run([sys.executable, str(TOOLS / "sync-infra.py"), str(tmp)], timeout=900)
     nxt = tmp / "infra.json"
     try:
         new = json.loads(nxt.read_text(encoding="utf-8"))
@@ -181,13 +194,18 @@ def repo_dir(env_name, name):
 
 def sync_screens():
     """프론트 가지의 커밋이 바뀌었을 때만 화면 목록(.live-raw/screens.json)을 다시 만든다. 가지는 환경 변수(AEGIS_FRONTEND_REF), 아니면
-    설치 이미지, 둘 다 없으면 develop(제품의 기본 가지). 레포가 없으면 앞 판을 그대로 쓴다."""
+    tools/branches.py 가 정한 것. 가지를 모르거나 레포가 없으면 앞 판을 그대로 쓴다(다른 가지의 화면 계약으로 채우지 않는다)."""
     front = repo_dir("AEGIS_FRONTEND", FRONT_REPO)
     if not front or not (front / ".git").exists():
         return
-    branch = image_refs().get(FRONT_REPO)
-    ref, origin = (os.environ["AEGIS_FRONTEND_REF"], "환경 변수") if os.environ.get("AEGIS_FRONTEND_REF") else \
-        (f"origin/{branch}", "설치 이미지") if branch else ("origin/develop", "기본값")
+    branch, known = branch_of(FRONT_REPO)
+    if os.environ.get("AEGIS_FRONTEND_REF"):
+        ref, origin = os.environ["AEGIS_FRONTEND_REF"], "환경 변수"
+    elif branch:
+        ref, origin = f"origin/{branch}", known
+    else:
+        log("화면 목록: 프론트 가지를 모름(설치 파일 · 이미지 · 번들 지문 모두 없음) · 앞 판 그대로")
+        return
     cur = RAW / "screens.json"
     try:
         prev = json.loads(cur.read_text(encoding="utf-8"))
@@ -201,21 +219,21 @@ def sync_screens():
             log(f"화면 목록: {ref}({origin}) 받기 실패 · 아는 참조로 {masked(f.stderr.strip())[-160:]}")
     head = run(["git", "-C", str(front), "rev-parse", "--verify", "-q", ref]).stdout.strip()
     if not head:
-        # 설치 이미지가 말한 가지가 레포에 없으면 앞 판의 참조(없으면 develop)로 읽고 그렇게 남긴다
-        log(f"화면 목록: {ref}({origin}) 가 프론트 레포에 없음 · 앞 판 참조로")
-        ref, origin = prev.get("ref") or "origin/develop", "앞 판"
-        head = run(["git", "-C", str(front), "rev-parse", ref]).stdout.strip()
+        # 정한 가지가 레포에 없으면 앞 판 그대로 둔다(다른 가지로 바꿔 읽지 않는다)
+        log(f"화면 목록: {ref}({origin}) 가 프론트 레포에 없음 · 앞 판 그대로")
+        return
     if head and prev.get("head") == head and prev.get("ref") == ref and "places" in prev:
         return
     r = run([NODE, str(TOOLS / "scan-screens.mjs"), str(front), ref, str(cur), origin], timeout=600, cwd=str(CONSOLE))
     log(f"화면 목록 {'다시 읽음' if r.returncode == 0 else '실패 · 앞 판 유지'} {tail(r)}")
+    return r.returncode == 0
 
 
 def sync_kinds():
     """그 설치가 돌리는 workflow 가지의 도구 묶음 정의(.live-raw/kinds.json)를 가지 · 커밋이 바뀌었을 때만 다시 읽는다.
     가지를 모르거나 레포가 없으면 앞 판을 그대로 쓴다(어댑터는 앞 판도 없으면 제품 사실 표를 판을 확인한 경우에만 쓴다)."""
     wf = repo_dir("AEGIS_WORKFLOW_REPO", WORKFLOW_REPO)
-    branch = image_refs().get(WORKFLOW_REPO)
+    branch, known = branch_of(WORKFLOW_REPO)
     if not wf or not (wf / ".git").exists() or not branch:
         return
     ref, cur = f"origin/{branch}", RAW / "kinds.json"
@@ -226,13 +244,15 @@ def sync_kinds():
     head = run(["git", "-C", str(wf), "rev-parse", "--verify", "-q", ref]).stdout.strip()
     if not head or (prev.get("ref") == ref and str(prev.get("head", "")) and head.startswith(str(prev.get("head")))):
         return
-    r = run([sys.executable, str(TOOLS / "scan-kinds.py"), str(wf), ref, str(cur), "설치 이미지"], timeout=600)
+    r = run([sys.executable, str(TOOLS / "scan-kinds.py"), str(wf), ref, str(cur), known], timeout=600)
     log(f"묶음 정의 {'다시 읽음' if r.returncode == 0 else '실패 · 앞 판 유지'} {tail(r)}")
 
 
 def publish(changed):
     """설치 파일 publish 대로 올린다: dir 에 공개 데이터를 끼우고(판 정보는 데이터 뒤에), command 는 판이 바뀌었거나 every 초가 지났을 때만.
     돌려주는 값: (올렸나, 결과 한 줄). 올릴 것이 없으면 (None, 까닭)"""
+    if os.environ.get("AEGIS_NO_PUBLISH"):
+        return None, "올리지 않음(진단 실행)"
     pub = INSTALL.get("publish") or {}
     if pub.get("dir"):
         data = (HOME / pub["dir"]) / "data"
@@ -258,9 +278,25 @@ def main():
     if r.returncode != 0:
         log(f"sync 실패 {r.stderr.strip()[-200:]} | 초: {' · '.join(STEPS)}")
         return 1
-    timed("레포", fetch_repos)
     timed("인프라", sync_infra)
-    timed("화면", sync_screens)
+    # 서빙 번들 · 가지: 아래 단계(레포 · 화면 · 묶음 · 사실 · 오류)가 쓰는 저장소 가지를 한 곳에서 정한다
+    b = timed("번들", run, [sys.executable, str(TOOLS / "scan-served.py"), str(RAW)], 300)
+    if b.returncode != 0:
+        log(f"서빙 번들 실패 · 앞 판 유지 {(b.stderr or b.stdout).strip()[-160:]}")
+    g = timed("가지", run, [sys.executable, str(TOOLS / "branches.py"), str(RAW)], 900)
+    if g.returncode != 0:
+        log(f"가지 판정 실패 · 앞 판 유지 {(g.stderr or g.stdout).strip()[-160:]}")
+    timed("레포", fetch_repos)
+    rescanned = timed("화면", sync_screens)
+    # 이번 바퀴에 화면 계약을 새로 읽었고 앞의 수집이 계약 없이 읽은 원본이 있으면(처음 붙인 설치 · 가지가 바뀐 설치) 새 계약으로 한 번 더 읽는다
+    try:
+        unread_contract = any(w.get("from") == "contract-unread" for w in (json.loads((RAW / "raw.json").read_text(encoding="utf-8")).get("sources") or {}).values())
+    except (OSError, ValueError):
+        unread_contract = False
+    if rescanned and unread_contract:
+        r = timed("수집 다시", run, [sys.executable, str(TOOLS / "sync-xgen.py"), str(RAW)], 900)
+        if r.returncode != 0:
+            log(f"새 계약으로 다시 수집 실패 · 앞 수집 유지 {r.stderr.strip()[-160:]}")
     timed("묶음", sync_kinds)
     # 제품 사실 확인: 사실의 근거 줄이 설치 가지에서 그대로인가(저장소 머리가 그대로면 다시 보지 않는다)
     f = timed("사실 확인", run, [NODE, str(TOOLS / "scan-facts.mjs"), str(RAW)], 600, cwd=str(CONSOLE))

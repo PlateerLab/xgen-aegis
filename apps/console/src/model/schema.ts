@@ -112,6 +112,11 @@ export const TYPE_ALIASES: Record<string, string[]> = {
   DeployApp: ['배포앱'],
 };
 
+/** 꺼짐을 뜻하는 설정 값(빈 값 · false · off · Disable …). 켜고 끄는 값 대신 방식을 고르는 설정(Disable · AES-256 · 다른 방식)도 이것으로 가른다 */
+export const isOffValue = (v: unknown) => /^(|0|false|no|off|none|disable|disabled)$/i.test(String(v ?? '').trim());
+/** 켜는 값: 설치가 알려 준 선택지 가운데 꺼짐이 아닌 첫 값, 선택지가 없으면 true */
+export const onValueOf = (options: unknown) => (Array.isArray(options) ? options.map(String).find((x) => !isOffValue(x)) : undefined) ?? 'true';
+
 export const OBJECT_TYPES: ObjectType[] = [
   {
     id: 'Department', label: '부서', apiName: 'department', group: 'subject', badge: '부서', color: '#542aa6',
@@ -369,7 +374,16 @@ export const OBJECT_TYPES: ObjectType[] = [
   {
     id: 'DataCategory', label: '데이터 분류', apiName: 'dataCategory', group: 'asset', badge: '분류', color: '#9333ea',
     source: 'data_access_categories', desc: '자산이 다루는 데이터의 민감도',
-    props: [{ key: 'sensitivity', label: '민감도', type: 'enum', options: { personal: '개인정보', credit: '신용정보', internal: '내부', public: '공개' } }],
+    props: [
+      { key: 'sensitivity', label: '민감도', type: 'enum', options: { personal: '개인정보', credit: '신용정보', internal: '내부', public: '공개' } },
+      { key: 'key', label: '분류 키', type: 'string', readonly: true, source: 'data_access_categories.category_key' },
+      { key: 'system', label: '제품 기본 분류', type: 'bool', readonly: true },
+      { key: 'workflows', label: '분류된 에이전트', type: 'int', readonly: true },
+      { key: 'connections', label: '분류된 DB 연결', type: 'int', readonly: true },
+      { key: 'apiTools', label: '분류된 API 도구', type: 'int', readonly: true },
+      { key: 'roleGrants', label: '허용된 역할 수', type: 'int', readonly: true },
+      { key: 'userGrants', label: '허용된 사람 수', type: 'int', readonly: true },
+    ],
   },
   {
     id: 'ApprovalAction', label: '결재 대상 행위', apiName: 'approvalAction', group: 'control', badge: '결재', color: '#be123c',
@@ -382,7 +396,7 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'lineLocked', label: '결재선 고정', type: 'bool', source: 'approval_action_policies.line_locked' },
       { key: 'severity', label: '없을 때 심각도', type: 'enum', readonly: true, options: { high: '높음', mid: '보통', low: '낮음' }, desc: '제품에 없는 행위의 공백 심각도(제품 사실)' },
       { key: 'domain', label: '분야', type: 'string', readonly: true, source: 'approval/policies domain' },
-      { key: 'approverRule', label: '결재자 지정', type: 'enum', options: { line: '결재선', owner: '대상 자원 주인' }, desc: '대상 자원 주인인 경우 요청자를 제외하고, 남는 결재자가 없으면 운영 관리자가 결재합니다' },
+      { key: 'approverRule', label: '결재자 지정', type: 'enum', options: { line: '결재선', owner: '대상 자원 주인', permission: '권한 보유자' }, desc: '대상 자원 주인인 경우 요청자를 제외하고, 남는 결재자가 없으면 운영 관리자가 결재합니다' },
       { key: 'targetFrom', label: '대상 판단', type: 'string', readonly: true, desc: '제품 결재 목록에 새로 생겨 행위 표에 없는 행위는 같은 접두의 아는 행위들이 가장 많이 대상으로 삼는 종류에 잇습니다' },
     ],
   },
@@ -898,6 +912,7 @@ const ASSETS = ['DbConnection', 'Collection', 'FileStore', 'ApiTool', 'McpServer
 export const LINK_TYPES: LinkType[] = [
   { id: 'memberOf', label: '소속', group: 'structure', from: ['Person'], to: ['Department'], card: 'N:1', source: 'users.department' },
   { id: 'hasRole', label: '역할', group: 'structure', from: ['Person'], to: ['Role'], card: 'N:M', source: 'user_roles' },
+  { id: 'supervises', label: '감독', group: 'structure', from: ['Role'], to: ['Role'], card: 'N:M', source: 'role_supervisions(위 역할이 바로 아래 역할의 사람 · 에이전트를 본다)' },
   { id: 'owns', label: '소유', group: 'structure', from: ['Person'], to: ['Agent', 'DbConnection', 'Schedule', 'McpServer', 'Collection', 'FileStore', 'ApiTool', 'SshServer'], card: '1:N', source: 'workflow_meta.user_id · db_connections.user_id · geny_agent_tasks(등록자) · mcp_sessions.user_id · vector_db.user_id · user_ssh_servers.user_id' },
   { id: 'builtBy', label: '만든 에이전트', group: 'structure', from: ['AgentApp'], to: ['Agent'], card: 'N:1', source: 'apps/<slug>(에이전트 작업 공간)' },
   { id: 'derivedFrom', label: '원본', group: 'structure', from: ['Agent'], to: ['Agent'], card: 'N:1', source: 'metadata.frozen.from_workflow_id · published_for' },

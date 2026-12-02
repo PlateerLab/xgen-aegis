@@ -10,7 +10,9 @@
 import json
 import os
 import re
+import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -66,6 +68,62 @@ def repos(inst):
     return Path(p) if p and Path(p).is_dir() else None
 
 
+def pacer(inst):
+    """제품에 보내는 요청 간격: 설치 파일 limits.rps(초당 요청 수, 공용 · 데모 서버를 아끼는 값). 없으면 간격을 두지 않는다.
+    돌려주는 함수를 요청마다 앞에서 부른다."""
+    rps = float(((inst or {}).get("limits") or {}).get("rps") or 0)
+    gap, last = (1.0 / rps if rps > 0 else 0.0), [0.0]
+
+    def wait():
+        if gap:
+            d = last[0] + gap - time.monotonic()
+            if d > 0:
+                time.sleep(d)
+            last[0] = time.monotonic()
+    return wait
+
+
+# ---------------------------------------------------------------- 코드 · 번들 속 API 경로(서빙 번들 지문 · 가지 확인)
+
+_API_LIT = re.compile(r"""["'`](/api/[A-Za-z0-9_\-./${}:]+)""")
+
+
+def norm_api(p):
+    """API 경로 글자 → 비교용 꼴: 경로 변수(${x} · {x} · :x)는 {}, 쿼리 · 끝 빗금 · 잘린 템플릿 꼬리는 뺀다."""
+    p = re.sub(r"\$\{[^}]*\}|\{[^}]*\}|:\w+", "{}", str(p).split("?")[0])
+    p = re.sub(r"\$\{?.*$", "", p)
+    return p.rstrip("/")
+
+
+def api_literals(text):
+    """글(번들 · 소스) 속 「/api/…」 경로 글자들(두 마디 이상)."""
+    return {q for q in (norm_api(m) for m in _API_LIT.findall(text)) if q.count("/") >= 2}
+
+
+def git(repo, *a, inst=None, timeout=120):
+    """제품 레포에 git 명령(설치 파일 git 토큰이 있으면 헤더로, 자격 창 · 터미널 질문은 끈다). 실패하면 None"""
+    auth = git_header(inst or {}) if inst is not None else ""
+    args = ["git", "-C", str(repo), "-c", "credential.helper=", "-c", "core.askPass="] + (["-c", f"http.extraheader={auth}"] if auth else []) + list(a)
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def has_branch(repo, branch, inst=None, remote_ok=True):
+    """그 레포에 그 가지가 있는가: 원격 추적 참조(origin/<가지>), 없으면 원격에 묻는다(remote_ok). 레포를 볼 수 없으면 None"""
+    if not branch or not (Path(repo) / ".git").exists():
+        return None
+    if git(repo, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}^{{commit}}") is not None:
+        return True
+    if not remote_ok:
+        return False
+    out = git(repo, "ls-remote", "--heads", "origin", branch, inst=inst, timeout=60)
+    return None if out is None else bool(out.strip())
+
+
 # ---------------------------------------------------------------- 화면 계약(screens.json)으로 원본 경로 찾기
 
 _PARAM = re.compile(r"^(\{.*\}|\$\{.*\}|:\w+|<.*>|\[.*\])$")
@@ -103,7 +161,16 @@ def screens_complete(folder):
         return False
 
 
-def api_of(screens, op, known, complete=True):
+def load_api_paths(folder):
+    """코드에서 뽑은 계약 판(screens.json source=code)의 프론트 코드 전체 API(「메서드 경로」). 계약 판이거나 없으면 None"""
+    try:
+        d = json.loads((Path(folder) / "screens.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return [x.split(" ", 1)[1] for x in d.get("apiPaths") or []] if d.get("source") == "code" and d.get("apiPaths") else None
+
+
+def api_of(screens, op, known, complete=True, paths=None):
     """원본 하나를 이 설치의 어느 경로로 읽는가: {path, from, screen, op}.
     op 는 그 원본을 읽는 화면 요소(api-client 함수 이름)다. 이 설치의 화면 계약에 그 요소가 있으면 그 요소가 부르는 경로를 쓴다(판마다 경로가 바뀌어도 따라간다).
     함수 이름이 바뀌었어도 아는 경로가 계약의 GET 에 있으면 그 경로. 둘 다 없으면 이 설치에 없는 원본이라 path 가 None(from absent, 부르지 않는다).
@@ -118,7 +185,12 @@ def api_of(screens, op, known, complete=True):
     if not hits:
         hits, src = [(sid, a) for sid, a in gets if same_api(a.get("path"), known)], "contract-path"
     if not hits:
-        # 계약을 다 읽지 못한 판이면 없는 것이 아니라 못 읽은 것이다: 아는 경로로 읽는다
+        # 계약을 다 읽지 못한 판이면 없는 것이 아니라 못 읽은 것이다: 아는 경로로 읽는다.
+        # 다만 그 판 프론트 코드 어디에서도 그 경로를 부르지 않으면(코드에서 뽑은 계약 판의 paths) 그 설치에 없는 원본이다
+        # 같은 기능 묶음(경로 앞 네 마디, /api/<모듈>/<기능>)의 API 를 코드가 하나라도 부르면 없다고 보지 않는다(경로를 못 다 뽑았을 수 있다)
+        family = "/".join(_segs(known)[:4])
+        if not complete and paths is not None and not any(same_api(p, known) or "/".join(_segs(p)[:4]) == family for p in paths):
+            return {"path": None, "from": "absent", "screen": None, "op": op}
         return {"path": None, "from": "absent", "screen": None, "op": op} if complete else {"path": known, "from": "contract-unread", "screen": None, "op": op}
     # 같은 함수가 화면마다 다른 경로를 부르면 아는 경로와 같은 것, 없으면 아는 경로와 앞 마디가 가장 많이 같은 것
     def near(h):
@@ -141,11 +213,17 @@ def _line(inst, *markers):
 
 
 def product_account(inst):
+    """제품 수집 계정. 환경 변수(AEGIS_USER · AEGIS_PASSWORD)가 먼저, 없으면 credentials.product 표지가 든 줄.
+    한 줄에 계정이 여럿이면 credentials.productUser 로 고른다(그 값 바로 뒤의 값이 비밀번호). 고르지 않으면 줄의 마지막 두 값"""
     if os.environ.get("AEGIS_USER") and os.environ.get("AEGIS_PASSWORD"):
         return os.environ["AEGIS_USER"], os.environ["AEGIS_PASSWORD"]
-    marker = (inst.get("credentials") or {}).get("product")
+    cred = inst.get("credentials") or {}
+    marker = cred.get("product")
     toks = re.findall(r"`([^`]+)`", _line(inst, marker)) if marker else []
-    # 줄 모양: | dev `host` (… 브랜치 …) | `공용id`/`pw` · 개인 `id`/`pw` |  → 마지막 두 값이 개인 계정
+    user = cred.get("productUser")
+    if user:
+        i = toks.index(user) if user in toks else -1
+        return (toks[i], toks[i + 1]) if 0 <= i < len(toks) - 1 else None
     return (toks[-2], toks[-1]) if len(toks) >= 2 else None
 
 
@@ -180,7 +258,11 @@ def ssh_target(inst, role):
 
 
 def ssh_account(inst, role):
-    """서버 접속 표의 그 줄: | **이름** `IP[:포트]` | `계정` / `비번` … |  (이름 표지는 credentials.<role>)."""
+    """서버 접속 계정. 환경 변수 AEGIS_SSH_<ROLE>_USER · AEGIS_SSH_<ROLE>_PASSWORD(ROLE 은 JUMP · HOST)가 먼저,
+    없으면 서버 접속 표의 그 줄: | **이름** `IP[:포트]` | `계정` / `비번` … |  (이름 표지는 credentials.<role>)."""
+    env = f"AEGIS_SSH_{role.upper()}_"
+    if os.environ.get(env + "USER") and os.environ.get(env + "PASSWORD"):
+        return os.environ[env + "USER"], os.environ[env + "PASSWORD"]
     t = ssh_target(inst, role)
     marker = (inst.get("credentials") or {}).get(role)
     if not t or not marker:

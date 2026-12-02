@@ -17,10 +17,22 @@ one chat box, and the installation's own screens and actions (simulated, never s
 
 ## One install file
 
-Everything that differs between installations is in one file: product address, where the credentials are, jump host and
-node for the infrastructure route, ArgoCD, namespaces, company domains, paths never to read, the alert rules the
-collector account's own login sets off, and the operator policy (`policy`: near-limit percent, superuser share, days an
-approval may wait). Start from [`install.example.json`](install.example.json).
+Everything that differs between installations is in one file: product address, how to log in (`login.kind`:
+`browser-form` fills the product's login screen, `token` sends `AEGIS_TOKEN`, `session` uses a browser session the
+operator saved, for SSO installs), where the credentials are (`credentials.productUser` picks one account on a line that
+holds several), the infrastructure routes (`infra.routes` in order of `kubectl` with `infra.kubeconfig` / `infra.context`,
+`ssh` through `ssh.jump` to `ssh.host`, `argocd`; `infra.kubectl` is the command on that server, `k3s kubectl` on k3s
+nodes), namespaces (`namespaces.product` also tells this install's images from another install's on the same cluster),
+company domains, paths never to read, the alert rules the collector account's own login sets off, the request pace for a
+shared server (`limits.rps`), the branch when nothing else tells it (`branch`, or `branches` per repo), the console's
+first page (`console.home`: `dashboard` or the graph) and the operator policy (`policy`: near-limit percent, superuser
+share, days an approval may wait). Start from [`install.example.json`](install.example.json).
+
+To see what an installation gives before scheduling it, run `AEGIS_HOME=<install folder> python tools/probe.py`: one pass
+without publishing, then a report (`.live-raw/readiness.json`) of login and auth mode, sources read / not in this install /
+failed, the screen contract and where it came from, infrastructure routes, branches and where they came from, product
+fact evidence, rules not judged, and what to change for each gap. Python dependencies are pinned in
+[`tools/requirements.txt`](tools/requirements.txt) (with the steps for a closed network).
 
 ## Read from the install, not written in code
 
@@ -29,13 +41,35 @@ approval may wait). Start from [`install.example.json`](install.example.json).
   does not have is not invented.
 - **Deploy values** (runner and workload settings with no admin screen) are read from the install's ConfigMaps, container
   environment and runner config, and fill the `{KEY:default}` slots in product facts.
+- **Branch**: one place decides which branch each product repo runs (`tools/branches.py` → `.live-raw/branches.json`), in
+  this order: the install file; the install's images (path `<registry>/<product>/<branch>/<repo>:<tag>` or a tag
+  `<branch>-<arch>` as in closed-network registries, a candidate counts only if the repo has that branch); the bundle the
+  install serves (`tools/scan-served.py` reads the API paths in the login page's shared bundle, without logging in, and the
+  frontend branch whose code calls them best is the default for the other repos); else unknown, and nothing is filled in
+  with develop. When the images name one branch and the served bundle fits another, the report says so.
 - **Screens, menus, permissions, actions** come from the screen contracts and permission taxonomy of the frontend branch
-  the install runs (read from its image path). A gap's fix location is the management screen of its item's type.
+  the install runs. A branch without contract files (site branches cut before the contracts) gets the same shape from its
+  code: API functions (`client.get('/api/…')`, path constants resolved), the admin feature modules' sidebar items with their
+  Korean titles, the features they import, and the taxonomy's menu permissions. An admin API that no code on that branch
+  calls (nor any API of its feature family) is a source this install does not have, not a failed one.
+  A gap's fix location is the management screen of its item's type.
 - **Tool bundles** (which workflow nodes and Geny tool families fall in which bundle, which bundles code locks) come from
   `service/tool_permission/kinds.py` at the workflow branch the install runs (`tools/scan-kinds.py`).
 - **Product facts** (what the product code does where the install cannot tell: fail-open behaviour, missing controls,
-  resource kinds, code defaults) carry the branch and commits they were read from. When the install runs another branch,
-  they are marked *unverified* and rules do not decide on them.
+  resource kinds, code defaults) carry their evidence lines (repo@commit path:lines, `src/cases/geny.ts` and
+  `src/cases/geny-evidence.ts`). Each cycle checks those lines on the branch the install runs. On the branch the facts were
+  read from, a changed line only marks the fact for recheck; on another branch a fact counts only when all its lines are
+  unchanged there. A branch whose code differs gets its own re-read facts, kept with the installation
+  (`fact-overlays.json` next to the install file, or `facts.overlays`): per branch and fact id, evidence at that branch's
+  commits, changed values, or `absent` (not in this branch). They apply when the install runs that branch.
+- Meanings that differ by install follow the install: a switch that selects a method (Disable / AES-256 / another method) is off only
+  on its off value and the baseline turns it on with the install's first on option; approvals whose approvers come from
+  permissions rather than approval lines are not reported for missing lines.
+- **Roles as layers** (`src/model/roleLayer.ts`): for one role, the admin menus its view and change permissions open, the
+  controls those permissions change or only show, the people in its supervision scope (its members and the roles it
+  supervises, one level, as the product computes it), their agents and the agents shared with the role, and the tool
+  bundles, models, data categories and token policies granted to it. The dashboard lists every role's layer and the graph
+  can show one layer.
 - A rule that looks up a setting or approval action this install does not have, and so finds nothing, is reported as
   *not judged* rather than passed.
 
