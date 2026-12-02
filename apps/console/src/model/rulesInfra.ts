@@ -6,7 +6,6 @@ import { NEAR_PCT, placeOfType } from './schema';
 import type { Obj, World } from './world';
 
 const DEPLOY = '배포 저장소(배포 값)';
-const LLM_MENU = '환경 설정 > LLM';
 const cnt = (n: number) => n.toLocaleString('ko-KR');
 const ids = (xs: Obj[]) => [...new Set(xs.map((x) => x.id))];
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -26,6 +25,7 @@ export const INFRA_RULES: Rule[] = [
     when: '워크로드.역할 = 샌드박스 이고 나가는 통신 제한 = 아니요 인 경우',
     run: (w) => {
       const hit = workloads(w).filter((x) => x.props.role === 'sandbox' && x.props.egressPolicy === false);
+      if (workloads(w).some((x) => x.props.role === 'sandbox' && x.props.egressPolicy === undefined)) w.need('partial:네트워크 정책(ArgoCD 밖 정책은 보이지 않음)');
       if (!hit.length) return [];
       const people = hit.flatMap((x) => w.out(x.id, 'workerFor'));
       return [{
@@ -42,6 +42,8 @@ export const INFRA_RULES: Rule[] = [
     when: '워크로드.역할 ≠ 샌드박스 이고 들어오는 통신 제한 = 아니요 · 나가는 통신 제한 = 아니요 인 경우',
     run: (w) => {
       const hit = workloads(w).filter((x) => x.props.role !== 'sandbox' && x.props.ingressPolicy === false && x.props.egressPolicy === false);
+      // 정책을 다 읽지 못한 워크로드(ArgoCD 밖 정책은 안 보임)는 「없음」으로 세지 않는다: 하나도 못 내면 판정 못 함
+      if (workloads(w).some((x) => x.props.role !== 'sandbox' && x.props.egressPolicy === undefined)) w.need('partial:네트워크 정책(ArgoCD 밖 정책은 보이지 않음)');
       if (!hit.length) return [];
       const core = hit.filter((x) => x.props.role === 'product' || x.props.role === 'serving');
       return [{
@@ -86,7 +88,7 @@ export const INFRA_RULES: Rule[] = [
           affected: ids([...list, ...users]), anchor: anchor.id,
           detail: '같은 모델을 제품 설정과 모델 카탈로그가 서로 다른 주소로 가리킵니다. 에이전트는 카탈로그 주소로 호출하므로 설정 화면에서 보이는 주소와 실제 호출 주소가 다릅니다.',
           fix: '실제로 서빙 중인 주소로 두 값을 맞춥니다.',
-          where: LLM_MENU,
+          where: placeOfType('LlmModel'),
         };
       });
     },
@@ -104,7 +106,7 @@ export const INFRA_RULES: Rule[] = [
         affected: ids([s, ...(other ? [other] : []), ...users]), anchor: s.id,
         detail: other ? `카탈로그가 가리키는 주소에는 ${other.title}${/[가-힣]$/.test(other.title) ? '' : ' 모델'}이 올라 있습니다. 이 모델을 고른 에이전트의 호출은 실패하거나 다른 모델이 응답합니다.` : '카탈로그가 가리키는 주소에 이 모델이 올라 있지 않습니다. 이 모델을 고른 에이전트의 호출은 실패합니다.',
         fix: '모델을 그 주소에 올리거나 카탈로그 주소를 실제 서빙 주소로 변경합니다.',
-        where: LLM_MENU,
+        where: placeOfType('LlmModel'),
       };
     }),
   },
@@ -121,7 +123,7 @@ export const INFRA_RULES: Rule[] = [
         affected: ids([n, ...served, ...users]), anchor: n.id,
         detail: `클러스터 밖 내부망 서버에서 모델을 서빙합니다${agents > 0 ? `(사용 Geny ${cnt(agents)}개)` : ''}. 이 서버의 GPU · 메모리 사용량, 접속 제한, 배포 이력은 배포 저장소와 시스템 상태에서 확인할 수 없습니다.`,
         fix: '서빙 서버를 수집 대상에 넣거나, 클러스터의 모델 서빙으로 옮깁니다.',
-        where: LLM_MENU,
+        where: placeOfType('LlmModel'),
       }];
     }),
   },

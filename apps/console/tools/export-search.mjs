@@ -17,6 +17,7 @@ try {
   const L = await server.ssrLoadModule('/src/model/lineage.ts');
   // 설치 데이터가 없으면 제품 예시(화면과 같다). 대화 서버 시험 그래프(server/tests/fixtures/example-graph.json)는 이것으로 만든다
   const snap = await putInstallData(server, HOME);
+  if (snap.source === '예시') console.log('설치 데이터(public/data/live.json) 없음: 제품 예시로 만듭니다');
   // 데이터와 함께 온 종류(제품 화면 목록 줄)와 화면 계약의 조작을 등록한다(화면과 같은 정의)
   S.registerTypes(snap.types ?? []);
   M.registerContractOps(snap.menus ?? []);
@@ -79,7 +80,8 @@ try {
   const types = Object.fromEntries(S.OBJECT_TYPES.map((t) => [t.id, { label: t.label, group: t.group, ...(S.TYPE_ALIASES[t.id]?.length ? { aliases: S.TYPE_ALIASES[t.id] } : {}), ...(S.BASE_TYPE_IDS.has(t.id) ? {} : { screenList: true }) }]));
   // 심각도(높은 것부터) · 조치 구분 표기: 검색 서버가 정렬 · 말에 같은 표기를 쓴다
   const labels = { severity: Object.values(R.SEVERITY_LABEL), kind: R.KIND_LABEL };
-  const out = { readAt: snap.readAt, types, groups: Object.fromEntries(S.GROUPS.map((g) => [g.id, g.label])), labels, nodes, edges, gaps };
+  // product: 이 그래프가 지키는 설치 이름(동기화 주소의 첫 마디, 공개 파일의 source 와 같다). 대화 서버가 「<설치>를 지키는 Aegis」로 소개한다
+  const out = { readAt: snap.readAt, ...(snap.source ? { product: snap.source } : {}), types, groups: Object.fromEntries(S.GROUPS.map((g) => [g.id, g.label])), labels, nodes, edges, gaps };
   writeFileSync(OUT + '.tmp', JSON.stringify(out));
   renameSync(OUT + '.tmp', OUT);
   console.log(`search-graph ${nodes.length} 항목 · ${edges.length} 연결 · ${gaps.length} 통제 공백 → ${OUT}`);

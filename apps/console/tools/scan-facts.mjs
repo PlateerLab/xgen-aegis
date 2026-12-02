@@ -1,0 +1,86 @@
+// 제품 사실 확인: 사실(src/cases/geny.ts)이 근거로 든 줄이, 그 설치가 돌리는 가지의 지금 코드에서 사실을 읽은 판 이후 바뀌었는가.
+// 저장소 · 가지는 설치 이미지 경로(<레지스트리>/<제품>/<가지>/<저장소>:<태그>, infra.json 의 ArgoCD 이미지), 저장소 폴더는 설치 파일 repos.
+// 사용: AEGIS_HOME=<설치 폴더> node tools/scan-facts.mjs <원본 폴더>   → <원본 폴더>/facts.json
+//   same     근거 줄이 그대로다(그 사이 바뀐 덩어리가 근거 줄과 겹치지 않음)
+//   changed  근거 줄이 바뀌었다(다시 확인할 때까지 그 사실은 판 확인 안 됨)
+//   gone     그 파일이 지금 가지에 없다
+//   unknown  저장소 · 가지 · 근거 커밋을 이 머신에서 읽지 못했다
+// 작업 트리는 건드리지 않고 git 참조에서만 읽는다. 저장소 머리 커밋이 앞 판과 같으면 다시 보지 않는다.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { ssrServer } from './ssr.mjs';
+
+const RAW = resolve(process.argv[2] ?? resolve(process.env.AEGIS_HOME ?? '.', '.live-raw'));
+const OUT = resolve(RAW, 'facts.json');
+const installPath = process.env.AEGIS_INSTALL ?? resolve(process.env.AEGIS_HOME ?? '.', 'install.json');
+const inst = existsSync(installPath) ? JSON.parse(readFileSync(installPath, 'utf8')) : {};
+const reposDir = process.env.AEGIS_REPOS ?? inst.repos;
+const git = (repo, ...a) => {
+  try {
+    return execFileSync('git', ['-C', resolve(reposDir, repo), ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20, windowsHide: true });
+  } catch {
+    return null;
+  }
+};
+
+const server = await ssrServer();
+const G = await server.ssrLoadModule('/src/cases/geny.ts');
+const E = await server.ssrLoadModule('/src/model/evidence.ts');
+await server.close();
+const texts = [...G.GENY.objects.map((o) => o.props.evidence), G.MCP_SERVER_FACTS.evidence].filter((x) => typeof x === 'string');
+const refs = [...new Map(texts.flatMap((t) => E.parseEvidence(t, G.EVIDENCE_REPOS, G.FACT_BASIS.commits)).map((r) => [r.key, r])).values()];
+
+// 설치가 돌리는 저장소 가지
+const infra = existsSync(resolve(RAW, 'infra.json')) ? JSON.parse(readFileSync(resolve(RAW, 'infra.json'), 'utf8')) : {};
+const branchOf = new Map();
+(infra.argocd ?? []).forEach((app) => (app.images ?? []).forEach((img) => {
+  const m = /\/([^/:]+)\/([^/:]+):[^/]*$/.exec(String(img));
+  if (m && !branchOf.has(m[2])) branchOf.set(m[2], m[1]);
+}));
+const heads = {};
+for (const repo of new Set(refs.map((r) => r.repo))) {
+  const branch = branchOf.get(repo);
+  const head = reposDir && branch ? git(repo, 'rev-parse', '--verify', '-q', `origin/${branch}`)?.trim() : '';
+  heads[repo] = { branch: branch ?? null, head: head || null };
+}
+const prev = existsSync(OUT) ? JSON.parse(readFileSync(OUT, 'utf8')) : {};
+if (JSON.stringify(prev.heads) === JSON.stringify(heads) && refs.every((r) => prev.results?.[r.key])) {
+  console.log(`사실 확인 그대로 · 근거 ${refs.length}`);
+  process.exit(0);
+}
+
+// 근거 커밋 → 지금 머리 사이에 바뀐 덩어리(옛 줄 기준). 덩어리가 근거 줄과 겹치면 바뀐 것
+const hunkCache = new Map();
+const hunks = (repo, commit, head, path) => {
+  const k = `${repo}|${commit}|${head}|${path}`;
+  if (!hunkCache.has(k)) {
+    const d = git(repo, 'diff', '-U0', commit, head, '--', path);
+    hunkCache.set(k, d === null ? null : [...d.matchAll(/^@@ -(\d+)(?:,(\d+))? /gm)].map((m) => { const a = Number(m[1]), n = Number(m[2] ?? 1); return [a, a + Math.max(n, 1) - 1]; }));
+  }
+  return hunkCache.get(k);
+};
+// 근거 글이 폴더를 빼고 파일 이름만 적은 경우(「agent_builder.py:45」): 근거 커밋의 파일 가운데 그 이름으로 끝나는 것이 하나면 그 경로
+const treeCache = new Map();
+const resolvePath = (repo, commit, path) => {
+  const k = `${repo}|${commit}`;
+  if (!treeCache.has(k)) treeCache.set(k, (git(repo, 'ls-tree', '-r', '--name-only', commit) ?? '').split('\n').filter(Boolean));
+  const files = treeCache.get(k);
+  if (files.includes(path)) return path;
+  const hits = files.filter((f) => f.endsWith(`/${path}`));
+  return hits.length === 1 ? hits[0] : null;
+};
+const results = {};
+for (const r of refs) {
+  const { head } = heads[r.repo];
+  if (!head || git(r.repo, 'cat-file', '-e', `${r.commit}^{commit}`) === null) { results[r.key] = 'unknown'; continue; }
+  const path = resolvePath(r.repo, r.commit, r.path);
+  if (!path) { results[r.key] = 'unknown'; continue; }
+  if (git(r.repo, 'cat-file', '-e', `${head}:${path}`) === null) { results[r.key] = 'gone'; continue; }
+  const hs = hunks(r.repo, r.commit, head, path);
+  if (hs === null) { results[r.key] = 'unknown'; continue; }
+  results[r.key] = hs.some(([a, b]) => r.ranges.some(([x, y]) => a <= y && x <= b)) ? 'changed' : 'same';
+}
+const n = (s) => Object.values(results).filter((x) => x === s).length;
+writeFileSync(OUT, JSON.stringify({ heads, results }, null, 1), 'utf8');
+console.log(`사실 확인 근거 ${refs.length} · 그대로 ${n('same')} · 바뀜 ${n('changed')} · 없어짐 ${n('gone')} · 못 읽음 ${n('unknown')} → ${OUT}`);

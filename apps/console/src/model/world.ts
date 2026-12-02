@@ -195,6 +195,11 @@ export class World {
     return this.saw(o);
   }
 
+  /** 규칙이 판정에 필요한 원본을 다 읽지 못했음을 남긴다(아무 공백도 못 내면 「판정 못 함」). 키는 partial:<무엇> */
+  need(key: string): void {
+    this.missed?.add(key);
+  }
+
   action(key: string) {
     const o = this.objects.find((x) => x.type === 'ApprovalAction' && x.props.key === key);
     if (!o) this.missed?.add(`action:${key}`);

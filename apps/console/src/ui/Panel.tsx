@@ -269,6 +269,8 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
               // 기준이 운영 설정이면 설정 키를 보조 줄에 고정폭으로 함께 적는다(조치 문장은 설정 이름과 값 이름으로 적는다)
               const anchor = f.anchor ? w.get(f.anchor) : undefined;
               const key = anchor?.type === 'Setting' && typeof anchor.props.key === 'string' ? anchor.props.key : '';
+              // 이 공백이 기댄 제품 사실 가운데 근거 줄이 바뀐 것(scan-facts): 판정은 하되 다시 확인할 것으로 적는다
+              const recheck = (g: typeof f) => [...new Set([g.anchor, ...g.affected])].map((id) => (id ? w.get(id) : undefined)).filter((o) => Array.isArray(o?.props.staleRefs) && (o!.props.staleRefs as unknown[]).length).map((o) => o!.title);
               return (
                 <div key={f.id} className={`finding sev-${f.severity} ${openGap === f.id ? 'open' : ''}`}>
                   <button type="button" className="finding-row" aria-expanded={openGap === f.id} onClick={() => setOpenGap(openGap === f.id ? null : f.id)}>
@@ -279,6 +281,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
                     <>
                       <div className="finding-fix"><span className="muted sm">{KIND_LABEL[f.kind]} · </span>{f.fix}</div>
                       <div className="finding-where">{f.where}{key ? <span className="mono"> · {key}</span> : null}</div>
+                      {recheck(f).length ? <div className="muted sm">근거 재확인 필요: {recheck(f).join(', ')}(제품 코드의 근거 줄이 사실을 읽은 뒤 바뀜)</div> : null}
                     </>
                   ) : null}
                 </div>

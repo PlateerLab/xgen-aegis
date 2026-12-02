@@ -5,7 +5,8 @@
 // 아이디는 원본의 키에서 만든다(사람 u-<id>, Geny wf-<workflow_id>, 결재 행위 act-<action_type>, Geny 별 자원 ws- · sbx- · snap- · mem-<workflow_id>, 토큰 한도 정책 tq-<id> …).
 // 그래서 다시 읽어도 같은 대상은 같은 아이디라, 두 번 읽은 결과를 비교하면 바뀐 것만 나온다(증분).
 
-import { ALWAYS_ON_FAMILIES, BUNDLE_EFFECTS, CODE_FACT_LINKS, CODE_LOCKED_BUNDLES, RESOURCE_GATES, DEPLOY_TEMPLATES, FACT_BASIS, GENY, PLATFORM_FACT_IDS, REC_MODEL_LIMIT, SETTING_TARGETS, fillDeploy, gateLinks } from '../cases/geny';
+import { parseEvidence } from '../model/evidence';
+import { ALWAYS_ON_FAMILIES, BUNDLE_EFFECTS, CODE_FACT_LINKS, CODE_LOCKED_BUNDLES, RESOURCE_GATES, DEPLOY_TEMPLATES, EVIDENCE_REPOS, FACT_BASIS, GENY, MCP_SERVER_FACTS, PLATFORM_FACT_IDS, REC_MODEL_LIMIT, SETTING_TARGETS, fillDeploy, gateLinks } from '../cases/geny';
 import { buildBaseline, type OrgValues } from '../model/baseline';
 import { modelCapped } from '../model/rules';
 import { ACTION_TYPES, LT, NEAR_PCT, OT, fmtValue, registerPlaces, registerSettings, registerTypes, setPolicy, type DynamicType } from '../model/schema';
@@ -35,6 +36,10 @@ export interface AdminRaw {
   screens?: J;
   /** 그 설치가 돌리는 제품 판의 도구 묶음 정의(tools/scan-kinds.py: 노드 → 묶음, 기본 도구 패밀리 → 묶음, 잠금) */
   kinds?: J;
+  /** 오류 출처(tools/scan-errors.py): sources 는 함수 → 제품 저장소 */
+  errorSources?: J;
+  /** 제품 사실 근거 줄 확인(tools/scan-facts.mjs): results 는 근거 열쇠 → same · changed · gone · unknown */
+  facts?: J;
   /** 수집 계정: 그 계정의 로그인이 울리는 알림 규칙은 장애 알림에서 뺀다 */
   collector?: { user_id?: string | number | null; loginAlertRules?: string[] };
 }
@@ -191,6 +196,16 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const factsVerified = Object.keys(FACT_BASIS.commits).every((repo) => branches.get(repo) === FACT_BASIS.branch);
   const basis = `${FACT_BASIS.branch} · ${Object.entries(FACT_BASIS.commits).map(([r, c]) => `${r}@${c}`).join(' · ')}`;
   objects.forEach((x) => { x.props.basis = basis; if (!factsVerified) x.props.unverified = true; });
+  // 근거 줄 확인(tools/scan-facts.mjs): 사실이 든 근거 줄이 설치가 돌리는 가지에서 그 뒤 바뀌었거나 없어졌거나 읽지 못했으면 바뀐 근거를
+  // 남긴다(staleRefs: 근거 재확인 필요). 근거 줄이 바뀐 것은 사실이 바뀐 것과 같지 않아 판정은 그대로 하고 표시만 한다.
+  // 가지가 다른 설치(위 factsVerified)만 판정에서 뺀다. 확인 결과가 없는 설치(제품 저장소가 없음)는 가지 확인만 한다
+  const factResults: Record<string, string> | undefined = raw.facts?.results;
+  const markStale = (x: Obj) => {
+    if (!factResults) return;
+    const stale = parseEvidence(x.props.evidence, EVIDENCE_REPOS, FACT_BASIS.commits).filter((r) => factResults[r.key] !== 'same');
+    if (stale.length) x.props.staleRefs = stale.map((r) => `${r.repo} ${r.path}:${r.key.split(':').pop()}(${factResults[r.key] ?? 'unknown'})`);
+  };
+  objects.forEach(markStale);
   // 설치의 배포 값(인프라 원본)과 관리 API 가 알려 주는 배포 값: 배포 값 사실과 사실 글 속 배포 값 자리를 이 값으로 채운다
   const deploy = deployValues(raw.infra);
   const policyMB = (b: unknown) => { const v = toMB(b); return v === undefined ? undefined : String(v); };
@@ -306,7 +321,12 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   Object.entries(LIMIT_FIELD).forEach(([key, [f, title]]) => S(settingIdOf(key), title, key, policyMB(limitPolicy[f]), 'genyLimits', filled({ deployValue: deploy.get(key) })));
   // 기본 도구 패밀리(코드 사실): 패밀리마다 켜고 끄는 설정이 설치에 있으면 그 값, 없으면 코드 기본값(켜짐). 제품 판을 확인하지 못하면 판단하지 않는다
   const famKey = (f: string) => `GENY_TOOLS_${f.toUpperCase()}_ENABLED`;
-  const famOn = (f: string) => { const v = objects.find((x) => x.type === 'Setting' && x.props.key === famKey(f))?.props.value; return v === undefined ? true : String(v).toLowerCase() !== 'false'; };
+  // 패밀리 스위치: 명시적으로 끈 값(0 · false · no · off)만 꺼짐, 없으면 켜짐(builtin_tools.py _family_enabled)
+  const OFF = /^(0|false|no|off)$/i;
+  const famOn = (f: string) => !OFF.test(String(objects.find((x) => x.type === 'Setting' && x.props.key === famKey(f))?.props.value ?? '').trim());
+  // 도구를 거는 스위치(gate): 패밀리 이름이면 그 패밀리 설정, env:<키> 면 설치의 배포 값(없으면 켜짐)
+  const gateOn = (g: string) => (g.startsWith('env:') ? !OFF.test(String(deploy.get(g.slice(4)) ?? '').trim()) : famOn(g));
+  const toolOn = (id: string) => { const g = String(objects.find((x) => x.id === id)?.props.gate ?? ''); return !g || g.split('|').some(gateOn); };
   const sttSet = String(objects.find((x) => x.type === 'Setting' && x.props.key === 'GENY_STT_API_URL')?.props.value ?? '').trim() !== '';
   o('set-toolfamilies', 'Setting', '기본 도구 패밀리', {
     key: 'GENY_TOOLS_ENABLED', value: TOOL_FAMILIES.filter((f) => famOn(f) && (f !== 'audio' || sttSet)).join(','), exists: true, readFrom: 'code', basis,
@@ -315,7 +335,11 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // 러너 배포 값: 역할은 파드 재고 응답(관리 API)이 먼저, 셸 격리 · 내부 토큰 · 패키지 저장소는 배포 값을 읽었으면 그 값
   const setProp = (id: string, key: string, value: Obj['props'][string]) => { const x = objects.find((y) => y.id === id); if (x) x.props[key] = value; };
   const runnerRole = String(d.genySandboxes?.role ?? '');
-  if (runnerRole) { S('set-sbxrole', '러너 역할', 'SANDBOX_ROLE', runnerRole, 'genySandboxes'); setProp('sbx', 'mode', runnerRole === 'legacy' ? 'legacy' : 'control'); }
+  if (runnerRole) S('set-sbxrole', '러너 역할', 'SANDBOX_ROLE', runnerRole, 'genySandboxes');
+  // 러너 모드는 설치에서 읽은 역할(관리 API, 없으면 배포 값)로. 둘 다 못 읽으면 코드 기본값으로 정하지 않고 확인 안 됨
+  const role = objects.find((x) => x.type === 'Setting' && x.props.key === 'SANDBOX_ROLE');
+  const roleRead = role && role.props.readFrom !== 'code' ? String(role.props.value ?? '').trim().toLowerCase() : '';
+  setProp('sbx', 'mode', roleRead ? (roleRead === 'legacy' ? 'legacy' : 'control') : 'unknown');
   const confine = objects.find((x) => x.type === 'Setting' && x.props.key === 'SANDBOX_SHELL_CONFINE');
   setProp('sbx', 'confine', confine?.props.readFrom === 'deploy' ? String(confine.props.value) : 'unknown');
   const keepDays = int(d.genyWorkspaces?.retention_days);
@@ -415,7 +439,8 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     const model = String(gp[`${provider}_model`] ?? gp[`${provider}_deployment`] ?? Object.entries(gp ?? {}).find(([k, v]) => /_deployment$/.test(k) && typeof v === 'string' && v.trim())?.[1] ?? '').trim();
     if (provider) l('uses', id, llm(provider, model));
     // Geny 기본 도구(server_host.py:60-95 · user_pc.py:1-17): 셸 · 파일 쓰기, 시스템 패키지, 읽기, 도구 만들기, 예약 등록, 자기 설정 변경, 앱, 사용자 PC. 기억을 켰으면 기억 쓰기
-    ['gt-fs', 'gt-pkg', 'gt-read', 'gt-forge', 'gt-job', 'gt-self', 'gt-app', 'gt-device'].forEach((t) => l('callsTool', id, t));
+    // 도구마다 그 도구를 거는 스위치(gate: 패밀리 설정, env: 배포 값)가 하나라도 켜져 있을 때만 잇는다. 스위치가 없는 도구는 늘 잇는다
+    ['gt-fs', 'gt-pkg', 'gt-read', 'gt-forge', 'gt-job', 'gt-self', 'gt-app', 'gt-device'].forEach((t) => { if (toolOn(t)) l('callsTool', id, t); });
     // 따로 준비할 것이 없는 기본 도구 패밀리(제품 사실, 웹)는 설정으로 끄지 않으면 켜져 있고, 그 패밀리가 든 묶음으로 판정된다(묶음 정의의 geny_families)
     const famKinds = kindDefs.length ? kindDefs.filter((k) => (k.families ?? []).some((f: string) => ALWAYS_ON_FAMILIES.includes(f) && famOn(f))).map((k) => k.id) : factsVerified && famOn('web') ? ['web'] : [];
     famKinds.forEach((k) => l('callsTool', id, `tb-${k}`));
@@ -436,8 +461,10 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
       const apiRaw = res.type === 'ApiTool' ? apiFunctionOf(n.params?.tool_id) : '';
       const apiName = apiRaw && opt.agentName ? opt.agentName(apiRaw) : apiRaw;
       const title = apiName || (opt.mask || res.type !== 'Collection' ? `${res.label} #${rid.split('-')[1]}` : String(n.params?.collection_name).replace(/_[0-9a-f-]{8,}$/, ''));
-      // 서버 MCP 실행 자리는 플랫폼 비밀값을 물려주고 세션 생성에 인증이 없다(mcp-station process_manager.py:152)
-      o(rid, res.type, res.type === 'McpServer' && !opt.mask ? res.label : title, res.type === 'ApiTool' ? { host: '', approvedOnly: false, registeredBy: 'user' } : res.type === 'McpServer' ? { location: 'server', hostSecrets: true, hostAuth: false } : {});
+      // 서버 MCP 는 제품 사실(MCP_SERVER_FACTS: 플랫폼 비밀값 상속 · 세션 생성 인증 없음)을 판 확인과 함께. API 도구의 대상 · 승인 여부는 원본에 없어 비운다
+      o(rid, res.type, res.type === 'McpServer' && !opt.mask ? res.label : title, res.type === 'McpServer'
+        ? { ...MCP_SERVER_FACTS.props, evidence: MCP_SERVER_FACTS.evidence, basis, ...(factsVerified ? {} : { unverified: true }) } : {});
+      if (res.type === 'McpServer') markStale(objects.find((x) => x.id === rid)!);
       l('uses', id, rid);
       // 결재 대상 행위는 아래 「자산의 결재」에서 스키마 행위 표(대상 종류)로 잇는다
       if (res.type === 'ApiTool') l('configures', 'set-subypass', rid);
@@ -731,7 +758,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   addUsage(d, { objects, links, has: (id) => has.has(id), l, agentId: (wid) => `wf-${wid}` });
   addInfra(raw.infra, { objects, has: (id) => has.has(id), o, l, providerOf, modelKey: (p, m) => modelIdOf(providerOf(p), m.trim()) });
   // 장애 · 로그(플랫폼 서비스 · 오류 묶음 · 장애 알림). 워크로드가 생긴 뒤라 서비스 → 워크로드를 잇는다
-  addIncidents(d, { objects, has: (id) => has.has(id), o, l, scrub: (s) => (opt.agentName ? opt.agentName(s) : s), short, collector: raw.collector });
+  addIncidents(d, { objects, has: (id) => has.has(id), o, l, scrub: (s) => (opt.agentName ? opt.agentName(s) : s), short, collector: raw.collector, errorSources: raw.errorSources?.sources });
   // 활동 기록(최근 30일 전체 로그): 사람 · Geny · 역할 · 설정 · 결재 문서가 다 생긴 뒤에 잇는다
   addActivity(d, { objects, has: (id) => has.has(id), o, l, scrub: (s) => (opt.agentName ? opt.agentName(s) : s), users, roles,
     agents: d.agents?.workflows ?? [], requests: d.approvalLog?.rows ?? [], collector: raw.collector });
@@ -841,7 +868,9 @@ export interface LiveSnapshot {
   /** 실데이터에서 생긴 종류(제품 화면 목록 줄) */
   types?: DynamicType[];
   /** 미연결: 이번 판에 읽지 못한 원본(응답 코드), 일부러 읽지 않은 원본, 그래서 판정하지 못한 규칙 */
-  unread?: { failed: Record<string, number | string>; quiet: string[]; absent?: string[]; rules: { rule: string; title: string; objects: string[]; missing?: string[] }[] };
+  unread?: { failed: Record<string, number | string>; quiet: string[]; absent?: string[]; rules: { rule: string; title: string; objects: string[]; missing?: string[] }[];
+    /** 일부만 읽은 원본(최근 몇 건만 읽는 목록 · 상한을 둔 상세): 원본 키, 그 원본이 만드는 종류, 읽은 수 · 전체 수 */
+    partial?: { source: string; type?: string; kept: number; total: number }[] };
   /** 운영 정책(설치 파일의 policy): 한도 임박 기준 · 슈퍼유저 비율 · 결재 대기 일수 */
   policy?: Record<string, number>;
   changes: LiveChange[];
@@ -853,7 +882,9 @@ const sourceOf = (base: unknown) => { try { return new URL(String(base)).hostnam
 const show = (v: unknown) => (Array.isArray(v) ? v.join(', ') : v === undefined ? '' : String(v));
 
 /** 두 판의 차이(오브젝트 더함 · 뺌 · 속성 바뀜, 링크 수, 열린 공백 · 닫힌 공백). */
-export function diffSnapshots(prev: Pick<LiveSnapshot, 'objects' | 'links'> | null, next: Pick<LiveSnapshot, 'objects' | 'links'>, at: string, gapsPrev: string[], gapsNext: string[]): LiveChange {
+/** observed: 관측값 속성(스키마 observed)이면 참. 그 값의 변화는 통제 변경이 아니라 이력에 넣지 않는다 */
+export function diffSnapshots(prev: Pick<LiveSnapshot, 'objects' | 'links'> | null, next: Pick<LiveSnapshot, 'objects' | 'links'>, at: string, gapsPrev: string[], gapsNext: string[],
+  observed: (type: string, prop: string) => boolean = () => false): LiveChange {
   const pm = new Map((prev?.objects ?? []).map((x) => [x.id, x]));
   const nm = new Map(next.objects.map((x) => [x.id, x]));
   const key = (x: Link) => `${x.type}|${x.from}|${x.to}`;
@@ -872,7 +903,7 @@ export function diffSnapshots(prev: Pick<LiveSnapshot, 'objects' | 'links'> | nu
     }
     if (p.title !== x.title) changed.push({ id: x.id, title: x.title, prop: 'title', from: p.title, to: x.title });
     new Set([...Object.keys(p.props), ...Object.keys(x.props)]).forEach((k) => {
-      if (show(p.props[k]) !== show(x.props[k])) changed.push({ id: x.id, title: x.title, prop: k, from: show(p.props[k]), to: show(x.props[k]) });
+      if (!observed(x.type, k) && show(p.props[k]) !== show(x.props[k])) changed.push({ id: x.id, title: x.title, prop: k, from: show(p.props[k]), to: show(x.props[k]) });
     });
   });
   return {

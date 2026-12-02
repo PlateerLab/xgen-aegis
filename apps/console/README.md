@@ -51,6 +51,20 @@ else from the file the install file points at. They are never printed or stored.
 - Per-item details (agent definitions, role permissions, the agents of each model, approval form details) are read again
   only when their list row's change marks (update time, counts) differ from the last read, and all of them once an hour.
   `.live-raw/raw.json` `details.missed` counts details that had changed while their marks had not.
+- Lists read only in part (the latest error and warning logs, tool permission decisions, alert history, the first 50
+  active token policies, 60 models, 40 resource-heavy agents) are recorded with how many were read out of how many
+  (`raw.partial`, shown in the change history panel), never cut silently.
+- Product facts read from the code (`src/cases/geny.ts`) carry their evidence (repo, file, lines). Each cycle
+  `tools/scan-facts.mjs` checks those lines on the branch the installation runs: a fact whose lines changed or whose file
+  is gone is marked for recheck (`staleRefs`) and the gaps that rely on it say so. An installation on another branch than
+  the facts' is not judged on them at all.
+- Error logs carry no service, only the function. `tools/scan-errors.py` finds the product repo that defines (or logs
+  under) that function on the installation's branch and links the error group to the workloads running that repo's
+  image; a function found in several repos is left unlinked rather than guessed.
+- Measurements that change by themselves (usage, restarts, utilisation, counts; `observed` in the schema) are not
+  governance changes: they stay out of the change history and a version with only those is published at most once per
+  `publish.every`. Network policies count as missing only when the whole cluster was read (ssh route); through ArgoCD
+  alone the rules say they could not judge.
 - Activity is read from the admin dashboard's log feed one day at a time and kept in `.live-raw/raw.json` as a rolling
   30-day window: a past day is read once after it ends, today only for its new rows. The collector account's own logins,
   the alerts they set off and the errors its reads cause are left out. New activity changes the data but is not listed as
@@ -68,7 +82,8 @@ One pass of the whole chain, for a scheduler (every 10 minutes, for example):
 AEGIS_HOME=/srv/aegis/my-install python tools/cycle.py
 ```
 
-It reads (admin APIs, then product repos, infrastructure hourly, screens and tool bundles when their commit changed), builds the
+It reads (admin APIs, then product repos, infrastructure hourly, screens and tool bundles when their commit changed, product
+fact evidence and error sources), builds the
 graph, exports the chat server's graph when the version changed, and publishes as the install file says: `publish.dir` gets
 `data/live.json` and `data/live-meta.json`, `publish.command` (run in the install folder) uploads the site when the version
 changed or `publish.every` seconds (default 1800) passed. `credentials.git` names the token line for fetching the product repos.
@@ -100,4 +115,10 @@ The build stops if a user's name, mail or a listed word is left in the published
 ```bash
 npm run typecheck
 npm run check     # schema checks and rule results on the installation data, the product example and a bank case
+node tools/search-try.mjs   # management questions against the same data, answers compared with values counted separately
 ```
+
+Both read `AEGIS_HOME/public/data/live.json`, or the product example when there is none. Engine tests that need the
+installation's screen contract (approval and setting actions come from it) are reported as skipped on the example, and
+search questions pick their subjects (models, agents, workloads, error groups) from the data, skipping a question shape
+the data has nothing for.

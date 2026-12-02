@@ -5,6 +5,15 @@ import { useMemo } from 'react';
 import { useManage } from '../custom';
 import { allStrict, buildOntology, levelName, type Applied, type Ontology } from '../useOntology';
 
+/** 판정하지 않은 까닭: 이 설치에 없는 설정 · 행위, 다 읽지 못한 원본(partial:), 아니면 원본 미연결 · 제품 판 확인 안 됨 */
+const whyUnjudged = (u: { unread: string[]; missing?: string[] }) => {
+  const miss = u.missing ?? [];
+  const absent = miss.filter((x) => !x.startsWith('partial:')).map((x) => x.replace(/^[a-z]+:/, ''));
+  const partial = miss.filter((x) => x.startsWith('partial:')).map((x) => x.slice('partial:'.length));
+  if (!u.unread.length && (absent.length || partial.length)) return [absent.length ? `이 설치에 없는 ${absent.join(', ')}` : '', partial.length ? `다 읽지 못한 원본: ${partial.join(', ')}` : ''].filter(Boolean).join(' · ');
+  return '원본을 읽지 못했거나 제품 판 확인 안 됨';
+};
+
 interface Props {
   ont: Ontology;
   onGo: (page: 'map' | 'setup' | 'schema' | 'data' | 'flow' | 'resources', q?: Category | 'all') => void;
@@ -112,7 +121,7 @@ export function Overview({ ont, onGo, onSelect }: Props) {
           </table>
           {findings.length > 10 && <div className="muted sm ov-more">외 {(findings.length - 10).toLocaleString('ko-KR')}건</div>}
           {unjudged.length > 0 && (
-            <div className="muted sm ov-more">이번 판에 판정하지 않은 규칙 {unjudged.length}개: {unjudged.map((u) => `${u.title}(${u.missing?.length && !u.unread.length ? `이 설치에 없는 ${u.missing.map((x) => x.replace(/^[a-z]+:/, '')).join(', ')}` : '원본을 읽지 못했거나 제품 판 확인 안 됨'})`).join(' · ')}</div>
+            <div className="muted sm ov-more">이번 판에 판정하지 않은 규칙 {unjudged.length}개: {unjudged.map((u) => `${u.title}(${whyUnjudged(u)})`).join(' · ')}</div>
           )}
           <div className="card-foot">
             <button className="btn primary" onClick={() => onGo('setup')}>체계 수립 시작</button>

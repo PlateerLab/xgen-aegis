@@ -21,7 +21,8 @@ const S = await server.ssrLoadModule('/src/model/schema.ts');
 const raw = JSON.parse(readFileSync(rawPath, 'utf8'));
 // 운영 정책(설치 파일의 policy: 한도 임박 기준 · 슈퍼유저 비율 · 결재 대기 일수). 없으면 기본값. 판정과 화면이 같은 값을 쓴다
 const installPath = process.env.AEGIS_INSTALL ?? resolve(HOME, 'install.json');
-const policy = existsSync(installPath) ? (JSON.parse(readFileSync(installPath, 'utf8')).policy ?? undefined) : undefined;
+const installDoc = existsSync(installPath) ? JSON.parse(readFileSync(installPath, 'utf8')) : {};
+const policy = installDoc.policy ?? undefined;
 S.setPolicy(policy);
 // 읽지 못한 원본(응답 코드)과 일부러 읽지 않은 원본('quiet': 읽기만 해도 제품에 기록이 남는 경로)
 // 'absent': 이 설치의 화면 계약에 그 원본을 읽는 요소가 없어 부르지 않은 원본(이 설치에 없는 기능, 실패가 아니다)
@@ -48,9 +49,13 @@ const okName = (x) => !!x && (/[가-힣]/.test(x) ? x.length >= 2 : x.length >= 
 // 사람 계정: 표시 이름이 사람 이름 모양(한글 2~4자, 또는 대문자로 시작하는 로마자 두세 낱말)이다. 그 계정만 이름 낱말 · 아이디 · 메일 앞부분까지 가린다.
 // 공용 · 시험 · 서비스 계정(「guide」 「보안 점검」 같은 표시 이름)은 표시 이름 전체만 가린다
 const personLike = (full) => !NOT_A_NAME.has(full.toLowerCase()) && (/^[가-힣]{2,4}$/.test(full) || /^[A-Z][a-z]+( [A-Z][a-z]+){1,2}$/.test(full));
+// 같은 사람의 둘째 계정처럼 표시 이름 뒤에 차례 숫자 · 괄호가 붙은 것(「홍길동2」 · 「홍길동 (시험)」)은 그 앞이 사람 이름이다.
+// 그 이름이 다른 글(결재선 이름 「홍길동결재」 등)에 들어가도 가리고 누출 검사에 걸리게 한다
+const bareName = (full) => (/^([가-힣]{2,4}|[A-Z][a-z]+(?: [A-Z][a-z]+){1,2})(?:[\s_-]*\d+|\s*\([^)]*\))$/.exec(full)?.[1] ?? full);
 const nameBits = (u) => {
-  const full = typeof u.full_name === 'string' ? u.full_name.trim() : '';
-  const out = [full];
+  const shown = typeof u.full_name === 'string' ? u.full_name.trim() : '';
+  const full = bareName(shown);
+  const out = [shown, full];
   if (personLike(full)) {
     if (/\s/.test(full)) out.push(...full.split(/\s+/).filter((w) => !productWords.has(w.toLowerCase())));
     if (/^[가-힣]{3,4}$/.test(full)) out.push(full.slice(1));
@@ -65,7 +70,7 @@ const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const wordRe = (x) => new RegExp(/^[A-Za-z0-9]/.test(x) ? `(?<![A-Za-z0-9])${esc(x)}(?![A-Za-z0-9])` : esc(x), 'gi');
 // 사용자 가명: 번호 대신 누구나 가명으로 아는 옛 인물 이름(홍길동 · 이순신 …)을 사용자 id 순서로 붙인다(id 가 같으면 판이 바뀌어도 같은 가명).
 // 실제 사용자 이름과 같거나 실제 이름을 품은 가명은 쓰지 않는다. 다 쓰면 「홍길동 2」 처럼 차례를 붙인다
-const realNames = users.map((u) => String(u.full_name ?? '').trim()).filter((x) => x.length >= 2);
+const realNames = [...new Set(users.flatMap((u) => { const x = String(u.full_name ?? '').trim(); return [x, bareName(x)]; }))].filter((x) => x.length >= 2);
 const POOL = ['홍길동', '이순신', '강감찬', '을지문덕', '유관순', '안중근', '김유신', '장영실', '신사임당', '정약용', '허준', '윤봉길', '이황', '정몽주', '최무선', '계백', '연개소문', '장보고', '김정호', '한석봉',
   '황희', '맹사성', '김홍도', '신윤복', '허균', '김시습', '최치원', '서희', '윤관', '최영', '정도전', '권율', '곽재우', '김종서', '성삼문', '박팽년', '조광조', '송시열', '유성룡', '이항복',
   '이덕형', '김만덕', '논개', '허난설헌', '홍대용', '박제가', '정약전', '안창호', '이봉창', '주시경', '방정환', '윤동주', '이육사', '한용운', '김좌진', '홍범도', '신채호', '이상설', '최익현', '전봉준',
@@ -135,6 +140,10 @@ if (screensDoc) {
 }
 // 그 설치가 돌리는 제품 판의 도구 묶음 정의(tools/scan-kinds.py). 없으면 어댑터가 제품 사실 표를 쓴다(판을 확인한 경우만)
 if (existsSync(sidePath('kinds.json'))) raw.kinds = JSON.parse(readFileSync(sidePath('kinds.json'), 'utf8'));
+// 오류 출처(tools/scan-errors.py): 오류 함수 → 그 함수를 정의한 제품 저장소(오류 묶음 → 워크로드)
+if (existsSync(sidePath('error-sources.json'))) raw.errorSources = JSON.parse(readFileSync(sidePath('error-sources.json'), 'utf8'));
+// 제품 사실 근거 줄 확인(tools/scan-facts.mjs): 근거가 바뀐 사실은 판 확인 안 됨
+if (existsSync(sidePath('facts.json'))) raw.facts = JSON.parse(readFileSync(sidePath('facts.json'), 'utf8'));
 let c = A.fromAdminApis(raw, { mask: true, agentName, personName });
 // 화면 목록(screen:*)이 다른 원본과 같은 경로이고 그 원본이 이미 항목을 만들면(그 원본을 빼면 항목이 사라지면) 그 화면 목록은 뺀다(같은 자원을 두 번 올리지 않는다).
 // 경로가 다르면(같은 자원 가족이라도 이력 · 보존 정책처럼 다른 자원) 남긴다. 사용자 글 칸은 동기화가 이미 버린다(sync-xgen trim_screen)
@@ -158,9 +167,22 @@ let c = A.fromAdminApis(raw, { mask: true, agentName, personName });
   }
   console.log(`화면 목록 ${Object.keys(raw.urls ?? {}).filter((s) => s.startsWith('screen:')).length}(겹쳐서 뺀 것 ${dup.length})`);
 }
-// 앞 판은 그때의 바꾸기 목록으로 만든 것이라, 목록에 말이 늘어난 경우 지금 목록으로 한 번 더 바꾼다(이력의 이전 값에 바꾼 말이 남지 않게)
-const scrub = (text) => words.reduce((s, [from, to]) => s.replace(new RegExp(esc(from), 'gi'), to), text);
+// 앞 판은 그때의 이름 가리기 · 바꾸기 목록으로 만든 것이라 지금 기준으로 한 번 더 가린다(그 뒤 새로 가리게 된 이름이 앞 판을 거쳐
+// 변경 이력의 이전 값으로 공개 파일에 돌아오지 않게). 바꾸기 목록은 글 전체에. 사람 이름은 항목 이름이면 이번 빌드가 그 이름을 가린 결과와
+// 같아지는 경우에만(가리지 않는 자리의 흔한 낱말을 바꾸지 않게), 이력 글에는 전체 이름 · 로마자 이름만(누출 검사가 보는 이름과 같다)
+const scrub = (text) => wordsRe.reduce((s, [re, to]) => s.replace(re, to), text);
+const maskPeople = (x, res = peopleRe) => (typeof x === 'string' ? res.reduce((s, [re, to]) => s.replace(re, to), x) : x);
+const fullRe = peopleRe.filter((_r, i) => /^[A-Za-z0-9]/.test(people[i]) || realNames.includes(people[i]));
 const prev = existsSync(PUB) ? JSON.parse(scrub(readFileSync(PUB, 'utf8'))) : null;
+if (prev) {
+  const nowTitle = new Map(c.objects.map((o) => [o.id, o.title]));
+  prev.objects.forEach((o) => { const m = maskPeople(o.title); if (m !== o.title && nowTitle.get(o.id) === m) o.title = m; });
+  (prev.changes ?? []).forEach((ch) => ['added', 'removed', 'changed'].forEach((k) => (ch[k] ?? []).forEach((x) => {
+    if (x && typeof x === 'object') ['title', 'from', 'to'].forEach((f) => { x[f] = maskPeople(x[f], fullRe); });
+  })));
+}
+// 원본 키 → 그 원본이 만드는(가장 가까운) 종류. 일부만 읽은 원본을 화면에 종류 이름으로 적을 때 쓴다
+const sourceHome = new Map();
 const menus = screensDoc && raw.urls ? screenMenus(screensDoc.screens) : prev?.menus ?? [];
 // 바꾸는 통제: 통제 항목마다 그 항목을 다루는 관리 화면(설정은 그 설정의 화면, 나머지는 그 종류의 대표 화면)에서 그 항목을 바꾸는 데 드는 권한.
 // 그 항목을 만드는 원본과 같은 자원의 쓰기 API 가 있으면 그 API 들이 요구하는 권한으로 좁히고, 없으면 그 화면에서 바꾸는 데 드는 권한 전부
@@ -217,7 +239,10 @@ const govOnly = (s, ids) => s && { objects: s.objects.filter((o) => !ids.has(o.i
 const histSig = (s, ids) => JSON.stringify([(s?.objects ?? []).filter((o) => ids.has(o.id)).map((o) => [o.id, o.title, o.props]), (s?.links ?? []).filter((x) => ids.has(x.from) || ids.has(x.to)).map((x) => [x.type, x.from, x.to])]);
 const [histPrev, histNext] = [histIds(prev), histIds(c)];
 const histChanged = histSig(prev, histPrev) !== histSig(c, histNext);
-const change = A.diffSnapshots(govOnly(prev, histPrev), govOnly(c, histNext), raw.readAt, prevGaps, judged.findings.map((f) => f.title));
+// 관측값(스키마 observed: 사용량 · 재시작 수 · 사용률 · 건수 …)은 통제 변경이 아니다: 이력에 넣지 않고 아래에서 따로 센다
+const observed = (t, k) => !!S.OT[t]?.props.find((p) => p.key === k)?.observed;
+const change = A.diffSnapshots(govOnly(prev, histPrev), govOnly(c, histNext), raw.readAt, prevGaps, judged.findings.map((f) => f.title), observed);
+const obsChanged = !!prev && A.diffSnapshots(govOnly(prev, histPrev), govOnly(c, histNext), raw.readAt, [], [], (t, k) => !observed(t, k)).changed.length > 0;
 // 화면 목록 항목(scr-)의 이름 · 속성 변경은 이력에 값을 남기지 않는다(화면 목록은 칸 줄이기 방침이 바뀔 수 있고, 지난 값이 공개 이력에 남으면 안 된다)
 change.changed = (change.changed ?? []).filter((x) => !String(x.id).startsWith('scr-'));
 for (const k of ['added', 'removed']) change[k] = (change[k] ?? []).map((x) => (typeof x === 'object' && String(x.id).startsWith('scr-') ? { ...x, title: '화면 목록 항목' } : x));
@@ -270,6 +295,7 @@ function screenMenus(screens) {
   // 종류에 가까운 원본: 그 종류 항목을 가장 많이 생기게 하는 원본이 집이고, 값만 바꾸는 원본은 그다음(좁을수록 가깝다).
   // 에이전트 목록처럼 뿌리 원본은 거의 모든 종류를 바꾸므로 값만 바꾸는 종류에서는 폭으로 밀린다
   const dist = (k, t) => (!feeds[k]?.includes(t) ? Infinity : lost[k][t] ? (100000 - lost[k][t]) * 100 + feeds[k].length : 1e8 + feeds[k].length);
+  Object.keys(feeds).forEach((k) => { const t = Object.keys(base.all).filter((x) => dist(k, x) < Infinity).sort((a, b) => dist(k, a) - dist(k, b))[0]; if (t) sourceHome.set(k, t); });
   // 인프라 수집(관리 API 가 아닌 원본)이 만드는 종류: 인프라 원본을 빼면 그 종류의 절반 이상이, 관리 API 원본 어느 것을 뺄 때보다 많이 사라진다. 그 종류는 제품 관리 화면이 다루지 않으므로
   // 집 화면을 두지 않는다(모델 서빙 33개 중 연결 모델이 없어 지워지는 2개 때문에 에이전트 관리 화면이 모델 서빙의 화면이 되지 않게)
   const infraLost = {};
@@ -560,7 +586,9 @@ function screenMenus(screens) {
   return out;
 }
 // 미연결: 이번 판에 읽지 못한 원본 · 일부러 읽지 않은 원본과, 그래서 판정하지 못한 규칙
-const unread = { failed: Object.fromEntries(bad), quiet, ...(absent.length ? { absent } : {}), rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread, ...(u.missing?.length ? { missing: u.missing } : {}) })) };
+// 일부만 읽은 원본(수집기가 남긴 읽은 수 · 전체 수)과 그 원본이 만드는 종류
+const partial = Object.entries(raw.partial ?? {}).map(([k, v]) => ({ source: k, ...(sourceHome.get(k) ? { type: sourceHome.get(k) } : {}), kept: v.kept, total: v.total }));
+const unread = { failed: Object.fromEntries(bad), quiet, ...(absent.length ? { absent } : {}), ...(partial.length ? { partial } : {}), rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread, ...(u.missing?.length ? { missing: u.missing } : {}) })) };
 // 설치 구조: 이 판이 읽은 프론트 판(가지 · 커밋, 어디서 정했는지)과 설치의 권한 자원 수, 이 설치에 없어 뺀 화면
 const structure = { front: screensDoc?.ref ?? null, head: screensDoc?.head ?? null, frontFrom: screensDoc?.refFrom ?? null, rights: envRes.size, notHere: notHere.map((x) => x.title),
   kinds: raw.kinds ? { ref: raw.kinds.ref, head: raw.kinds.head, from: raw.kinds.refFrom ?? null, count: raw.kinds.kinds.length } : null };
@@ -569,7 +597,10 @@ const snap = { readAt: raw.readAt, source: c.source, basis: c.basis, desc: c.des
 // 사이트에 다시 올릴 것도, 화면이 다시 받을 것도 없다. 확인한 시각은 판 정보(live-meta.json)에만 쓴다.
 // 관측 값(네트워크 누계 같은)과 동기화 시각 글귀만 바뀐 것은 다음 판에 같이 실린다
 const restOf = (s) => JSON.stringify([s.source, s.desc, s.menus, s.structure, s.types, s.unread, s.policy ?? null]);
-const unchanged = same && restOf(prev) === restOf(snap);
+const restSame = same && restOf(prev) === restOf(snap);
+// 관측값만 바뀐 판은 올리기 주기(설치 파일 publish.every, 기본 1800초)마다 한 번 새 판으로 싣는다(그 사이에는 앞 판 그대로)
+const obsDue = obsChanged && Date.parse(raw.readAt) - Date.parse(prev?.readAt ?? '') >= Number(installDoc.publish?.every ?? 1800) * 1000;
+const unchanged = restSame && !obsDue;
 const out = unchanged ? (({ checkedAt: _old, ...p }) => p)(prev) : snap;
 // 정합성 검사: 오류가 있으면 올리지 않는다
 const checked = C.runChecks(new W.World(c.objects, c.links));
@@ -590,7 +621,7 @@ const leaks = [
   .concat(users.map((u) => u.email).filter((x) => typeof x === 'string' && x.includes('@') && pub.includes(x)))
   // 사람 이름: 전체 이름(글자 종류 상관없이)과 로마자 이름 낱말이 공개 파일 어디에든 낱말로 남으면 멈춘다.
   // 한글 이름 부분(성 뺀 두 글자)은 흔한 낱말과 겹쳐(「지원」 등) 에이전트 이름에서 바꾸기만 하고 여기서는 보지 않는다
-  .concat(people.filter((x) => (/^[A-Za-z0-9]/.test(x) || users.some((u) => String(u.full_name ?? '').trim() === x)) && wordRe(x).test(pub)))
+  .concat(people.filter((x) => (/^[A-Za-z0-9]/.test(x) || realNames.includes(x)) && wordRe(x).test(pub)))
   .concat(words.map(([from]) => from).filter((x) => pub.toLowerCase().includes(x.toLowerCase())));
 // 인프라 원본의 서버 주소 · 호스트 이름 · 도메인 · 파드 이름이 공개 파일에 남지 않았는지.
 // 호스트 이름은 끝 마디 목록(com · net …)으로 고르지 않고 놓인 자리로 찾는다: URL 의 호스트, 호스트:포트 모양, 호스트 · 주소 · 도메인 · 엔드포인트 칸(환경 값은 그 이름)의 값.
@@ -626,6 +657,6 @@ writeFileSync(PUB.replace(/\.json$/, '-meta.json'), JSON.stringify({ readAt: out
 const k = { setting: 0, product: 0, ops: 0 };
 judged.findings.forEach((f) => { k[f.kind] += 1; });
 console.log(`live 오브젝트 ${c.objects.length} 링크 ${c.links.length} | 공백 설정 ${k.setting} · 보강 ${k.product} · 운영 ${k.ops} | 판정 못 한 규칙 ${unjudged.size} | 원본 실패 ${bad.map(([n, s]) => `${n}:${s}`).join(',') || '없음'} | 읽지 않음 ${quiet.length}`);
-console.log(unchanged ? 'SAME' : same ? 'CHANGED 관리 화면 · 구조만' : govSame ? `CHANGED 활동 기록만 ${histNext.size}` : `CHANGED +${change.added.length} -${change.removed.length} ~${change.changed.length} 링크 +${change.links.added} -${change.links.removed} 공백 열림 ${change.opened.length} 닫힘 ${change.closed.length}`);
+console.log(unchanged ? 'SAME' : restSame ? 'CHANGED 관측값만' : same ? 'CHANGED 관리 화면 · 구조만' : govSame ? `CHANGED 활동 기록만 ${histNext.size}` : `CHANGED +${change.added.length} -${change.removed.length} ~${change.changed.length} 링크 +${change.links.added} -${change.links.removed} 공백 열림 ${change.opened.length} 닫힘 ${change.closed.length}`);
 await server.close();
 process.exit(unchanged ? 3 : 0);

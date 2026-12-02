@@ -109,6 +109,7 @@ const at = git('log', '-1', '--format=%cI', ref).trim();
 const head = git('rev-parse', ref).trim();
 // 권한 자원 → 메뉴 위치(분류 › 메뉴): 화면이 없는 권한 자원에도 제품 메뉴 이름을 붙인다
 const places = Object.fromEntries([...place].map(([r, x]) => [r, { scope: x.scope, path: x.path, order: x.order }]));
-writeFileSync(out, JSON.stringify({ ref, refFrom, head, at, screens, places }, null, 1), 'utf8');
+// 못 읽은 계약도 남긴다: 그 판에서는 계약에 없는 원본을 「이 설치에 없음」으로 볼 수 없다(install.api_of)
+writeFileSync(out, JSON.stringify({ ref, refFrom, head, at, screens, places, skipped }, null, 1), 'utf8');
 console.log(`화면 ${screens.length} · 메뉴 위치 있음 ${screens.filter((s) => s.menu).length} · API ${screens.reduce((a, s) => a + s.apis.length, 0)} · 못 읽음 ${skipped.length} → ${out}`);
 skipped.slice(0, 5).forEach((x) => console.log('  못 읽음', x));

@@ -5,7 +5,7 @@ import { putInstallData, ssrServer } from './ssr.mjs';
 
 const server = await ssrServer();
 // 화면 데이터: 설치 폴더(AEGIS_HOME)의 public/data/live.json, 없으면 제품 예시(화면과 같은 규칙)
-await putInstallData(server);
+const SNAP = await putInstallData(server);
 const m = await server.ssrLoadModule('/src/useOntology.ts');
 const SETS = {
   live: m.MODEL.data,
@@ -134,9 +134,17 @@ const desk = (data, applied = null) => {
 };
 // 화면 계약에서 온 조작(실데이터의 계약을 등록한 뒤라 시험 데이터에도 같은 종류 · 같은 키의 줄에 낸다). 조작 id 가 아니라 대상 종류 + 꼴 + 바꾸는 속성으로 찾는다
 const ctxOf = (w, o) => ({ w, target: o, actor: null });
-const REQUIRED = () => MG.opFor('ApprovalAction', 'update', { sets: 'required' });
-const settingOp = (w, o) => MG.opFor('Setting', 'update', { sets: 'value', ctx: ctxOf(w, o) });
-const REVOKE = () => MG.opFor('ToolException', 'update', { sets: 'status' });
+// 설치 데이터가 없는 판(제품 예시)에는 화면 계약이 없어 계약 조작도 없다: 그 조작이 있어야 도는 시험은 건너뛰고(이유를 적는다), 계약이 있는데 조작이 없으면 실패
+const HAS_CONTRACT = (SNAP.menus ?? []).some((x) => x.actions?.length);
+class NoContract extends Error {}
+const need = (d, what) => {
+  if (d) return d;
+  if (!HAS_CONTRACT) throw new NoContract(what);
+  throw new Error(`조작 없음: ${what}`);
+};
+const REQUIRED = () => need(MG.opFor('ApprovalAction', 'update', { sets: 'required' }), '결재 필수 바꾸기');
+const settingOp = (w, o) => need(MG.opFor('Setting', 'update', { sets: 'value', ctx: ctxOf(w, o) }), '설정 값 바꾸기');
+const REVOKE = () => need(MG.opFor('ToolException', 'update', { sets: 'status' }), '예외 회수');
 /** 결재 대기가 된 조작은 승인까지 한다(적용된 결과를 보는 시험용). */
 const settle = (s, r) => {
   if (r.ok && r.change.state === 'pending') s.decide(r.change.doc.obj.id, 'approve');
@@ -160,12 +168,20 @@ const userQuota = (person, tokenLimit) => ({ targetType: 'user', targetUser: per
 
 let engineTotal = 0;
 let enginePassed = 0;
-// fn 은 [통과 여부, 덧붙일 글]을 돌려준다. 예외는 실패로 센다
+let engineSkipped = 0;
+// fn 은 [통과 여부, 덧붙일 글]을 돌려준다. 예외는 실패로 센다(화면 계약이 없어 못 도는 시험은 건너뜀)
 const engine = (name, fn) => {
-  engineTotal++;
   let ok = false;
   let note = '';
-  try { [ok, note = ''] = fn(); } catch (e) { note = `예외 ${e.message}`; }
+  try { [ok, note = ''] = fn(); } catch (e) {
+    if (e instanceof NoContract) {
+      engineSkipped++;
+      console.log(`엔진 건너뜀 · ${name}: 화면 계약 없음(${e.message})`);
+      return;
+    }
+    note = `예외 ${e.message}`;
+  }
+  engineTotal++;
   if (ok === true) enginePassed++;
   else fail++;
   console.log(`엔진 ${ok === true ? '통과' : '실패'} · ${name}${note ? `: ${note}` : ''}`);
@@ -293,8 +309,8 @@ engine('검증', () => {
     ['한도 0', s.run('quota.create', { ...userQuota(null, 0), targetType: 'all_users' }, { target: null })],
     ['잠긴 묶음', grant(bundle(true), '2099-12-31')],
     ['지난 만료일', grant(bundle(false), '2020-01-01')],
-    ['쓰이는 자산 삭제', s.run(MG.opFor(used.type, 'delete', { ctx: ctxOf(w, used) }).id, {}, { target: used.id })],
-    ['기본 결재선으로 쓰이는 결재선 삭제', s.run(MG.opFor('ApprovalLine', 'delete').id, {}, { target: line.id })],
+    ['쓰이는 자산 삭제', s.run(need(MG.opFor(used.type, 'delete', { ctx: ctxOf(w, used) }), '자산 삭제').id, {}, { target: used.id })],
+    ['기본 결재선으로 쓰이는 결재선 삭제', s.run(need(MG.opFor('ApprovalLine', 'delete'), '결재선 삭제').id, {}, { target: line.id })],
   ];
   const applied = tried.filter(([, r]) => r.ok).map(([name]) => name);
   return [applied.length === 0 && s.st.changes.length === 0, applied.length ? `적용됨 ${applied.join(' · ')}` : ''];
@@ -498,6 +514,7 @@ engine('동기화 문서 승인', () => {
 });
 engine('화면 계약 조작이 그래프를 바꿈(live)', () => {
   // 효과가 정해진 계약 조작(값 · 새로 · 지우기)은 첫 대상에 실행하면 그래프가 바뀌고 통제 공백이 다시 계산된다
+  if (!HAS_CONTRACT) throw new NoContract('계약 조작');
   const data = SETS.live;
   const w = m.buildOntology(data, null).world;
   const defs = MG.OPS.filter((d) => d.contract && d.kind && d.kind !== 'run');
@@ -549,7 +566,34 @@ engine('배포 설정 값은 설치가 준 값만', () => {
   const set = r.ok ? r.change.ops.filter((x) => x.op === 'set' && x.prop === 'value').map((x) => x.value) : [];
   return [!!without && r.ok && set.includes('1024'), `배포 값 없음: ${without ?? '허용됨'} · 있음: ${set.join(', ')}`];
 });
-console.log(`엔진 시험 ${enginePassed}/${engineTotal}`);
+const A = await server.ssrLoadModule('/src/adapters/xgenAdmin.ts');
+const EV = await server.ssrLoadModule('/src/model/evidence.ts');
+const SE = await server.ssrLoadModule('/src/model/search.ts');
+const SC = await server.ssrLoadModule('/src/model/schema.ts');
+engine('관측값은 통제 변경이 아님', () => {
+  // 재시작 수(관측값)만 바뀐 판은 변경 이력에 없고, 설정 값이 바뀐 판은 남는다
+  const obs = (t, k) => !!SC.OT[t]?.props.find((p) => p.key === k)?.observed;
+  const wl = { id: 'wl-x', type: 'Workload', title: 'x', props: { restarts: 1 } };
+  const st = { id: 'set-x', type: 'Setting', title: 'y', props: { key: 'Y', value: 'a' } };
+  const prev = { objects: [wl, st], links: [] };
+  const onlyObs = A.diffSnapshots(prev, { objects: [{ ...wl, props: { restarts: 9 } }, st], links: [] }, NOW, [], [], obs);
+  const gov = A.diffSnapshots(prev, { objects: [wl, { ...st, props: { key: 'Y', value: 'b' } }], links: [] }, NOW, [], [], obs);
+  return [A.isEmptyChange(onlyObs) && gov.changed.length === 1, `관측값만: ${onlyObs.changed.length}건 · 설정 값: ${gov.changed.length}건`];
+});
+engine('근거 글 읽기', () => {
+  // 저장소 표시가 없는 조각은 앞 표시를 잇고, @커밋이 없으면 사실 판 커밋
+  const refs = EV.parseEvidence('SBX app/a.py:1-3,9 · b.py:5 · WF@abc1234 x/y.py:7', { SBX: 'sbx', WF: 'wf' }, { sbx: 'c0ffee1', wf: 'dead123' });
+  const keys = refs.map((r) => r.key);
+  return [keys.join('|') === 'sbx@c0ffee1:app/a.py:1-3,9|sbx@c0ffee1:b.py:5|wf@abc1234:x/y.py:7', keys.join(' · ')];
+});
+engine('항목 상태를 물으면 지금 값으로 답함', () => {
+  const o = m.buildOntology(G, null);
+  const w = o.world;
+  const set = w.ofType('Setting').find((x) => x.props.readFrom !== 'code' && typeof x.props.value === 'string' && x.props.value && x.title.length >= 4);
+  const a = SE.ask(w, o.findings, `${set.title} 지금 어떤 상태야?`);
+  return [!!a && a.nodes?.[0] === set.id && /지금 「/.test(a.text), a ? a.text : '답 없음'];
+});
+console.log(`엔진 시험 ${enginePassed}/${engineTotal}${engineSkipped ? ` · 화면 계약이 없어 건너뜀 ${engineSkipped}(설치 데이터로 돌리면 함께 돈다: AEGIS_HOME=<설치 폴더>)` : ''}`);
 await server.close();
 if (fail) { console.error(`검사 실패 ${fail}건`); process.exit(1); }
 console.log('검사 통과');

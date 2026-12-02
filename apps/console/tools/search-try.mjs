@@ -2,8 +2,7 @@
 // 기대값은 스냅숏의 Object · Link 를 이 파일에서 직접 훑어 구한다(통제 공백 · 토큰 한도 밖은 다른 화면과 같은 판정 모듈을 쓴다).
 // 사용: (사이트 루트에서) node tools/search-try.mjs            시험 전체, 하나라도 틀리면 종료 코드 1
 //       node tools/search-try.mjs "질문" ...                    답과 목록만 출력
-import { readFileSync } from 'node:fs';
-import { ssrServer } from './ssr.mjs';
+import { putInstallData, ssrServer } from './ssr.mjs';
 
 const server = await ssrServer();
 const R = await server.ssrLoadModule('/src/model/rules.ts');
@@ -11,7 +10,8 @@ const W = await server.ssrLoadModule('/src/model/world.ts');
 const L = await server.ssrLoadModule('/src/model/lineage.ts');
 const T = await server.ssrLoadModule('/src/model/tokenJudge.ts');
 const S = await server.ssrLoadModule('/src/model/search.ts');
-const snap = JSON.parse(readFileSync(`${process.env.AEGIS_HOME ?? '.'}/public/data/live.json`, 'utf8'));
+// 화면과 같은 판: 설치 폴더(AEGIS_HOME)의 public/data/live.json, 없으면 제품 예시
+const snap = await putInstallData(server);
 const w = new W.World(snap.objects, snap.links);
 const findings = R.evaluate(w);
 
@@ -32,7 +32,6 @@ const title = (id) => byId.get(id)?.title ?? id;
 const uniq = (xs) => [...new Set(xs)];
 const ko = (a, b) => a.localeCompare(b, 'ko', { numeric: true });
 const agents = ofType('Agent');
-const model = (modelId) => ofType('LlmModel').find((m) => m.props.modelId === modelId);
 const agentsUsing = (modelIds) => agents.filter((a) => out(a.id, 'uses').some((m) => modelIds.includes(m)));
 const assessed = (a) => (a.props.riskGrade && a.props.riskGrade !== 'none') || out(a.id, 'assessedAs').length > 0;
 const extAgent = (a) => out(a.id, 'uses').some((m) => typeOf(m) === 'LlmModel' && byId.get(m).props.network === 'external');
@@ -62,34 +61,71 @@ const serversOfAgent = (a) => {
 };
 
 // ── 시험 질문과 기대값 ──
-const qwenAgent = agentsUsing([model('qwen3.8-27b').id]).sort((a, b) => ko(a.title, b.title))[0];
-const ownerOfMany = ofType('Person').map((p) => ({ p, n: out(p.id, 'owns').filter((x) => typeOf(x) === 'Agent').length })).sort((a, b) => b.n - a.n)[0].p;
-const someAgent = agents.find((a) => a.title === '만기관리 Agent') ?? agents[0];
+// 시험 대상(모델 · 에이전트 · 사용자 · 워크로드)은 설치마다 다르다: 질문 꼴만 정해 두고 대상은 판에서 고른다.
+// 그 꼴에 맞는 대상이 없는 판이면 그 질문은 건너뛰고 꼴을 적는다
+const SKIPPED = [];
+const when = (subject, shape, make) => (subject ? make(subject) : (SKIPPED.push(shape), null));
+const byCount = (xs, n, name = (x) => x.title) => xs.map((x) => ({ x, n: n(x) })).filter((r) => r.n > 0).sort((a, b) => b.n - a.n || ko(name(a.x), name(b.x)))[0]?.x;
+const loneTitle = (xs) => xs.filter((x) => xs.filter((y) => y.title === x.title).length === 1);
+// 모델: 이름(모델 id · 끝 마디)이 하나뿐인 모델을 쓰는 에이전트가 많은 순으로, 꼴마다 다른 모델
+const models = ofType('LlmModel').filter((m) => typeof m.props.modelId === 'string' && m.props.modelId);
+const idOf = (m) => m.props.modelId;
+const tailOf = (m) => idOf(m).split('/').pop();
+const usersOf = (ms) => agentsUsing(ms.map((m) => m.id));
+const sameId = (id) => models.filter((m) => idOf(m) === id);
+const loneModels = models.filter((m) => sameId(idOf(m)).length === 1 && models.filter((x) => tailOf(x) === tailOf(m)).length === 1 && usersOf([m]).length)
+  .sort((a, b) => usersOf([b]).length - usersOf([a]).length || ko(idOf(a), idOf(b)));
+const plainModel = loneModels.find((m) => !idOf(m).includes('/'));
+const otherModel = loneModels.find((m) => m !== plainModel && !idOf(m).includes('/'));
+const prefixed = loneModels.find((m) => m !== plainModel && m !== otherModel && m.props.provider && !idOf(m).includes('/'));
+const slashed = loneModels.find((m) => idOf(m).includes('/'));
+// 제공자만 다른 같은 id 의 모델
+const twinId = [...new Set(models.map(idOf))].filter((id) => sameId(id).length > 1 && usersOf(sameId(id)).length).sort(ko)[0];
+// 계열 이름(모델 id 마디의 앞 글자, 그 자체가 모델 이름은 아닌 것): 모델이 가장 많은 계열. 그 계열의 모델은 id 마디나 제공사 이름이 그 글자로 시작하는 모델(claude_code 로 부르는 모델도 claude)
+const inFamily = (f) => models.filter((m) => [...idOf(m).toLowerCase().split('/'), String(m.props.provider ?? '').toLowerCase()].some((x) => x.startsWith(f)));
+const families = [...new Set(models.flatMap((m) => idOf(m).toLowerCase().split('/').map((x) => /^[a-z]{3,}/.exec(x)?.[0]).filter(Boolean)))]
+  .filter((f) => !models.some((m) => [idOf(m), tailOf(m)].some((x) => x.toLowerCase() === f)));
+const family = byCount(families.filter((f) => inFamily(f).length > 1 && usersOf(inFamily(f)).length), (f) => inFamily(f).length, (f) => f);
+// 에이전트: 이름이 하나뿐인 에이전트 가운데 실행한 사람 · 소유자가 가장 많은 것, 서버까지 이어진 첫 에이전트
+const loneAgents = loneTitle(agents);
+const someAgent = byCount(loneAgents, (a) => inn(a.id, 'ran').filter((x) => typeOf(x) === 'Person').length + inn(a.id, 'owns').length);
+const serverAgent = loneAgents.filter((a) => serversOfAgent(a.id).length).sort((a, b) => ko(a.title, b.title))[0];
+// 사용자는 설치마다 다르고 이름은 가명이다(실행한 에이전트가 가장 많은 사람, 에이전트를 가장 많이 가진 사람, 연결이 있는 다른 사람)
+const people = ofType('Person');
+const runner = byCount(people, (p) => out(p.id, 'ran').length);
+const ownerOfMany = byCount(people, (p) => out(p.id, 'owns').filter((x) => typeOf(x) === 'Agent').length);
+const linked = people.filter((p) => p.id !== runner?.id && out(p.id).length + inn(p.id).length > 0).sort((a, b) => ko(a.title, b.title))[0];
 const role = ofType('Role').find((r) => inn(r.id, 'hasRole').length > 0);
-// 사용자는 설치마다 다르고 이름은 가명이다: 데이터에서 고른다(실행한 에이전트가 가장 많은 사람, 연결이 있는 다른 사람)
-const runner = ofType('Person').map((p) => ({ p, n: out(p.id, 'ran').length })).sort((a, b) => b.n - a.n || ko(a.p.title, b.p.title))[0].p;
-const linked = ofType('Person').filter((p) => p.id !== runner.id && out(p.id).length + inn(p.id).length > 0).sort((a, b) => ko(a.title, b.title))[0];
+// 인프라: 모델 서빙을 맡은 워크로드(쓰는 에이전트가 가장 많은 것), 저장소를 가장 많이 붙인 워크로드, 클러스터 밖 서버
+const workloads = loneTitle(ofType('Workload'));
+const agentsOnWl = (id) => agents.filter((a) => servingsOf(out(a.id, 'uses')).some((x) => out(x, 'hostedBy').includes(id)));
+const volumesOf = (id) => out(id, 'mounts').filter((x) => typeOf(x) === 'Volume');
+const modelWl = byCount(workloads, (x) => agentsOnWl(x.id).length);
+const storageWl = byCount(workloads, (x) => volumesOf(x.id).length);
 const outsideNode = ofType('InfraNode').find((n) => n.props.scope === 'outside' && inn(n.id, 'hostedBy').length > 0);
+// 오류 묶음: 로그 함수 이름이 하나뿐이고 오류 낸 워크로드가 이어진 것
+const errorGroups = ofType('ErrorGroup').filter((e) => typeof e.props.func === 'string' && e.props.func);
+const errGroup = errorGroups.filter((e) => out(e.id, 'raisedBy').length && errorGroups.filter((x) => x.props.func === e.props.func).length === 1).sort((a, b) => ko(a.props.func, b.props.func))[0];
 
 const CASES = [
   // 이름(모델 id · 제공사 접두 · 일부) → 관계
-  { q: 'qwen3.8-27b 를 쓰는 에이전트', want: agentsUsing([model('qwen3.8-27b').id]) },
-  // 모델 id 가 같은 모델이 여럿일 수 있다(제공자만 다른 gpt-6-luna 등): 그 id 의 모델 전부
-  { q: 'gpt-6-luna 를 쓰는 에이전트 중 위험도 평가가 없는 에이전트는?', want: agentsUsing(ofType('LlmModel').filter((m) => m.props.modelId === 'gpt-6-luna').map((m) => m.id)).filter((a) => !assessed(a)), base: agentsUsing(ofType('LlmModel').filter((m) => m.props.modelId === 'gpt-6-luna').map((m) => m.id)).length },
-  { q: 'claude-sonnet-4-6 을 사용하는 에이전트', want: agentsUsing([model('claude-sonnet-4-6').id]) },
-  { q: 'anthropic/claude-haiku-4-5-20251001 쓰는 에이전트', want: agentsUsing([model('claude-haiku-4-5-20251001').id]) },
-  { q: 'qwen 을 쓰는 에이전트', want: agentsUsing(ofType('LlmModel').filter((m) => String(m.props.modelId).toLowerCase().split('/').some((x) => x.startsWith('qwen'))).map((m) => m.id)) },
-  { q: 'Qwen/Qwen3-4B 모델을 쓰는 에이전트', want: agentsUsing([model('Qwen/Qwen3-4B').id]) },
+  when(plainModel, '모델 id', (m) => ({ q: `${idOf(m)} 를 쓰는 에이전트`, want: usersOf([m]) })),
+  // 모델 id 가 같은 모델이 여럿일 수 있다(제공자만 다른 같은 id): 그 id 의 모델 전부
+  when(twinId, '제공자만 다른 같은 모델 id', (id) => ({ q: `${id} 를 쓰는 에이전트 중 위험도 평가가 없는 에이전트는?`, want: usersOf(sameId(id)).filter((a) => !assessed(a)), base: usersOf(sameId(id)).length })),
+  when(otherModel, '모델 id(사용하는)', (m) => ({ q: `${idOf(m)} 을 사용하는 에이전트`, want: usersOf([m]) })),
+  when(prefixed, '제공사 접두 모델 id', (m) => ({ q: `${m.props.provider}/${idOf(m)} 쓰는 에이전트`, want: usersOf([m]) })),
+  when(family, '모델 계열 이름', (f) => ({ q: `${f} 을 쓰는 에이전트`, want: usersOf(inFamily(f)) })),
+  when(slashed, '조직 접두 모델 id', (m) => ({ q: `${idOf(m)} 모델을 쓰는 에이전트`, want: usersOf([m]) })),
   { q: 'MCP 서버를 쓰지 않는 에이전트', want: agents.filter((a) => !out(a.id, 'uses').some((x) => typeOf(x) === 'McpServer')) },
   { q: 'API 도구 사용 에이전트', want: agents.filter((a) => out(a.id, 'uses').some((x) => typeOf(x) === 'ApiTool')) },
   // 사용자 · 역할
-  { q: `${runner.title} 이 실행한 에이전트`, want: out(runner.id, 'ran') },
-  { q: `${ownerOfMany.title}이 소유한 에이전트`, want: out(ownerOfMany.id, 'owns').filter((x) => typeOf(x) === 'Agent') },
-  { q: `${runner.title} 의 에이전트`, want: L.agentsFor(w, runner.id).map((x) => x.id) },
-  { q: linked.title, want: uniq([...out(linked.id), ...inn(linked.id)]), seedOnly: true },
-  { q: `${role.title} 의 사용자`, want: inn(role.id, 'hasRole') },
-  { q: `${someAgent.title} 를 실행한 사용자`, want: inn(someAgent.id, 'ran').filter((x) => typeOf(x) === 'Person') },
-  { q: `${someAgent.title} 의 소유자`, want: inn(someAgent.id, 'owns') },
+  when(runner, '실행한 사람', (p) => ({ q: `${p.title} 이 실행한 에이전트`, want: out(p.id, 'ran') })),
+  when(ownerOfMany, '에이전트 소유자', (p) => ({ q: `${p.title}이 소유한 에이전트`, want: out(p.id, 'owns').filter((x) => typeOf(x) === 'Agent') })),
+  when(runner, '사용자의 에이전트', (p) => ({ q: `${p.title} 의 에이전트`, want: L.agentsFor(w, p.id).map((x) => x.id) })),
+  when(linked, '사용자 이름만', (p) => ({ q: p.title, want: uniq([...out(p.id), ...inn(p.id)]), seedOnly: true })),
+  when(role, '역할', (r) => ({ q: `${r.title} 의 사용자`, want: inn(r.id, 'hasRole') })),
+  when(someAgent, '에이전트를 실행한 사용자', (a) => ({ q: `${a.title} 를 실행한 사용자`, want: inn(a.id, 'ran').filter((x) => typeOf(x) === 'Person') })),
+  when(someAgent, '에이전트 소유자', (a) => ({ q: `${a.title} 의 소유자`, want: inn(a.id, 'owns') })),
   // 조건 표
   { q: '외부 모델을 쓰는 에이전트 중 위험도 평가가 없는 에이전트는?', want: agents.filter((a) => extAgent(a) && !assessed(a)), base: agents.filter(extAgent).length },
   { q: '배포된 에이전트', want: agents.filter((a) => a.props.stage === 'deployed') },
@@ -118,14 +154,15 @@ const CASES = [
   { q: '가장 많이 쓰는 모델', want: rank(ofType('LlmModel'), (m) => uniq([...out(m.id), ...inn(m.id)].filter((x) => typeOf(x) === 'Agent')).length, 1, true), ordered: true },
   { q: '외부 모델을 쓰는 에이전트 중 토큰을 가장 많이 쓰는 에이전트', want: rank(agents.filter(extAgent), (a) => a.props.tokens90d, 1, true), ordered: true, base: agents.filter(extAgent).length },
   // 인프라 사슬
-  { q: 'xgen-model 을 쓰는 에이전트', want: agents.filter((a) => servingsOf(out(a.id, 'uses')).some((s) => out(s, 'hostedBy').includes('wl-xgen-xgen-model'))) },
+  when(modelWl, '모델 서빙 워크로드', (x) => ({ q: `${x.title} 을 쓰는 에이전트`, want: agentsOnWl(x.id) })),
   { q: 'GPU 를 쓰는 워크로드', want: ofType('Workload').filter((x) => out(x.id, 'usesGpu').length > 0) },
-  { q: `${qwenAgent.title} 의 서버`, want: serversOfAgent(qwenAgent.id) },
-  { q: `${outsideNode.title} 의 서빙`, want: inn(outsideNode.id, 'hostedBy').filter((x) => typeOf(x) === 'ModelServing') },
-  { q: 'xgen-core 가 쓰는 저장소', want: out('wl-xgen-xgen-core', 'mounts').filter((x) => typeOf(x) === 'Volume') },
+  when(serverAgent, '에이전트의 서버', (a) => ({ q: `${a.title} 의 서버`, want: serversOfAgent(a.id) })),
+  when(outsideNode, '클러스터 밖 서버의 서빙', (n) => ({ q: `${n.title} 의 서빙`, want: inn(n.id, 'hostedBy').filter((x) => typeOf(x) === 'ModelServing') })),
+  when(storageWl, '워크로드의 저장소', (x) => ({ q: `${x.title} 가 쓰는 저장소`, want: volumesOf(x.id) })),
+  when(errGroup, '오류 낸 워크로드', (e) => ({ q: `${e.props.func} 오류가 난 워크로드`, want: out(e.id, 'raisedBy') })),
   // 통제 공백 묻기
-  { q: `${someAgent.title} 의 통제 공백`, wantFindings: L.agentGaps(w, findings, someAgent.id).map((f) => f.id) },
-];
+  when(someAgent, '에이전트의 통제 공백', (a) => ({ q: `${a.title} 의 통제 공백`, wantFindings: L.agentGaps(w, findings, a.id).map((f) => f.id) })),
+].filter(Boolean);
 
 function groupOf(type) {
   return { DbConnection: 'asset', Collection: 'asset', FileStore: 'asset', ApiTool: 'asset', McpServer: 'asset', SshServer: 'asset', LlmModel: 'asset', DataCategory: 'asset' }[type] ?? '';
@@ -184,6 +221,6 @@ for (const c of CASES) {
   if (a) show(a);
   errs.forEach((e) => console.log(`  ! ${e}`));
 }
-console.log(`\n시험 ${CASES.length}개 · 맞음 ${CASES.length - fail} · 틀림 ${fail}`);
+console.log(`\n시험 ${CASES.length}개 · 맞음 ${CASES.length - fail} · 틀림 ${fail}${SKIPPED.length ? ` · 이 판에 대상이 없어 건너뜀 ${SKIPPED.length}(${SKIPPED.join(', ')})` : ''}`);
 await server.close();
 process.exit(fail ? 1 : 0);

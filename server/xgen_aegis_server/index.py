@@ -322,6 +322,7 @@ class AegisGraph:
         hit: Dict[str, int] = {}
         prefix: Dict[str, str] = {}
         kind_words = {w for w, _ in idx.class_words} - getattr(idx, "shadow_words", set())
+        flat_kinds = {_flat(w) for w in kind_words}
         qn = _flat(self.ql)
         for u, lab in idx.label_of.items():
             # 이름 끝 괄호 설명(「금칙어(규칙 4개)」)을 뺀 이름으로도 맞춘다
@@ -334,7 +335,8 @@ class AegisGraph:
             full = "".join(lab.lower().split())
             if u not in hit and len(full) >= 8 and idx.type_of[u] != GAP:
                 cut = max(6, int(len(full) * 0.7))
-                if full[:cut] in qn:
+                # 그 앞부분이 종류 이름이면(「토큰 한도 정책」 ⊂ 「토큰 한도 정책 변경」) 질문은 종류를 말한 것이다
+                if full[:cut] in qn and not any(full[:cut] in k for k in flat_kinds):
                     hit[u] = cut
                     prefix[u] = full[:cut]
         # 앞부분 일치는 정확히 맞는 이름이 그 앞부분을 덮으면 버린다(「점검」이 맞으면 「점검_시연 기억」 · 「점검 작업 공간」은 아니다)

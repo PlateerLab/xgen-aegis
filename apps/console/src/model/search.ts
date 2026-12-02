@@ -131,6 +131,8 @@ function namesOf(w: World): NameEntry[] {
       add(`${o.props.provider ?? ''}/${id}`, o, p);
     }
     if (o.type === 'ModelServing' && typeof o.props.modelId === 'string') add(o.props.modelId, o, 3);
+    // 오류 묶음은 로그의 함수 이름으로도 부른다(「core_http_request 오류」)
+    if (o.type === 'ErrorGroup' && typeof o.props.func === 'string') add(o.props.func, o, p);
     if (['Setting', 'ApprovalAction', 'Role', 'ToolBundle', 'ResourceKind'].includes(o.type) && typeof o.props.key === 'string' && o.props.key.length >= 3) add(o.props.key, o, p);
   });
   const names = [...map.values()].sort((a, b) => b.key.length - a.key.length || b.prio - a.prio);
@@ -456,7 +458,8 @@ type Tok =
   | { k: 'verb'; at: number; end: number; rel: Rel; word: string; subj: boolean | null }
   | { k: 'split'; at: number; end: number }
   | { k: 'unread'; at: number; end: number; word: string }
-  | { k: 'gaps'; at: number; end: number };
+  | { k: 'gaps'; at: number; end: number }
+  | { k: 'state'; at: number; end: number };
 
 const VERBS: [RegExp, Rel][] = [
   [/(이|가|을|를)?(실행한|실행했던|실행하는|실행시킨|돌린|사용한)/, 'ran'],
@@ -685,6 +688,8 @@ function tokenize(c: Ctx, q: string): Tok[] {
   VERBS.forEach(([re, rel]) => scan(re, (m, at, end) => (m[2] === '사용' && !nounEnd(end) ? null
     : { k: 'verb', at, end, rel, word: m[2] ?? m[0], subj: m[1] === '이' || m[1] === '가' || m[1] === '에서' ? true : m[1] === '을' || m[1] === '를' ? false : null })));
   scan(/(통제)?공백/, (_m, at, end) => ({ k: 'gaps', at, end }));
+  // 항목의 지금 상태 · 값을 묻는 말(「지금 어떤 상태야」 · 「값이 뭐야」 · 「어떻게 돼 있어」)
+  scan(/(지금|현재)?(어떤|무슨)?(상태|값)(이|은|는|가)?(뭐야|무엇인가요|뭔가요|뭐예요|이야|야|인가요|인가|이에요|예요|이지|일까)?|어떻게(설정)?(돼|되어|되나|되어있어|돼있어)/, (_m, at, end) => ({ k: 'state', at, end }));
   scan(/의/, (_m, at, end) => (at > 0 && used[at - 1] ? { k: 'verb', at, end, rel: 'of', word: '의', subj: null } : null));
 
   // 7. 남은 말(세 글자 이상): 이름의 일부로 찾는다(「qwen 을 쓰는 에이전트」)
@@ -828,6 +833,7 @@ export function ask(w: World, findings: Finding[], text: string): Answer | null 
   let aggs: Extract<Tok, { k: 'agg' }>[] = [];
   let clauseNum: number | null = null;
   let trailingGaps = false;
+  let askState = false;
   // 질문을 다 읽지 못했는가(남은 말 · 대상 없는 관계 말): 그러면 확정 계산으로 내세우지 않는다
   let partial = false;
   const unread: string[] = [];
@@ -954,6 +960,7 @@ export function ask(w: World, findings: Finding[], text: string): Answer | null 
       case 'num': clauseNum = t.n; break;
       case 'unread': partial = true; unread.push(t.word); break;
       case 'gaps': pend.gaps = true; trailingGaps = true; break;
+      case 'state': askState = true; break;
       case 'split':
         endClause();
         base = cur;
@@ -969,9 +976,21 @@ export function ask(w: World, findings: Finding[], text: string): Answer | null 
   endClause();
   const fin = cur as Part | null;
   if (!fin) return null;
+  // 이름 하나와 「상태 · 값」만 물었으면 그 항목의 지금 상태(카드와 같은 요약)로 답한다
+  if (askState && fin.seed && fin.seed.objs.length === 1 && !pend.filters.length && !aggs.length) return stateOf(c, fin.seed.objs[0]);
   const out = compose(c, fin, needBase ? null : base, askGaps);
   // 다 읽지 못한 질문: 읽은 것만으로 센 답임을 적고 일반 답으로(대화 모델이 앞선다)
   return partial ? { ...out, text: `${out.text} 질문의 ${quote([...new Set(unread)].join(' · '))}${batchim(unread[unread.length - 1] ?? '') ? '은' : '는'} 읽지 못해 빼고 셌습니다.`, generic: true } : out;
+}
+
+/** 항목 하나의 지금 상태: 카드 요약(설정 값 · 켜짐/꺼짐 · 적용 자리 …)과 주요 속성 */
+function stateOf(c: Ctx, o: Obj): Answer {
+  const sub = summarize(o, c.w, c.findings).sub;
+  return {
+    text: sub ? `${quote(o.title)}${batchim(o.title) ? '은' : '는'} 지금 「${sub}」입니다.` : `${quote(o.title)}의 지금 상태를 알려 주는 값이 없습니다.`,
+    rows: [{ id: o.id, path: [], facts: factsOf(c, o, null).slice(0, 4) }],
+    nodes: [o.id],
+  };
 }
 
 function compose(c: Ctx, p: Part, base: Part | null, askGaps: boolean): Answer {

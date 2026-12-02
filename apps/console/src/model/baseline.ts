@@ -210,7 +210,7 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
       const k = `mayChange|${role.id}|${r.id}`;
       if (before(k, 'setting', true) === false) return;
       record(k, 'setting', false);
-      out.push({ op: 'remove', link: { type: 'mayChange', from: role.id, to: r.id }, label: `${role.title}에서 ${r.title} 빼기`, kind: 'setting', where: String(r.props.menu || '사용자 / 접근제어 > 역할/권한 관리'), ...meta() });
+      out.push({ op: 'remove', link: { type: 'mayChange', from: role.id, to: r.id }, label: `${role.title}에서 ${r.title} 빼기`, kind: 'setting', where: String(r.props.menu || placeOfType('Role')), ...meta() });
     });
   });
   // B3b 슈퍼유저 결재 면제 해제(문서 n16 · x1936326657: 고객사 운영은 끄는 것을 기본으로)
@@ -311,7 +311,7 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
   sandboxes.forEach((s) => set(s, 'egressDeny', commonDeny(s), PR, 'product'));
   // P6 예약 작업은 승인된 발행본으로, 도구 · 스크립트 작업도 통제를 거침
   w.ofType('Schedule').forEach((s) => {
-    if (s.props.runsVersion === 'original') set(s, 'runsVersion', 'publication', 'Agent 운영 > Agent 관리', 'product');
+    if (s.props.runsVersion === 'original') set(s, 'runsVersion', 'publication', placeOfType('Agent'), 'product');
     if ((s.props.kind === 'tool' || s.props.kind === 'script') && s.props.checked !== true) set(s, 'checked', true, PR, 'product');
   });
   // P7 노드 평문 비밀값 제거

@@ -95,7 +95,15 @@ def load_screens(folder):
         return None
 
 
-def api_of(screens, op, known):
+def screens_complete(folder):
+    """화면 계약을 빠짐없이 읽었는가(scan-screens 가 못 읽은 계약이 없음). 못 읽은 판이면 계약에 없는 원본도 그 설치에 없다고 볼 수 없다."""
+    try:
+        return not json.loads((Path(folder) / "screens.json").read_text(encoding="utf-8")).get("skipped")
+    except (OSError, ValueError):
+        return False
+
+
+def api_of(screens, op, known, complete=True):
     """원본 하나를 이 설치의 어느 경로로 읽는가: {path, from, screen, op}.
     op 는 그 원본을 읽는 화면 요소(api-client 함수 이름)다. 이 설치의 화면 계약에 그 요소가 있으면 그 요소가 부르는 경로를 쓴다(판마다 경로가 바뀌어도 따라간다).
     함수 이름이 바뀌었어도 아는 경로가 계약의 GET 에 있으면 그 경로. 둘 다 없으면 이 설치에 없는 원본이라 path 가 None(from absent, 부르지 않는다).
@@ -110,7 +118,8 @@ def api_of(screens, op, known):
     if not hits:
         hits, src = [(sid, a) for sid, a in gets if same_api(a.get("path"), known)], "contract-path"
     if not hits:
-        return {"path": None, "from": "absent", "screen": None, "op": op}
+        # 계약을 다 읽지 못한 판이면 없는 것이 아니라 못 읽은 것이다: 아는 경로로 읽는다
+        return {"path": None, "from": "absent", "screen": None, "op": op} if complete else {"path": known, "from": "contract-unread", "screen": None, "op": op}
     # 같은 함수가 화면마다 다른 경로를 부르면 아는 경로와 같은 것, 없으면 아는 경로와 앞 마디가 가장 많이 같은 것
     def near(h):
         x, y = _segs(h[1]["path"]), _segs(known)

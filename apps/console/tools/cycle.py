@@ -9,6 +9,8 @@
   인프라   tools/sync-infra.py 를 한 시간에 한 번(SSH 없이). 못 읽으면 앞 판
   화면     프론트 가지의 커밋이 바뀌었을 때만 tools/scan-screens.mjs
   묶음     workflow 가지의 커밋이 바뀌었을 때만 tools/scan-kinds.py
+  사실 확인 제품 사실의 근거 줄이 설치 가지에서 그대로인가(tools/scan-facts.mjs, 저장소가 바뀌었을 때만)
+  오류 출처 오류 로그의 함수를 설치 가지에서 정의한 제품 저장소(tools/scan-errors.py, 바뀌었을 때만)
   옮기기   tools/build-live.mjs → public/data/live.json · live-meta.json(판이 같으면 live.json 은 그대로)
   검색     판이 바뀌었으면 tools/export-search.mjs → .live-raw/search-graph.json(대화 서버가 읽는다)
   올리기   설치 파일 publish: dir 이 있으면 그 폴더 data/ 에 공개 데이터를 끼우고, command 가 있으면 판이 바뀌었거나
@@ -112,8 +114,11 @@ def git_fetch(repo, remote, branch):
     """원격 참조만 받는다. 설치 파일의 git 토큰이 있으면 헤더로(자격 창 · 터미널 질문은 끈다). 받은 뒤 git 이 붙여 돌리는
     자동 정리(gc · maintenance)는 하지 않는다: 큰 레포에서 몇 분씩 걸려 받기가 시간 제한에 걸린다."""
     auth = install.git_header(INSTALL)
+    # 받을 가지를 원격 추적 가지로 명시한다: 레포의 fetch 설정이 다른 가지만 받게 돼 있으면(단일 가지로 받은 레포)
+    # 「fetch origin develop」 은 FETCH_HEAD 만 바꾸고 origin/develop 은 그대로 낡는다(12-02 샌드박스 레포가 9월에 멈춰 있었다)
+    refspec = f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}"
     args = ["git", "-C", str(repo), "-c", "credential.helper=", "-c", "core.askPass="] + (["-c", f"http.extraheader={auth}"] if auth else []) \
-        + ["fetch", "-q", "--no-auto-maintenance", remote, branch]
+        + ["fetch", "-q", "--no-auto-maintenance", remote, refspec]
     return run(args, timeout=300, env={**ENV, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"})
 
 
@@ -257,6 +262,14 @@ def main():
     timed("인프라", sync_infra)
     timed("화면", sync_screens)
     timed("묶음", sync_kinds)
+    # 제품 사실 확인: 사실의 근거 줄이 설치 가지에서 그대로인가(저장소 머리가 그대로면 다시 보지 않는다)
+    f = timed("사실 확인", run, [NODE, str(TOOLS / "scan-facts.mjs"), str(RAW)], 600, cwd=str(CONSOLE))
+    if f.returncode != 0:
+        log(f"사실 확인 실패 · 앞 판 유지 {(f.stderr or f.stdout).strip()[-160:]}")
+    # 오류 출처: 오류 로그의 함수 → 설치 가지에서 그 함수를 정의한 제품 저장소(저장소 커밋 · 함수가 그대로면 다시 찾지 않는다)
+    e = timed("오류 출처", run, [sys.executable, str(TOOLS / "scan-errors.py"), str(RAW)], 600)
+    if e.returncode != 0:
+        log(f"오류 출처 실패 · 앞 판 유지 {e.stderr.strip()[-160:]}")
     r = timed("옮기기", run, [NODE, str(TOOLS / "build-live.mjs"), str(RAW / "raw.json")], 900, cwd=str(CONSOLE))
     out = r.stdout.strip().splitlines()
     if r.returncode not in (0, 3):

@@ -715,7 +715,7 @@ export const RULES: Rule[] = [
         affected: ids([...people, ...used]), anchor: r.id,
         detail: `${r.title}${josa(r.title, '이', '가')} 있으면 자기 역할에 어떤 관리 권한이든 더할 수 있어 결재 · 통제 정책 · 도구 권한을 스스로 풀 수 있습니다. 이 권한을 가진 역할 ${used.length}개를 슈퍼유저가 아닌 활성 사용자 ${people.length}명이 가지고 있습니다.`,
         fix: `걸린 역할(${used.slice(0, 3).map((x) => `「${x.title}」`).join(', ')}${used.length > 3 ? ` 등 ${used.length}개` : ''})에서 이 권한을 뺍니다(역할에서 이 권한 빼기). 꼭 필요하면 운영 관리자만 가진 역할에만 둡니다.`,
-        where: String(r.props.menu || '사용자 / 접근제어 > 역할/권한 관리'),
+        where: String(r.props.menu || placeOfType('Role')),
       }];
     }),
   },
@@ -864,7 +864,7 @@ export const RULES: Rule[] = [
         affected: ids(agents(w).filter((a) => a.props.stage === 'deployed')), anchor: p.id,
         detail: missing ? '프롬프트 끝단 고정 규칙과 답변 유출 검사가 없습니다.' : '프롬프트 보호 정책의 사용을 중지해 프롬프트 끝단 고정 규칙과 답변 유출 검사가 적용되지 않습니다.',
         fix: missing ? '프롬프트 조립 끝에 고정 규칙을 두고 답변 유출 검사를 추가합니다.' : '프롬프트 보호 정책을 사용으로 변경합니다.',
-        where: missing ? '제품 보강' : 'AI 거버넌스 > 통제 정책 관리',
+        where: missing ? '제품 보강' : placeOfType('ControlPolicy'),
       }];
     },
   },

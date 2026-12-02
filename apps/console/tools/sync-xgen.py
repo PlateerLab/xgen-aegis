@@ -3,7 +3,7 @@
 
     python tools/sync-xgen.py <원본 폴더> [--install <설치 파일>]      →  <원본 폴더>/raw.json
 
-어느 설치를 읽는지(주소 · 자격을 찾는 곳 · 읽지 않을 경로 · 수집 계정 로그인이 울리는 알림)는 설치 파일 하나에 있다(기본 install/dev.json).
+어느 설치를 읽는지(주소 · 자격을 찾는 곳 · 읽지 않을 경로 · 수집 계정 로그인이 울리는 알림)는 설치 파일 하나에 있다(AEGIS_INSTALL, 없으면 <설치 폴더>/install.json).
 자격은 환경 변수 AEGIS_USER · AEGIS_PASSWORD, 없으면 설치 파일이 가리키는 자격 파일 줄에서 읽고 출력하지 않는다(tools/install.py).
 로그인은 세션이 끝났을 때만 한다: 로그인 쿠키를 <원본 폴더>/session.json 에 두고 다음 판에 다시 쓴다(로그인마다 제품에 접속 기록 · 알림이 남는다).
 읽기는 브라우저 화면을 띄우지 않고 같은 쿠키로 GET 만 보낸다. 읽기만 해도 제품 감사 기록이 남는 경로(PRODUCT_QUIET, 설치 파일 quietPaths, 활동 기록에서 배운 경로)는 읽지 않는다.
@@ -33,6 +33,10 @@ OUT.mkdir(parents=True, exist_ok=True)
 INSTALL = install.load()
 BASE = INSTALL["product"].rstrip("/")
 LOGIN = INSTALL.get("login") or {}
+# 지원하는 로그인 방식은 브라우저 화면 폼 하나다. 설치 파일이 다른 방식을 말하면 그 방식으로 읽는 척하지 않고 이름을 대고 멈춘다
+if LOGIN.get("kind", "browser-form") != "browser-form":
+    print(f"지원하지 않는 로그인 방식: {LOGIN.get('kind')} (지원: browser-form). raw.json 은 그대로입니다.")
+    sys.exit(1)
 # 읽기만 해도 제품에 기록이 남는 GET(제품 사실, 설치마다 같다): xgen-core 의 DB 관리 감사 · 배치 · 예약 조회는 부를 때마다
 # db_admin_audit_logs 에 조회 기록을 남긴다(service/admin_db_jobs/audit_log_helper.py write_admin_db_audit). 설치 파일 quietPaths 로 더 뺄 수 있다.
 # 다른 판에서 새로 생긴 그런 경로는 활동 기록에서 배운다(QUIET_LEARNED: 수집 계정이 읽은 그 경로 · 그 시각에 수집 계정 이름의 감사 줄이 남은 경로)
@@ -123,8 +127,9 @@ MORE = {
     "activity": ("fetchAdminLogs", "/api/dashboard/admin-overview/logs"),
 }
 SCREENS = install.load_screens(OUT)
+SCREENS_COMPLETE = install.screens_complete(OUT)
 # 원본 키 → 이 설치에서 읽는 경로와 근거(contract · contract-path · named · contract-unread · absent)
-WHERE = {k: install.api_of(SCREENS, op, known) for k, (op, known, *_q) in {**SOURCES, **MORE}.items()}
+WHERE = {k: install.api_of(SCREENS, op, known, SCREENS_COMPLETE) for k, (op, known, *_q) in {**SOURCES, **MORE}.items()}
 
 
 def src(k, *ids, query=""):
@@ -138,6 +143,13 @@ def src(k, *ids, query=""):
 # 쪽 단위로 끝까지 읽는 목록: 원본 키 → 줄이 든 칸
 PAGED = {"agents": "workflows", "users": "users"}
 data, status, urls, reads = {}, {}, {}, []
+# 일부만 읽은 원본(원본 키 → 읽은 수 · 전체 수). 조용히 자르지 않고 화면 · 판정이 「일부」임을 알게 남긴다
+partial = {}
+
+
+def cut(k, kept, total):
+    if isinstance(total, int) and total > kept:
+        partial[k] = {"kept": kept, "total": total}
 
 
 def only(d, *names):
@@ -519,6 +531,10 @@ with sync_playwright() as p:
             status[k], body = fetch(u, k)
             bad(u, status[k])
         data[k] = trimmed(k, body) if body is not None and k in TRIM else body
+    # 한 쪽만 읽는 목록(최근 몇 건)은 전체 수와 대 본다
+    for k, rows in (("errorLogs", "logs"), ("warnLogs", "logs"), ("toolPermLogs", "logs")):
+        if isinstance(data.get(k), dict):
+            cut(k, len(data[k].get(rows) or []), data[k].get("total"))
     # 비밀값은 값을 버리고 있는지만 남긴다: 설정, 배포 키
     if data.get("config"):
         scrub_config(data["config"])
@@ -573,6 +589,8 @@ with sync_playwright() as p:
                     "workflow": (x.get("workflow_display") or {}).get("reference")} for x in got]
         if not got or len(alerts) >= int((body or {}).get("total") or 0):
             break
+    if src("alertHistory"):
+        cut("alertHistory", len(alerts), int((body or {}).get("total") or 0))
     status["alertHistory"], data["alertHistory"] = st, {"items": alerts}
     # 목록 줄마다 따로 부르는 상세(양식 상세 · 역할 권한 · 모델별 Geny · 에이전트 정의)는 수가 많다. 목록 줄의 변경 표시(수정 시각 · 수)가
     # 앞 판과 같으면 앞 판의 상세를 그대로 쓰고 부르지 않는다. 한 시간에 한 번은 모두 다시 읽는다(표시가 놓친 변경이 한 시간을 넘게 남지 않게).
@@ -633,7 +651,9 @@ with sync_playwright() as p:
     status["tokenPolicies"], data["tokenPolicies"] = st, {"policies": policies}
     # 활성 정책의 구성원 사용량(정책당 한 번, 50개까지). 사람 이름은 버린다
     data["tokenPolicyMembers"], codes = {}, [] if src("tokenPolicyMembers") else ["absent"]
-    for pol in [x for x in policies if x.get("is_active") and x.get("id") is not None and src("tokenPolicyMembers")][:50]:
+    active = [x for x in policies if x.get("is_active") and x.get("id") is not None and src("tokenPolicyMembers")]
+    cut("tokenPolicyMembers", min(len(active), 50), len(active))
+    for pol in active[:50]:
         s, body = fetch(src("tokenPolicyMembers", pol["id"]), "tokenPolicyMembers")
         codes.append(s)
         if isinstance(body, dict):
@@ -675,6 +695,9 @@ with sync_playwright() as p:
     if reuse:
         for k in USAGE_KEYS:
             data[k] = prev["data"][k]
+            # 앞 판 값을 쓴 원본도 읽은 경로를 그대로 남긴다(경로가 빠진 판과 있는 판이 번갈면 원본 → 관리 화면 연결이 시간마다 바뀐다)
+            if (prev.get("urls") or {}).get(k):
+                urls.setdefault(k, prev["urls"][k])
     else:
         usage_at = time.time()
     wf = (data.get("agents") or {}).get("workflows", [])
@@ -687,6 +710,7 @@ with sync_playwright() as p:
         s, body = fetch(src("llmCatalogWorkflows", it["id"]), "llmCatalogWorkflows")
         return s, sorted({w.get("workflow_id") for w in body.get("workflows") or [] if w.get("workflow_id") in geny_ids}) if isinstance(body, dict) else None
 
+    cut("llmCatalogWorkflows", min(len(used), 60), len(used))
     for it in sorted(used, key=lambda x: -int(x.get("workflow_count") or 0))[:60]:
         s, ids = detail("llmCatalogWorkflows", it["id"], [it.get("workflow_count")], lambda: model_agents(it))
         codes.append(s)
@@ -704,6 +728,7 @@ with sync_playwright() as p:
     # 한도 초과 · 임박 · 개별 한도 · 보류 파일이 있는 Geny(40개까지): 화면의 자원 숫자가 설치 전체와 맞도록 그래프에 올린다
     hot = [x.get("workflow_id") for x in (data.get("genyLimits") or {}).get("items", [])
            if x.get("workflow_id") in geny_ids and (x.get("status") in ("over", "near") or x.get("workspace_custom") or x.get("sandbox_custom") or int(x.get("held_files") or 0) > 0)]
+    cut("genyLimits", min(len(hot), 40), len(hot))
     seen |= set(hot[:40])
     pick = [a for a in wf if a.get("workflow_id") and (a.get("deployment_stage") != "idle" or a.get("is_shared") or a.get("is_frozen") or a.get("workflow_id") in seen)]
     data["definitions"] = {}
@@ -849,7 +874,7 @@ with sync_playwright() as p:
         got, miss, where = {}, {}, {}
         for k, (op, known) in si.PRODUCT_GETS.items():
             # 경로는 이 설치의 화면 계약에서(위 원본과 같은 규칙). 이 설치에 없는 것은 부르지 않는다
-            where[k] = install.api_of(SCREENS, op, known)
+            where[k] = install.api_of(SCREENS, op, known, SCREENS_COMPLETE)
             if not where[k]["path"]:
                 miss[k] = "absent"
                 continue
@@ -863,7 +888,8 @@ with sync_playwright() as p:
     b.close()
 
 # 수집 계정: 그 계정의 로그인이 울리는 알림(설치 파일 loginAlertRules)은 어댑터가 장애 알림에서 뺀다. 메일은 남기지 않고 id 만
-me_row = next((u for u in (data.get("users") or {}).get("users", []) if str(u.get("email") or "").lower() == EMAIL.lower()), None)
+# 수집 계정은 로그인에 쓴 값(메일 또는 아이디)으로 찾는다
+me_row = next((u for u in (data.get("users") or {}).get("users", []) if EMAIL.lower() in (str(u.get("email") or "").lower(), str(u.get("username") or "").lower())), None)
 me = (me_row or {}).get("id")
 collector = {"user_id": me, "loginAlertRules": INSTALL.get("loginAlertRules") or [], "loggedInAt": logged_in_at}
 
@@ -902,7 +928,7 @@ def learn_quiet():
 
 
 new_quiet = learn_quiet()
-raw = {"readAt": install.stamp(INSTALL), "usageReadAt": usage_at, "details": details, "base": BASE, "install": INSTALL.get("name"), "collector": collector,
+raw = {"readAt": install.stamp(INSTALL), "usageReadAt": usage_at, "details": details, "partial": partial, "base": BASE, "install": INSTALL.get("name"), "collector": collector,
        "status": status, "urls": urls, "badPaths": bad_paths,
        # 원본마다 이 설치의 어느 경로로 읽었나(화면 계약의 요소 · 계약 밖 · 이 설치에 없음)
        "sources": WHERE, "quietLearned": sorted(QUIET_LEARNED.get("paths") or {}) + new_quiet, "data": data}

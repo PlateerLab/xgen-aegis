@@ -111,6 +111,8 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
   const roles = roleCtx(raw);
   if (!raw || !Array.isArray(raw.workloads)) return;
   const { o, l } = c;
+  // 네트워크 정책을 클러스터 전체에서 읽었는가(ssh 길 kubectl). 아니면 보인 정책만 안다
+  const allPolicies = (raw as J).meta?.routes?.ssh?.ok === true;
 
   // ── 서버 · GPU ──
   const nodeId = new Map<string, string>();
@@ -180,6 +182,8 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
     wlId.set(w.id, id);
     const cons: J[] = (w.containers ?? []).filter((x: J) => !x.init);
     const types = new Set<string>((w.networkPolicies ?? []).flatMap((p: J) => p.policyTypes ?? []));
+    // 정책이 안 보인 것은 클러스터 전체를 읽었을 때(ssh 길의 kubectl)만 「없음」이다. ArgoCD 길은 ArgoCD 가 관리하는 정책만 보여 「확인 안 됨」
+    const policy = (k: string) => (types.has(k) ? true : allPolicies ? false : undefined);
     const hostPaths: string[] = (w.volumes ?? []).filter((v: J) => v.type === 'hostPath').map((v: J) => String(v.detail));
     const wide = hostPaths.includes('/') || w.hostNetwork === true || w.hostPID === true
       || cons.some((x) => x.securityContext?.privileged === true || (x.securityContext?.capabilitiesAdd ?? []).includes('SYS_ADMIN'));
@@ -201,9 +205,11 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
       desired: pct(w.replicas?.desired),
       restarts: pct(w.restarts),
       imageTag: cons[0]?.tag ? String(cons[0].tag) : undefined,
+      // 이미지 경로의 저장소 이름(…/<가지>/<저장소>:<태그> 의 <저장소>): 오류 로그의 함수를 정의한 제품 저장소와 이 워크로드를 잇는다
+      imageRepo: cons[0]?.image ? /\/?([^/:]+)(?::[^/]*)?$/.exec(String(cons[0].image))?.[1] : undefined,
       imagePinned: cons.length ? cons.every((x) => !!x.digest || (!!x.tag && !/^latest/i.test(String(x.tag)))) : undefined,
-      ingressPolicy: types.has('Ingress'),
-      egressPolicy: types.has('Egress'),
+      ingressPolicy: policy('Ingress'),
+      egressPolicy: policy('Egress'),
       secured: cons.length ? cons.every((x) => x.securityContext?.set === true) : undefined,
       hostAccess: wide ? 'wide' : hostPaths.length ? 'path' : 'none',
       cpuRequestMilli: sum('cpu', milli, 'requests') || undefined,
@@ -226,7 +232,7 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
   const workerPolicies: J[] | null = Array.isArray(raw.sandbox?.networkPoliciesSelectingWorkers) ? raw.sandbox!.networkPoliciesSelectingWorkers : null;
   const nsPolicies = (raw.network?.networkPolicies ?? []).filter((p: J) => p.namespace === workerNs);
   const workerTypes = new Set<string>((workerPolicies ?? []).flatMap((p: J) => p.policyTypes ?? []));
-  const workerKnown = workerPolicies !== null || (!!workerNs && nsPolicies.length === 0);
+  const workerKnown = workerPolicies !== null || (allPolicies && !!workerNs && nsPolicies.length === 0);
   const controlNode = (raw.sandbox?.control?.[0]?.nodes ?? [])[0];
   (workers.pods ?? []).forEach((p: J, i: number) => {
     const id = `wl-sbx-worker-${i + 1}`;

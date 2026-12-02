@@ -17,6 +17,8 @@ interface Ctx {
   short: (s: string) => string;
   /** 수집 계정과 그 계정의 로그인이 울리는 알림 규칙 */
   collector?: { user_id?: string | number | null; loginAlertRules?: string[] };
+  /** 오류 함수 → 그 함수를 정의 · 기록하는 제품 저장소(tools/scan-errors.py, 설치가 돌리는 가지에서 찾은 것) */
+  errorSources?: Record<string, string>;
 }
 
 const day = (iso: unknown) => (typeof iso === 'string' ? iso.slice(0, 10) : undefined);
@@ -48,6 +50,9 @@ export function addIncidents(d: Record<string, J>, c: Ctx): void {
       ...(xs[xs.length - 1]?.msg ? { sample: c.scrub(String(xs.find((x) => x.msg)?.msg ?? '')) } : {}),
     });
     [...new Set(xs.map((x) => x.wid).filter(Boolean))].forEach((wid) => c.l('errorIn', id, `wf-${wid}`));
+    // 오류를 낸 워크로드: 그 함수의 제품 저장소 이미지를 돌리는 워크로드(저장소를 하나로 좁히지 못한 함수는 잇지 않는다)
+    const repo = fn ? c.errorSources?.[fn] : undefined;
+    if (repo) c.objects.filter((x) => x.type === 'Workload' && x.props.imageRepo === repo).forEach((w) => c.l('raisedBy', id, w.id));
   });
 
   // 장애 알림: 규칙 이름은 알람 설정에서, 대상은 사용자 · 에이전트로 잇는다

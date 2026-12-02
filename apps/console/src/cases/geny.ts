@@ -11,7 +11,14 @@ const o = (id: string, type: string, title: string, props: Obj['props'] = {}): O
 
 /** 이 파일의 제품 코드 사실을 읽은 판(가지 · 저장소별 커밋). 어댑터는 설치가 돌리는 제품 판(인프라의 제품 이미지 경로)과 맞춰 보고,
  * 다르거나 알 수 없으면 사실에 「판 확인 안 됨」을 붙인다(규칙은 그 항목으로 공백을 열거나 닫지 않는다) */
-export const FACT_BASIS = { branch: 'develop', commits: { 'xgen-workflow': 'b5c77e2', 'xgen-workflow-sandbox': '424db07', 'xgen-core': 'ab6bf8c' } as Record<string, string> };
+export const FACT_BASIS = { branch: 'develop', commits: { 'xgen-workflow': 'b5c77e2', 'xgen-workflow-sandbox': '424db07', 'xgen-core': 'ab6bf8c', 'xgen-mcp-station': '4113af5' } as Record<string, string> };
+
+/** 근거 글의 저장소 표시(model/evidence.ts): 제품 저장소 이름(제품이 정한 이름이라 설치마다 같다) */
+export const EVIDENCE_REPOS: Record<string, string> = { WF: 'xgen-workflow', SBX: 'xgen-workflow-sandbox', CORE: 'xgen-core', MCP: 'xgen-mcp-station' };
+
+/** 서버에서 도는 MCP(mcp-station) 사실: MCP 서버 프로세스가 스테이션의 환경 변수 전체(플랫폼 비밀값 포함)를 물려받고, 세션 생성 API 에 인증이 없다.
+ * 어댑터가 판 확인을 거쳐 정의에 연결된 서버 MCP 에 붙인다(확인 안 된 판이면 「판 확인 안 됨」) */
+export const MCP_SERVER_FACTS = { props: { location: 'server', hostSecrets: true, hostAuth: false }, evidence: 'MCP service/mcp_manager/process_manager.py:188 · controller/mcpController.py:193-194' };
 
 /** 설명 글 속 배포 값 자리 {KEY:코드 기본값}. 설치 값(vals)을 알면 그 값, 모르면 코드 기본값이라고 적는다. vals 가 없으면(시험 데이터) 코드 기본값 그대로 */
 export function fillDeploy(t: string, vals?: Map<string, string>, verified = true): string {
@@ -65,7 +72,7 @@ export const SETTING_TARGETS: [string, string][] = [
   ['set-wsdefault', 'rk-workspace'], ['set-wsdefault', 'rk-reslimit'], ['set-wsmax', 'rk-reslimit'],
   ['set-sbxdefault', 'rk-sandbox'], ['set-sbxdefault', 'rk-reslimit'], ['set-sbxmax', 'rk-reslimit'],
   ['set-encrypt', 'rk-workspace'], ['set-encrypt', 'rk-snapshot'], ['set-encrypt', 'rk-filestore'],
-  ['set-aichatquota', 'td-1'], ['set-clibudget', 'td-7'], ['set-clibudget', 'rk-llmcli'],
+  ['set-aichatquota', 'td-1'],
   ['set-llmdisabled', 'rk-model'], ['set-llmbinding', 'rk-llmkey'], ['set-inactivity', 'key-session'], ['set-impersonate', 'key-session'],
   ['set-toolfamilies', 'rk-builtin'], ['set-agentbuilder', 'rk-agentbuilder'], ['set-agentbuilder', 'gt-self'],
   ['set-kbttl', 'rk-collection'], ['set-fsttl', 'rk-filestore'],
@@ -75,7 +82,7 @@ export const SETTING_TARGETS: [string, string][] = [
   ['set-vmbackend', 'rk-vm'], ['set-vmbackend', 'sbx'], ['set-vmfallback', 'rk-vm'], ['set-vmnetwork', 'rk-vm'], ['set-vmegress', 'rk-vm'], ['set-vmegress', 'rk-outbound'],
   ['set-vmappserving', 'rk-vm'], ['set-vmappserving', 'rk-appshare'], ['set-vmalwayson', 'rk-vm'],
   // LLM CLI · 세션
-  ['set-clirunkeep', 'rk-llmcli'], ['set-cliconcurrent', 'rk-llmcli'], ['set-refreshrotate', 'key-session'],
+  ['set-refreshrotate', 'key-session'],
   // 배포 값 스위치
   ['set-freeze', 'rk-copy'], ['set-freeze', 'rk-freezesnap'], ['set-appsenabled', 'rk-app'], ['set-appllmenabled', 'rk-appllm'], ['set-appidle', 'rk-app'],
   ['set-workcache', 'rk-sandbox'], ['set-mcplogkeep', 'rk-mcp'],
@@ -190,12 +197,12 @@ const RESOURCE_KINDS: Obj[] = [
     onFail: '권한이 없는 경우 열지 않습니다.',
     evidence: 'SBX app/core/settings.py:178-184 · app/runner/terminals.py:65-80 · WF controller/workflow/endpoints/geny_ide.py:26,51',
   }),
-  rk('vm', 'sandbox', 'install', '에이전트 컴퓨터(VM)', 'setting', 'na', false, {
+  rk('vm', 'sandbox', 'install', '에이전트 컴퓨터(VM)', 'setting', 'table', true, {
     limit: '관리자 설정 XGEN_SANDBOX_BACKEND 가 vm 이면 모든 에이전트가, 에이전트마다 고름이면 지정된 에이전트가 자기 컴퓨터(VM)에서 실행됩니다. 네트워크(proxy · nat · none), 나가는 통신 정책(차단 · 부분 허용 · 전체 허용), 사용자당 항상 켜 두기 한도, 앱 서빙 위치를 설정으로 정합니다. 값이 비어 있으면 기존 샌드박스를 사용합니다.',
-    changeBy: '관리자 설정으로 변경합니다. 주인이 사양 · 나가는 대상을 바꿔 달라는 요청이 결재를 거치는지는 결재 연결(설치의 결재 목록)을 봅니다.',
-    records: '컴퓨터 생성 · 삭제 기록은 확인하지 못했습니다.',
+    changeBy: '관리자 설정으로 변경합니다. 에이전트마다의 사양 · 나가는 통신 · 실행 환경은 관리자가 바로 바꾸고, 관리자가 아닌 주인은 사유를 적어 결재로 요청합니다(사양 변경 · 에이전트 컴퓨터 사용은 agent.computer_spec, 없으면 agent.resources · 나가는 대상 추가는 agent.network). 관리자의 조건 규칙이 자동 승인할 수 있습니다. XGEN_VM_USE_APPROVAL 을 off 로 두면 주인이 결재 없이 에이전트 컴퓨터로 바꾸고, 기존 샌드박스로 되돌리기는 늘 결재 없이 합니다.',
+    records: 'control 이 본 일(컴퓨터 생성 · 삭제 · 복원 · 이동 · 사양 변경 · 나가는 통신 변경 · 보관 등)은 30초마다 관리자 감사 로그 표(admin_audit_logs)에 시스템 수행자로 옮겨 남고, 관리자 조작(컴퓨터 삭제 · 백업 · 사양 · 나가는 통신 · 실행 환경 변경 등)은 수행자 · 접속 주소와 함께 남습니다. 기록에 실패해도 조작은 진행합니다.',
     onFail: 'VM 서버에 연결하지 못한 경우 기존 샌드박스로 넘겨 실행하고, 넘어간 턴은 작업 공간 원본만으로 실행합니다(XGEN_VM_FALLBACK 을 off 로 두면 실패로 알립니다). 나가는 통신 정책이 차단 · 부분 허용인 에이전트는 넘기지 않습니다.',
-    evidence: 'CORE config/sub_config/geny_vm_config.py:28-270',
+    evidence: 'CORE@6cab9fe config/sub_config/geny_vm_config.py:46-62,63-77,88-104,121-131,231-242,287-301,326-335,346-355 · WF@501adaf7 editor/geny_bridge/vm_sandbox.py:139-160,179-181,218-227,799-813 · editor/geny_bridge/vm_runtime.py:12-17,81-83 · controller/workflow/endpoints/geny_agent_resources.py:483-510,561-579,610-628,763-790,1125-1148,1406-1409 · editor/geny_bridge/vm_resources.py:741-791 · editor/geny_bridge/vm_network.py:651,959-964 · service/approval/service.py:310-329,680-730 · service/vm_audit.py:1-17,39-73,149-186,195-211,424-468,500-524 · main.py:895-905 · controller/workflow/endpoints/geny_resources.py:2056-2061,2759-2770',
   }),
 
   // 저장 · 기억
@@ -218,7 +225,7 @@ const RESOURCE_KINDS: Obj[] = [
     changeBy: '기본값과 사용자 최대는 관리자 쓰기 권한이 결재 없이 변경하고 저장 즉시 모든 에이전트에 적용됩니다.',
     records: '정책 표(agent_resource_policy)와 변경 이력 표에 변경 주체 · 사유 · 이전 값과 변경 값이 남습니다.',
     onFail: '결재 정책을 읽지 못한 경우 결재 없이 변경합니다. 결재선이 없는 경우 변경을 거부합니다.',
-    evidence: 'WF editor/geny_bridge/agent_resource_limits.py:44-47,108-140,386-424,576-632 · controller/workflow/endpoints/geny_agent_resources.py:193-220',
+    evidence: 'WF@501adaf7 editor/geny_bridge/agent_resource_limits.py:44-47,108-140,352-361,386-424,452-495,576-632 · controller/workflow/endpoints/geny_resources.py:664,1565-1596 · controller/workflow/endpoints/geny_agent_resources.py:320-368 · service/approval/service.py:521-547',
   }),
   rk('memory', 'storage', 'agent', '에이전트 기억', 'none', 'none', true, {
     limit: '용량 한도가 없습니다.',
@@ -255,14 +262,14 @@ const RESOURCE_KINDS: Obj[] = [
     changeBy: '역할 관리 권한으로 결재 없이 변경합니다.',
     records: '판정 기록 표(tool_permission_logs)에 통과 · 막힘 · 위반(통과) · 설정 변경이 남습니다.',
     onFail: '신원 없는 호출과 잠긴 묶음은 항상 막습니다. 막기가 적용될 수 있는 상태에서 정책을 읽지 못한 경우 막습니다.',
-    evidence: 'WF editor/geny_bridge/tool_permission_wrap.py:1-15,53-57 · service/tool_permission/guard.py:1-19 · service/tool_permission/kinds.py:1-14,36-104',
+    evidence: 'WF@501adaf7 editor/geny_bridge/tool_permission_wrap.py:1-15,53-57 · service/tool_permission/guard.py:1-19 · service/tool_permission/kinds.py:1-14,36-104 · controller/node/toolPermissionController.py:41-42,135-156,178-197',
   }, 'ToolBundle'),
   rk('forged', 'tool', 'agent', '자작 도구', 'code', 'table', true, {
     limit: '실행 시간은 기본 60초 · 최대 600초이고 출력은 200,000자까지입니다(코드 상수).',
     changeBy: '에이전트가 직접 만들고 화면에서는 주인과 읽기 · 쓰기 공유 사용자가 변경합니다. 등록은 결재 대상이 아닙니다.',
     records: '도구 표(geny_tool_specs)에 호출 수 · 오류 수 · 마지막 사용 시각이 남습니다.',
     onFail: UNSEEN,
-    evidence: 'WF editor/geny_bridge/forged_tools.py:1-20 · server_host.py:61-92 · controller/workflow/endpoints/geny_tools.py:264-351',
+    evidence: 'WF@501adaf7 editor/geny_bridge/forged_tools.py:1-20,40-53,418-444 · editor/geny_bridge/server_host.py:58-73 · controller/workflow/endpoints/geny_tools.py:261-332 · pyproject.toml:90 · ART@v4.111.2 src/xgen_agent_runtime/host/forged_tools.py:80-90,216-219',
   }),
   rk('usertool', 'tool', 'user', '공용 도구', 'code', 'table', false, {
     limit: '번들은 5MiB 까지입니다(코드 상수).',
@@ -273,10 +280,10 @@ const RESOURCE_KINDS: Obj[] = [
   }),
   rk('toolstore', 'tool', 'install', '도구 스토어', 'na', 'table', true, {
     limit: '한도가 없습니다. 게시물은 게시 시점의 사본이고 승인 전에는 목록에 보이지 않습니다.',
-    changeBy: '게시자 본인이 게시하고 도구 게시 결재를 거칩니다.',
+    changeBy: '게시자 본인이 게시하고, 결재 목록에서 도구 게시가 필수이면 결재를 거칩니다.',
     records: '스토어 표(geny_tool_store_meta)의 결재 상태와 결재 원장에 남습니다.',
     onFail: '결재 정책을 읽지 못한 경우 결재 필수로 둡니다.',
-    evidence: 'WF editor/geny_bridge/tool_store.py:1-16,61,64-82 · service/approval/service.py:190-203',
+    evidence: 'WF@501adaf7 editor/geny_bridge/tool_store.py:1-16,61,64-82,159-167 · service/approval/service.py:200-214',
   }),
   rk('mcp', 'tool', 'install', 'MCP', 'na', 'table', true, {
     limit: '한도가 없습니다. 도구 권한 묶음 mcp 로 판정합니다.',
@@ -297,7 +304,7 @@ const RESOURCE_KINDS: Obj[] = [
     changeBy: '본인이 대화에 폴더를 연결합니다.',
     records: '대화 · 기기별 폴더 연결 표(xgen_conversation_folders)만 남습니다. 기기에서 실행한 도구 호출 기록은 없습니다.',
     onFail: '응답하지 않는 기기는 런타임이 판정합니다.',
-    evidence: 'WF editor/geny_bridge/user_pc.py:1-16 · conversation_folders.py:1-18,29-34',
+    evidence: 'WF@501adaf7 editor/geny_bridge/user_pc.py:1-16 · editor/geny_bridge/conversation_folders.py:1-18,29-34',
   }),
   rk('db', 'tool', 'user', 'DB 연결', 'instance', 'table', true, {
     limit: '연결마다 읽기 전용 · 허용 쿼리 종류 · 행 수 상한을 정합니다.',
@@ -376,7 +383,7 @@ const RESOURCE_KINDS: Obj[] = [
     changeBy: '주인이 배포하고 앱 API 배포 · 재배포 결재를 거칩니다.',
     records: '배포 기록 파일(deploy.json)과 결재 원장에 남습니다.',
     onFail: '결재 정책을 읽지 못한 경우 결재 없이 진행합니다. 러너에 연결하지 못한 경우 봉인하지 않습니다.',
-    evidence: 'WF editor/geny_bridge/app_deploy.py:1-45,64-71 · controller/workflow/endpoints/agent_apps.py:2802-2857 · service/approval/service.py:161-165,204-213',
+    evidence: 'WF@501adaf7 editor/geny_bridge/app_deploy.py:1-38,80-87,98-100,143-165 · controller/workflow/endpoints/agent_apps.py:2804-2836,2846-2881,3059-3067,3157-3237,3317-3338 · service/approval/service.py:161-165,215-224,521-541',
   }),
   rk('appserver', 'exec', 'app', '앱 서버 배포', 'setting', 'table', true, {
     limit: '내보내는 소스는 64MiB · 파일 2,000개까지입니다. 자격증명 · 로그 · DB 파일은 포함하지 않습니다.',
@@ -390,7 +397,7 @@ const RESOURCE_KINDS: Obj[] = [
     changeBy: '설정 저장소 값과 환경 변수로 정하고 관리 화면 항목이 없습니다.',
     records: '주인의 토큰 사용량 표(token_usage_daily)에 남습니다.',
     onFail: '한도 판정에 실패한 경우 막지 않고 통과합니다. 사용량 기록에 실패해도 응답은 반환합니다.',
-    evidence: 'WF editor/geny_bridge/app_llm.py:1-35,74-85,121-149,965-982',
+    evidence: 'WF@501adaf7 editor/geny_bridge/app_llm.py:1-35,73-85,114-148,976-993,996-1034 · service/config/reader.py:47-49',
   }),
 
   // 배포 · 공유 · 사본
@@ -471,7 +478,7 @@ const RESOURCE_KINDS: Obj[] = [
     changeBy: '카탈로그와 역할별 모델은 LLM 설정 권한(admin.setting-llm:manage)으로 결재 없이 변경합니다. 대화에서는 실행하는 사용자가 모델을 선택합니다.',
     records: '카탈로그 변경은 관리자 감사 로그에, 대화에서 선택한 모델은 대화 모델 표에 남습니다.',
     onFail: '역할별 모델 값의 형식이 깨진 경우 실행을 중단합니다.',
-    evidence: 'WF editor/geny_bridge/conversation_model.py:1-25,37 · service/llm/role_override_reader.py:1-22,49-66 · CORE controller/admin/adminLlmCatalogController.py:351',
+    evidence: 'WF@501adaf7 editor/geny_bridge/conversation_model.py:1-25,37,522-537 · service/llm/role_override_reader.py:1-22,46-67 · service/llm/catalog_reader.py:400-421 · controller/workflow/utils/quota_check.py:19,546 · CORE@6cab9fe controller/admin/adminLlmCatalogController.py:19-20,299-303,506-511,642 · controller/admin/adminRoleLlmOverrideController.py:105,133',
   }, 'LlmModel'),
   rk('quota', 'model', 'user', '사용량 한도(토큰)', 'policy', 'partial', true, {
     limit: '대상 유형 5종(사용자 · 역할(개별) · 역할(전체) · 모든 비 관리자 · 모든 사용자)에 기간 · 범위 · 배포 상태 범위 · 모델별로 한도를 정합니다. 에이전트 단위 한도는 없습니다.',
@@ -480,33 +487,19 @@ const RESOURCE_KINDS: Obj[] = [
     onFail: '실행 입구는 정책 저장소 장애나 형식 오류가 있는 경우 실행하지 않습니다. 앱 LLM 과 RSI 정리는 판정에 실패한 경우 통과합니다.',
     evidence: 'WF controller/workflow/utils/quota_check.py:1-36,529,740-781 · quota_resolution.py:11-48,63-72 · CORE controller/admin/adminUserTokenPolicyController.py:320-372',
   }, 'TokenQuotaPolicy'),
-  rk('llmcli', 'model', 'install', 'LLM CLI 계정', 'setting', 'table', true, {
-    limit: '계정마다 동시 실행 상한(기본 2)과 우선순위를 정합니다. 실행당 비용 상한은 관리자 설정 값이고 기본값은 0(상한 없음)입니다.',
-    changeBy: '관리자가 계정을 등록하고 자격을 입력합니다. 결재 대상이 아닙니다.',
-    records: '계정 표 · 이벤트 표(llm_cli_events) · 실행 표(llm_cli_runs) · 일별 사용량 표에 남습니다.',
-    onFail: '사용할 수 있는 자리가 없는 경우 상한까지 대기하고, 한도 · 만료처럼 대기로 해소되지 않는 사유는 즉시 반환합니다.',
-    evidence: 'WF service/llm_cli/accounts.py:1-8,24-25 · store.py:27-28,103-106 · selector.py:1-19,166',
-  }),
   rk('llmkey', 'model', 'install', 'LLM 키', 'setting', 'table', true, {
     limit: '관리자 설정 LLM_CREDENTIAL_BINDING_ENABLED 로 에이전트별 키 선택을 켭니다. 키 선택 순서는 노드에 입력한 키 → 에이전트가 선택한 키 → 공용 키 → 환경 변수입니다.',
-    changeBy: '관리자가 키를 등록하고 에이전트마다 선택합니다. 결재 대상이 아닙니다.',
+    changeBy: '관리자가 키를 등록합니다. 에이전트마다 쓸 키는 에이전트 소유자나 관리자가 고르고, 소유자는 허용 역할에 든 키만 고를 수 있습니다. 결재 대상이 아닙니다.',
     records: '키 표(비밀은 암호문) · 에이전트별 선택 표 · 키 이벤트 표(llm_credential_events)에 남습니다.',
     onFail: '선택 조회에 실패한 경우 마지막으로 확인한 값으로, 그 값이 없으면 공용 키로 진행합니다. 선택한 키가 삭제됐거나 꺼진 경우 실행을 중단합니다.',
-    evidence: 'WF service/llm_credentials/resolver.py:1-15,29-36 · store.py:1-8,25-28',
-  }),
-  rk('claudeapi', 'model', 'install', 'Claude API 창구', 'setting', 'table', true, {
-    limit: '프로필마다 실행당 비용 · 출력 토큰 · 시간을, 호출 키마다 분당 요청과 동시 호출을 정합니다. 호출 키에는 만료 시각이 필수입니다.',
-    changeBy: '관리자가 프로필과 호출 키를 만듭니다. 결재 대상이 아닙니다. Geny 자원이 아니고 같은 CLI 계정을 사용하는 외부 창구입니다.',
-    records: '등록부 표(claude_api_registry, 키는 해시)와 CLI 이벤트 표에 발급 · 회수가 남습니다.',
-    onFail: '등록부를 읽지 못한 경우 호출을 거부합니다.',
-    evidence: 'WF service/claude_api/store.py:13,16-26,40,66-80 · config.py:35-46,75-82',
+    evidence: 'WF@501adaf7 service/llm_credentials/resolver.py:1-15,29,72-93,132-153,209-258 · service/llm_credentials/store.py:1-9,25-28,117-136,429-459 · service/llm_credentials/admin.py:3-7,66-72,103-168,294-313 · controller/workflow/endpoints/llm_credentials.py:37-38,72-98,118-129,140-182 · editor/nodes/xgen/agent/agent_geny.py:1308-1330 · editor/nodes/xgen/agent/helper/functions.py:1437-1460 · CORE@6cab9fe config/sub_config/llm_config.py:65-76',
   }),
   rk('auxmodel', 'model', 'install', '본 모델 말고 불리는 모델', 'deploy', 'none', false, {
     limit: '기억 증류는 그 턴의 모델을, 이력 압축 요약은 GENY_SUMMARY_MODEL, 음성 받아쓰기는 GENY_STT_MODEL, 그림 읽기는 그림 읽기 모델, 기억 임베딩은 XGEN_DOCS_EMBEDDING_PROVIDER 로 정한 모델을 호출합니다. 별도 한도는 없습니다.',
     changeBy: '배포 설정으로 변경합니다. 관리 화면의 음성 설정 키(GENY_STT_BASE_URL · GENY_STT_MODEL_NAME)는 Geny 음성 도구가 읽는 키(GENY_STT_API_URL · GENY_STT_MODEL)와 이름이 다릅니다.',
-    records: '보조 호출만 구분한 기록은 없습니다. 압축 요약 토큰은 같은 턴의 사용량에 합산됩니다.',
+    records: '보조 호출만 구분한 XGEN 쪽 기록은 없습니다. 제공사가 xgen_router 이면 기억 증류 호출에 그 턴 번호와 응답 후 표시(x-xlr-turn-phase: post)를 실어 보냅니다. 압축 요약 토큰은 같은 턴의 사용량에 합산됩니다.',
     onFail: '임베딩 서비스를 사용할 수 없는 경우 기억은 키워드 검색으로 동작합니다.',
-    evidence: 'WF editor/geny_bridge/memory_llm.py:1-12 · server_host.py:332-336,1056-1064 · embedding_client.py:1-25,40 · builtin_tools.py:222 · image_reading.py',
+    evidence: 'WF@501adaf7 editor/geny_bridge/memory_llm.py:1-12,79-81,91-97,175-197 · editor/geny_bridge/server_host.py:330-334,1076-1093 · service/llm/router_turn.py:11-14,133-148 · service/llm/xgen_router.py:110-119 · editor/geny_bridge/embedding_client.py:1-25,40 · editor/geny_bridge/builtin_tools.py:212-222 · editor/geny_bridge/image_reading.py:1-4 · CORE@6cab9fe config/sub_config/stt_config.py:200-215',
   }),
 
   // 대화 · 세션
@@ -522,7 +515,7 @@ const RESOURCE_KINDS: Obj[] = [
     changeBy: '에이전트가 직접 변경하고 사용자가 되돌립니다. 다른 에이전트를 수정하는 경우 대화 안의 승인 코드가 필요합니다(결재 아님).',
     records: '진화 이력 표(geny_evolution_log)와 RSI 표 다섯 개, 버전 표에 남습니다.',
     onFail: '주인이 한도를 넘은 경우 정리를 건너뛰고 한도 판정에 실패한 경우 통과합니다.',
-    evidence: 'WF editor/geny_bridge/rsi_evolution.py:1-21,42-46,575-606 · rsi_checkpoints.py:1-18 · agent_builder.py:15-24,45',
+    evidence: 'WF@501adaf7 editor/geny_bridge/rsi_evolution.py:1-21,39-44,575-606 · editor/geny_bridge/rsi_checkpoints.py:1-18 · editor/geny_bridge/agent_builder.py:15-24,45',
   }),
   rk('agentbuilder', 'session', 'user', '에이전트 만들기', 'deploy', 'table', false, {
     limit: '사용자당 하루 20개까지입니다(GENY_AGENT_BUILDER_DAILY_LIMIT). 배포 대화와 고정본 대화에는 없습니다. 관리 화면의 설정 목록에는 이 키가 없습니다.',
@@ -550,7 +543,7 @@ const RESOURCE_KINDS: Obj[] = [
     changeBy: '본인이 기기를 연결합니다.',
     records: '전송 권한 상태는 세션 저장소(Redis)에만 두고 표 기록은 확인하지 못했습니다.',
     onFail: '권한 상태를 저장소에 둘 수 없는 경우 프로세스 메모리로 대체하지 않습니다.',
-    evidence: 'WF service/connector_mcp/workspace_transfer_capability.py:1-8,20-35 · controller/tools/connectorMcpWebSocket.py:548-560',
+    evidence: 'WF@501adaf7 service/connector_mcp/workspace_transfer_capability.py:1-8,28-35,78-100,144-150,165-182 · controller/tools/connectorMcpWebSocket.py:756-771,1062-1073,1078-1096',
   }),
   rk('outbound', 'session', 'install', '바깥 HTTP 호출 정책', 'deploy', 'none', false, {
     limit: 'workflow 파드에서 나가는 호출의 허용 호스트를 배포 값으로 정합니다. 샌드박스 셸에서 나가는 통신은 이 정책을 거치지 않습니다.',
@@ -577,7 +570,7 @@ const td = (level: number, title: string, key: string, priority: number, measure
 const TOKEN_DEPTHS: Obj[] = [
   td(1, '설치 전체', 'all_users', 5, 'per_user', {
     control: '「모든 사용자」 정책(슈퍼유저를 포함한 사용자 각자에게 같은 한도), AI Chat 한도 적용 대상, 한도 판정에 실패한 경우의 동작',
-    defaults: '등록된 정책이 없으면 한도 없이 통과합니다. AI Chat 한도 적용 대상은 게스트만이고 Claude Code 실행당 비용 상한은 0(상한 없음)입니다.',
+    defaults: '등록된 정책이 없으면 한도 없이 통과합니다. AI Chat 한도 적용 대상은 게스트만입니다.',
     onFail: '실행 입구는 정책 저장소 장애나 형식 오류가 있는 경우 실행하지 않습니다. 앱 LLM 과 RSI 정리는 통과합니다.',
     missing: '설치 전체 합산 한도, 금액 한도, 부서 단위 한도, 한도 변경 · 차단 기록 조회, 한도 임박 알림 기준',
     evidence: 'WF quota_resolution.py:16-18,68,191-192 · CORE token_quota.py:73',
@@ -613,7 +606,7 @@ const TOKEN_DEPTHS: Obj[] = [
   td(6, '에이전트 · 모델', 'agent_model', 0, 'na', {
     control: '정책의 「모델별 제어」(그 모델 층을 따로 판정)와 「배포 상태 범위」(전체 · 미배포만 · 배포만). 노드 값: 최대 도구 반복 · 컨텍스트 창 · 자동 압축 · 답변 길이(max_tokens · 길이 방식) · CLI 실행당 비용 상한',
     screen: `${TQ_SCREEN} · 에이전트 편집기`,
-    defaults: '모든 모델 · 전체 범위이고 최대 도구 반복 20회, 컨텍스트 창 자동, Claude Code 비용 상한 0 입니다.',
+    defaults: '모든 모델 · 전체 범위이고 최대 도구 반복 20회, 컨텍스트 창 자동입니다.',
     onFail: '에이전트 노드의 모델 층 판정에 실패한 경우 턴이 오류로 끝납니다. 앱 LLM 과 RSI 정리는 통과합니다.',
     missing: '에이전트별 토큰 한도, 배포 호출자(키)별 한도, 앱별 토큰 한도, 노드 값(답변 길이 · 반복 수)의 상한을 관리자가 잠그는 수단, Teams 방 구성원별 한도(방장 명의로 집계)',
     evidence: 'WF quota_resolution.py:31-48,287-358 · quota_tracking.py:135-175',
@@ -634,19 +627,16 @@ const key = (id: string, title: string, unit: string, storage: string, lifetime:
 
 const AUTH_KEYS: Obj[] = [
   key('runner', '러너 내부 토큰', 'install', 'env', 'none', '', 'none', 'none', 'SBX app/core/settings.py:125-131 · app/main.py:40-58', { emptyOpen: true }),
-  key('deploy', '에이전트 배포 키', 'agent', 'plain', 'none', '', 'manual', 'log', 'WF controller/workflow/endpoints/deploy.py:1170-1173,1303-1361 · CORE controller/admin/adminWorkflowController.py:1962', { adminReadable: true }),
+  key('deploy', '에이전트 배포 키', 'agent', 'plain', 'none', '', 'manual', 'log', 'WF@501adaf7 controller/workflow/endpoints/deploy.py:1170-1173,1214-1232,1305-1364 · CORE@6cab9fe controller/admin/adminWorkflowController.py:1976-1981,2964-2968', { adminReadable: true }),
   key('deploy-session', '배포 대화 세션 토큰', 'conversation', 'hashed', 'fixed', '3,600초', 'auto', 'none', 'WF service/deploy_sessions.py:21,44-63'),
   key('app', '앱 키', 'app', 'hashed', 'none', '', 'manual', 'log', 'WF editor/geny_bridge/app_deploy.py:64-71,126-145'),
   key('app-share', '앱 공유 링크 토큰', 'app', 'plain', 'none', '', 'manual', 'log', 'WF editor/geny_bridge/apps.py:609-626,873-938'),
   key('app-view', '앱 보기 토큰', 'app', 'signed', 'fixed', '8시간', 'auto', 'none', 'WF controller/workflow/utils/app_view_token.py:38-49,105-134'),
-  key('app-llm', '앱 LLM 토큰', 'app', 'signed', 'none', '', 'none', 'none', 'WF editor/geny_bridge/app_llm.py:196-266'),
+  key('app-llm', '앱 LLM 토큰', 'app', 'signed', 'none', '', 'none', 'none', 'WF@501adaf7 editor/geny_bridge/app_llm.py:18-21,211-288'),
   key('chat-share', '대화 공유 토큰', 'conversation', 'plain', 'none', '', 'manual', 'table', 'WF controller/chatShareController.py:304-363 · service/chat_share/store.py:30-35'),
   key('api-file', 'API 파일 산출물 접근 토큰', 'conversation', 'hashed', 'fixed', '시험 24시간 · 실행 30일', 'auto', 'table', 'WF service/api_file_artifacts.py:316-321'),
-  key('bridge', 'CLI 백엔드 내부 MCP 브리지 토큰', 'call', 'memory', 'session', '쓰지 않은 채 7,200초', 'auto', 'log', 'WF controller/tools/connectorMcpWebSocket.py:544-560'),
   key('transfer', '작업 공간 전송 권한', 'call', 'hashed', 'session', '임대 15초', 'auto', 'table', 'WF service/connector_mcp/workspace_transfer_capability.py:28-35'),
-  key('claude-api', 'Claude API 호출 키', 'install', 'hashed', 'required', '', 'manual', 'table', 'WF service/claude_api/store.py:24-49,77-101'),
-  key('llm', 'LLM 제공사 키', 'install', 'encrypted', 'unknown', '', 'manual', 'table', 'WF service/llm_credentials/store.py:1-9'),
-  key('llm-cli', 'LLM CLI 자격', 'install', 'encrypted', 'unknown', '', 'manual', 'table', 'WF service/llm_cli/accounts.py:1-8'),
+  key('llm', 'LLM 제공사 키', 'install', 'encrypted', 'unknown', '', 'manual', 'table', 'WF@501adaf7 service/llm_credentials/store.py:1-9,117-136,183-243,281-283,429-459 · service/llm_credentials/secrets.py:1-8,25-33 · service/llm_credentials/admin.py:143-152 · service/llm_credentials/resolver.py:188-206 · controller/workflow/endpoints/llm_credentials.py:135-163,180-182 · CORE@6cab9fe service/database/models/llm_credential.py:9-11,24-83,160-175'),
   key('ssh', 'SSH 자격', 'user', 'encrypted', 'none', '', 'manual', 'none', 'WF editor/geny_bridge/user_ssh_store.py:11-13'),
   key('session', '사용자 · 관리자 세션', 'user', 'hashed', 'fixed', 'access 480분 · refresh 7일 · 사용자당 세션 5개(MAX_SESSIONS_PER_USER)', 'manual', 'table', 'GW src/middleware/session_config.rs:13-41 · src/routes/security.rs:19-26,1682-1700 · CORE config/sub_config/app_config.py:345-370'),
   key('storage-enc', '저장소 암호화 키', 'install', 'plain', 'none', '', 'none', 'none', 'CORE secret_mask.py · config/sub_config/app_config.py:472', { adminReadable: true }),
@@ -654,7 +644,7 @@ const AUTH_KEYS: Obj[] = [
   key('devstudio', 'DevStudio 연동 토큰', 'install', 'env', 'none', '', 'none', 'none', 'WF controller/workflow/utils/devstudio_client.py:49-53'),
   key('mcp-session', 'MCP 세션 토큰', 'conversation', 'unknown', 'unknown', '', 'unknown', 'unknown', 'xgen-mcp-station(확인 범위 밖)'),
   key('ssh-global', '전역 SSH 서버 자격', 'install', 'env', 'none', '', 'none', 'none', 'WF editor/geny_bridge/builtin_tools.py:88,144-199'),
-  key('vm-control', '에이전트 컴퓨터 control 토큰', 'install', 'unknown', 'none', '', 'manual', 'unknown', 'CORE config/sub_config/geny_vm_config.py:120-126'),
+  key('vm-control', '에이전트 컴퓨터 control 토큰', 'install', 'unknown', 'none', '', 'manual', 'table', 'CORE@6cab9fe config/sub_config/geny_vm_config.py:27-33,169-189,200-222 · controller/helper/secret_mask.py:12-26 · controller/config/configBaseController.py:393-401,417-431 · WF@501adaf7 editor/geny_bridge/vm_sandbox.py:124-136,453-476', { emptyOpen: null }),
   key('device-code', '사용자 PC 연결 일회용 코드', 'call', 'hashed', 'fixed', '최대 300초 · 한 번 쓰면 삭제', 'auto', 'log', 'GW src/routes/security.rs:2947-2959,3041-3078,3255-3301'),
 ];
 
@@ -709,7 +699,7 @@ const PLATFORM_SETTINGS: Obj[] = [
   missingSet('set-reslimitadmin', '자원 한도 관리 화면', 'RESOURCE_LIMIT_ADMIN', 'none', 'budget', NONE_MENU, '워커 파드 자원 · 보관 상한 · 터미널 수 · 환경 캐시 같은 한도는 배포 설정이나 코드 상수로만 정해집니다. 관리 화면 · 권한 키 · 변경 이력이 없습니다.'),
   missingSet('set-resaudit', '자원 관리 행위 감사 기록', 'RESOURCE_ADMIN_AUDIT', 'none', 'evidence', NONE_MENU, '파드 삭제 · 샌드박스 비우기 · 작업 공간 회수 · 세션 종료 · 환경 캐시 삭제는 프로세스 로그에만 남습니다. 실행한 관리자와 시각을 조회하는 감사 표가 없습니다(한도 변경은 변경 이력 표에 남습니다).'),
   missingSet('set-resview', '자원 현황 관리 화면', 'RESOURCE_ADMIN_VIEW', 'none', 'evidence', NONE_MENU, '개인 SSH 서버 · 대화 공유 링크 · 사용자 PC 폴더는 본인만 조회할 수 있습니다. 예약 작업은 에이전트별 작업 목록만 있고 설치 전체 목록이 없습니다. 관리자가 전체 현황을 확인하는 목록이 없습니다.'),
-  deploySet('set-sbxrole', '러너 역할', 'SANDBOX_ROLE', 'control', 'isolation', SBX_MENU, 'control 은 사용자별 워커 파드를 만들어 명령을 실행하고 legacy 는 한 파드가 모든 소유자를 같은 계정으로 실행합니다. 값을 지정하지 않은 경우 legacy 로 기동합니다.'),
+  deploySet('set-sbxrole', '러너 역할', 'SANDBOX_ROLE', 'legacy', 'isolation', SBX_MENU, 'control 은 사용자별 워커 파드를 만들어 명령을 실행하고 legacy 는 한 파드가 모든 소유자를 같은 계정으로 실행합니다. 값을 지정하지 않은 경우 legacy 로 기동합니다.', { evidence: 'SBX@d856c63 app/core/settings.py:217-218' }),
   deploySet('set-sbxtoken', '러너 내부 토큰', 'SANDBOX_INTERNAL_TOKEN', 'empty', 'isolation', SBX_MENU, '값이 있는 경우 러너 API 와 workflow 내부 색인 API 가 내부 토큰 헤더를 요구합니다. 빈 값인 경우 두 API 가 인증 없이 열리고, 값이 설정됐는지 알려 주는 API 가 없습니다.'),
   deploySet('set-pkgindex', '패키지 저장소', 'PIP_INDEX_URL', 'public', 'isolation', SBX_MENU, '패키지 저장소 주소를 지정하지 않은 경우 공용 저장소에서 설치합니다. 러너가 워커 파드에 같은 값을 전달합니다.'),
   deploySet('set-turnidle', '턴 유휴 제한', 'GENY_TURN_IDLE_TIMEOUT_S', '600', 'budget', DEPLOY_MENU, '턴이 아무 동작 없이 이 시간을 넘으면 종료합니다.'),
@@ -740,7 +730,6 @@ export const ADMIN_SETTINGS: { id: string; title: string; key: string; menu: str
   { id: 'set-sbxmax', title: '샌드박스 사용자 최대', key: 'AGENT_RESOURCE_SANDBOX_MAX_MB', menu: 'Agent 운영 > Agent 자원 관리', test: '61440' },
   { id: 'set-encrypt', title: '저장소 암호화', key: 'XGEN_STORAGE_ENCRYPTION_ENABLED', menu: '환경 설정 > 전체 설정', test: 'false' },
   { id: 'set-aichatquota', title: 'AI Chat 토큰 한도 적용 대상', key: 'AI_CHAT_QUOTA_SCOPE', menu: '환경 설정 > 전체 설정', test: 'guest' },
-  { id: 'set-clibudget', title: 'Claude Code 실행당 비용 상한', key: 'CLAUDE_CODE_MAX_BUDGET_USD', menu: '환경 설정 > LLM (Claude Code)', test: '0' },
   { id: 'set-llmdisabled', title: '사용하지 않는 제공사', key: 'LLM_DISABLED_PROVIDERS', menu: '환경 설정 > LLM', test: '' },
   { id: 'set-llmbinding', title: '이름 붙인 LLM 키 사용', key: 'LLM_CREDENTIAL_BINDING_ENABLED', menu: '환경 설정 > LLM', test: 'false' },
   { id: 'set-inactivity', title: '비활동 세션 만료', key: 'INACTIVITY_TIMEOUT_MIN', menu: '환경 설정 > 전체 설정', test: '0' },
@@ -757,8 +746,6 @@ export const ADMIN_SETTINGS: { id: string; title: string; key: string; menu: str
   { id: 'set-vmegress', title: '에이전트 컴퓨터의 나가는 통신 정책', key: 'XGEN_VM_EGRESS_MODE', menu: '환경 설정 > 전체 설정', test: '' },
   { id: 'set-vmappserving', title: '공유 주소가 서빙하는 앱', key: 'XGEN_VM_APP_SERVING', menu: '환경 설정 > 전체 설정', test: '' },
   { id: 'set-vmalwayson', title: '항상 켜 두기 한도(사용자당)', key: 'XGEN_VM_ALWAYS_ON_MAX_PER_USER', menu: '환경 설정 > 전체 설정', test: '' },
-  { id: 'set-clirunkeep', title: 'LLM CLI 실행 기록 보존', key: 'LLM_CLI_RUNS_RETENTION_DAYS', menu: '환경 설정 > LLM', test: '90' },
-  { id: 'set-cliconcurrent', title: 'Claude Code 파드당 동시 실행', key: 'CLAUDE_CODE_MAX_CONCURRENT_PER_POD', menu: '환경 설정 > LLM (Claude Code)', test: '0' },
   { id: 'set-refreshrotate', title: 'refresh 토큰 회전', key: 'REFRESH_ROTATION_MODE', menu: '환경 설정 > 전체 설정', test: 'off' },
 ];
 
@@ -789,7 +776,7 @@ export const CODE_FACT_LINKS: Link[] = [
   ...['rk-pyenv', 'rk-pkg', 'gt-pkg', 'gt-fs'].map((r) => l('gatedBy', r, 'act-pkg-install')),
   ...['rk-forged', 'rk-usertool', 'gt-forge'].map((r) => l('gatedBy', r, 'act-tool-register')),
   l('gatedBy', 'rk-chatshare', 'act-chat-share'),
-  ...['rk-model', 'rk-llmcli', 'rk-llmkey'].map((r) => l('gatedBy', r, 'act-model-change')),
+  ...['rk-model', 'rk-llmkey'].map((r) => l('gatedBy', r, 'act-model-change')),
   ...['rk-quota', 'td-1', 'td-2', 'td-3', 'td-4', 'td-5'].map((r) => l('gatedBy', r, 'act-quota-policy')),
   l('gatedBy', 'rk-agentstore', 'act-store-publish'),
   ...['rk-release', 'rk-appserver', 'rk-mcp', 'rk-toolstore', 'rk-apitool'].map((r) => l('gatedBy', r, 'act-env-promote')),
@@ -801,7 +788,6 @@ export const CODE_FACT_LINKS: Link[] = [
   ...['rk-app', 'rk-appdata', 'gt-app'].map((r) => l('gatedBy', r, 'act-app-create')),
   l('gatedBy', 'rk-teamsroom', 'act-teams-invite'),
   ...['cp-pii', 'cp-forbid', 'cp-guard'].map((r) => l('gatedBy', r, 'act-control-policy')),
-  l('gatedBy', 'rk-claudeapi', 'act-model-change'),
   l('handles', 'tb-api', 'rk-apitool'),
   // 인증 토큰 · 키가 증명하는 대상. 노출 경로가 빠진 데이터에서도 키가 자원 종류 쪽 링크로 남는다
   l('authenticates', 'key-runner', 'sbx'),
@@ -810,8 +796,8 @@ export const CODE_FACT_LINKS: Link[] = [
   l('authenticates', 'key-app', 'ex-app-api'), l('authenticates', 'key-app', 'rk-appapi'),
   l('authenticates', 'key-app-share', 'ex-app-share'), l('authenticates', 'key-app-share', 'rk-appshare'),
   l('authenticates', 'key-app-view', 'rk-app'), l('authenticates', 'key-app-llm', 'rk-appllm'), l('authenticates', 'key-chat-share', 'rk-chatshare'),
-  l('authenticates', 'key-api-file', 'rk-apifile'), l('authenticates', 'key-bridge', 'rk-llmcli'), l('authenticates', 'key-transfer', 'rk-device'),
-  l('authenticates', 'key-claude-api', 'rk-claudeapi'), l('authenticates', 'key-llm', 'rk-llmkey'), l('authenticates', 'key-llm-cli', 'rk-llmcli'),
+  l('authenticates', 'key-api-file', 'rk-apifile'), l('authenticates', 'key-transfer', 'rk-device'),
+  l('authenticates', 'key-llm', 'rk-llmkey'),
   l('authenticates', 'key-ssh', 'ssh-personal'), l('authenticates', 'key-session', 'rk-session'),
   l('authenticates', 'key-storage-enc', 'rk-workspace'), l('authenticates', 'key-storage-enc', 'rk-snapshot'), l('authenticates', 'key-storage-enc', 'rk-llmkey'),
   l('authenticates', 'key-vllm-manual', 'rk-model'), l('authenticates', 'key-devstudio', 'rk-appserver'), l('authenticates', 'key-mcp-session', 'rk-mcp'),
@@ -868,8 +854,8 @@ const KEY_VALUES: Record<string, Record<string, string>> = {
   SANDBOX_EGRESS_POLICY: { '': '차단 없음', deny_internal: '회사 DB · 플랫폼 내부 차단', allowlist: '허용 목록' },
 };
 const KEY_UNIT: Record<string, { unit?: string; zero?: string }> = {
-  INACTIVITY_TIMEOUT_MIN: { zero: '꺼짐' }, CLAUDE_CODE_MAX_BUDGET_USD: { zero: '상한 없음' }, EXECUTION_MAX_TOKENS: { zero: '0(무제한)' }, EXECUTION_MAX_COST: { zero: '0(무제한)' },
-  GENY_AGENT_BUILDER_DAILY_LIMIT: { unit: '개/일' }, CLAUDE_CODE_MAX_CONCURRENT_PER_POD: { unit: '건', zero: '0(제한 없음)' },
+  INACTIVITY_TIMEOUT_MIN: { zero: '꺼짐' }, EXECUTION_MAX_TOKENS: { zero: '0(무제한)' }, EXECUTION_MAX_COST: { zero: '0(무제한)' },
+  GENY_AGENT_BUILDER_DAILY_LIMIT: { unit: '개/일' },
   XGEN_VM_ALWAYS_ON_MAX_PER_USER: { unit: '대', zero: '꺼짐' }, SANDBOX_APP_IDLE_TTL_S: { zero: '0(유휴에도 종료 안 함)' },
 };
 /** 통제 설정의 통제 값: 그 값이어야 통제가 적용된다(closedValue), 값이 있으면(set) · 0 이 아니면(nonzero) 적용. severity 는 제품에 없을 때의 심각도 */
@@ -956,16 +942,17 @@ const objects: Obj[] = [
   tb('tb-image', '이미지 생성', 'image'),
   tb('tb-pgmcp', 'PostgreSQL 직접 접속', 'pgmcp', true),
   // 에이전트 도구(server_host.py:60-95 · user_pc.py:1-17). family 'memory' 는 규칙이 찾는 값이라 그대로 둔다.
-  o('gt-fs', 'AgentTool', '셸 · 파일 쓰기 · 파이썬 환경', { family: 'Bash · Write · Edit · NotebookEdit · PythonEnv', location: 'sandbox', mutates: 'sandbox', releaseTurn: 'removed', judged: false }),
+  // gate: 설치가 그 도구를 끌 수 있는 스위치(builtin_tools.py 패밀리 설정 · 배포 값). 패키지 설치 · 도구 만들기 · 예약 작업 · 사용자 PC 는 끄는 스위치가 없다
+  o('gt-fs', 'AgentTool', '셸 · 파일 쓰기 · 파이썬 환경', { family: 'Bash · Write · Edit · NotebookEdit · PythonEnv', location: 'sandbox', mutates: 'sandbox', releaseTurn: 'removed', judged: false, gate: 'shell|filesystem', evidence: 'WF editor/geny_bridge/builtin_tools.py:62-70,121-124' }),
   // 시스템 패키지는 주인의 영구 상태 묶음(GUEST_EXCLUDED_TOOLS, server_host.py:69-74)
   o('gt-pkg', 'AgentTool', '시스템 패키지 설치', { family: 'SystemPackages', location: 'sandbox', mutates: 'owner_state', releaseTurn: 'removed', judged: false }),
   // 제한 턴에도 남는 읽기 도구(웹 조회는 묶음 tb-web)
-  o('gt-read', 'AgentTool', '파일 읽기 · 기억 읽기', { family: '파일 읽기 · 파일 찾기 · 기억 읽기 · 기억 검색', location: 'sandbox', mutates: 'none', releaseTurn: 'kept' }),
+  o('gt-read', 'AgentTool', '파일 읽기 · 기억 읽기', { family: '파일 읽기 · 파일 찾기 · 기억 읽기 · 기억 검색', location: 'sandbox', mutates: 'none', releaseTurn: 'kept', gate: 'filesystem', evidence: 'WF editor/geny_bridge/builtin_tools.py:62-70,121-124' }),
   o('gt-forge', 'AgentTool', '도구 만들기', { family: 'ForgeTool · DeleteForgedTool', location: 'sandbox', mutates: 'owner_state', releaseTurn: 'removed', judged: false }),
   o('gt-job', 'AgentTool', '예약 작업 등록', { family: 'JobSchedule · JobList · JobCancel', location: 'server', mutates: 'owner_state', releaseTurn: 'removed', judged: false }),
   o('gt-memory', 'AgentTool', '기억 쓰기', { family: 'memory', location: 'server', mutates: 'owner_state', releaseTurn: 'removed', judged: false }),
-  o('gt-self', 'AgentTool', '자기 설정 변경 · 에이전트 만들기', { family: 'WorkflowSelf · agent_builder', location: 'server', mutates: 'owner_state', releaseTurn: 'removed', judged: false }),
-  o('gt-app', 'AgentTool', '앱 만들기 · 배포', { family: 'AppCreate · AppPublish · AppDeploy · AppDelete', location: 'sandbox', mutates: 'owner_state', releaseTurn: 'removed', judged: false }),
+  o('gt-self', 'AgentTool', '자기 설정 변경 · 에이전트 만들기', { family: 'WorkflowSelf · agent_builder', location: 'server', mutates: 'owner_state', releaseTurn: 'removed', judged: false, gate: 'agent_builder', evidence: 'WF editor/geny_bridge/agent_builder.py:45' }),
+  o('gt-app', 'AgentTool', '앱 만들기 · 배포', { family: 'AppCreate · AppPublish · AppDeploy · AppDelete', location: 'sandbox', mutates: 'owner_state', releaseTurn: 'removed', judged: false, gate: 'env:XGEN_APPS_ENABLED', evidence: 'WF editor/geny_bridge/app_tools.py:92-94' }),
   o('gt-device', 'AgentTool', '사용자 PC 도구', { family: 'UserPc · _UserPcRun · Shell · CopyToWorkspace · CopyFromWorkspace · 커넥터 브라우저 · mcp_local_*', location: 'user_pc', judged: false }),
   o('sbx', 'Sandbox', '샌드박스 러너', { mode: 'control', confine: 'auto', egressDeny: [], releaseScope: 'conversation' }),
   // Geny 별 자원: 한도 임박(연체 리포트 샌드박스) · 한도 초과와 보류 파일(연체 리포트 작업 공간) · 제한 없음(개인 업무 샌드박스)
@@ -1065,7 +1052,8 @@ const objects: Obj[] = [
   o('set-newtool', 'Setting', '새 도구 기본값', { key: 'TOOL_NEW_ACTION_DEFAULT', value: 'all', menu: '사용자 / 접근제어 > 도구 권한', exists: false, failOpen: true, area: 'tool', behavior: '이미 분류된 노드 · MCP 서버에 새로 생긴 도구는 그 묶음을 허용한 역할에 바로 열립니다.' }),
   o('set-ceiling', 'Setting', '회사 상한', { key: 'TOOL_PERMISSION_CEILING', value: '', menu: '사용자 / 접근제어 > 도구 권한', exists: false, area: 'tool', behavior: '역할 허용 묶음을 합친 결과를 회사 상한으로 다시 제한하는 설정이 없습니다. 잠긴 묶음은 코드에 고정된 PostgreSQL 직접 접속 하나입니다.' }),
   o('set-maker', 'Setting', '에이전트 제작 권한 관리', { key: 'AGENT_PERMISSION_MANAGEMENT', value: 'false', menu: '환경 설정 > 전체 설정', exists: true }),
-  o('set-confine', 'Setting', '셸 격리', { key: 'SANDBOX_SHELL_CONFINE', value: 'auto', menu: '샌드박스 배포 값', exists: true }),
+  // 셸 격리는 배포 값(코드 기본값 auto). 설치의 배포 값을 읽으면 그 값, 못 읽으면 코드 기본값으로 판정하지 않는다
+  o('set-confine', 'Setting', '셸 격리', { key: 'SANDBOX_SHELL_CONFINE', value: 'auto', codeDefault: 'auto', readFrom: 'code', menu: '샌드박스 배포 값', exists: true, evidence: 'SBX@d856c63 app/runner/confine.py:81' }),
   o('set-egress', 'Setting', '샌드박스 바깥 연결 차단', { key: 'SANDBOX_EGRESS_POLICY', value: '', menu: '(적용 기능 없음)', exists: false }),
   o('set-guard', 'Setting', '가드레일 제공자', { key: 'GUARDER_PROVIDER', value: 'none', menu: '환경 설정 > 가드레일', exists: true }),
   o('set-smtp', 'Setting', '메일 허용 도메인', { key: 'SMTP_ALLOWED_DOMAINS', value: '', menu: '환경 설정 > 전체 설정', exists: true }),
