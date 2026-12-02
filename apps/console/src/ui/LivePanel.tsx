@@ -26,7 +26,9 @@ const val = (o: Item | undefined, prop: string, v: string) => {
 const readNote = (snap: LiveSnapshot) => {
   const u = snap.unread;
   if (!u) return '';
-  const part = (u.partial ?? []).map((p) => `${(p.type && TYPE[p.type]) || p.source} ${p.kept.toLocaleString('ko-KR')}/${p.total.toLocaleString('ko-KR')}`);
+  // 종류 이름으로 적고, 같은 종류를 만드는 원본이 여럿이면(오류 로그 · 경고 로그 → 오류 묶음) 원본 이름을 붙여 가른다
+  const name = (p: { type?: string; source: string }) => (p.type && TYPE[p.type]) || p.source;
+  const part = (u.partial ?? []).map((p) => `${name(p)}${(u.partial ?? []).filter((x) => name(x) === name(p)).length > 1 ? `(${p.source})` : ''} ${p.kept.toLocaleString('ko-KR')}/${p.total.toLocaleString('ko-KR')}`);
   const failed = Object.keys(u.failed ?? {}).length;
   // 앞 판 값을 이은 원본: 그 값 가운데 가장 오래된 것을 읽은 시각
   const kept = Object.values(u.carried ?? {}).sort()[0];
