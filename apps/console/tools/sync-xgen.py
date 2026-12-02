@@ -14,6 +14,8 @@
 비밀값은 원본에도 남기지 않는다: 설정 중 이름이 키 · 토큰 · 비밀번호인 줄, 배포 키, 모델 카탈로그의 접속 키는 값을 버리고 「있는가」만 남긴다.
 자원 · 토큰 · 모델 응답은 어댑터가 쓰는 칸만 남긴다(사람 이름 · 사유 · 메모는 버린다).
 로그인 뒤 첫 호출이 401 · 403 이면 다시 시도하지 않고 끝낸다(raw.json 을 쓰지 않는다).
+첫 호출은 인증을 말해 주는 응답(200 · 401 · 403)이 나올 때까지 원본 몇 개를 차례로 부른다(이 설치에 없는 경로 404 · 서버 오류는 인증을 말해 주지 않는다).
+읽는 중에 인증이 끊겨 401 · 403 이 여럿 나오면 그 판도 쓰지 않는다(빈 판이 올라가지 않게, 앞 판 그대로).
 """
 import json
 import os
@@ -556,16 +558,32 @@ with sync_playwright() as p:
             body = {**body, rows_key: got}
         return st, body
 
-    # 첫 호출: 이 설치에 있는 첫 원본
-    FIRST = next(k for k in SOURCES if WHERE[k]["path"])
+    # 첫 호출: 인증을 가르는 원본. 앞 판에서 읽힌(200) 원본을 먼저, 이 설치에 있는 원본 가운데 몇 개
+    try:
+        _prev_status = json.loads((OUT / "raw.json").read_text(encoding="utf-8")).get("status") or {}
+    except (OSError, ValueError):
+        _prev_status = {}
+    PROBES = sorted([k for k in SOURCES if WHERE[k]["path"] and k not in PAGED], key=lambda k: 0 if _prev_status.get(k) == 200 else 1)[:6]
+    FIRST = PROBES[0] if PROBES else next(k for k in SOURCES if WHERE[k]["path"])
+    probed = {}
 
     def first_read():
-        return fetch(src(FIRST, query=SOURCES[FIRST][2]), FIRST)
+        """판정 원본을 모두 부른다. 하나라도 401 · 403 이면 인증이 끊긴 것(인증 없이 200 을 주는 공개 경로에 속지 않게), 아니면 200 이 있으면 살아 있음.
+        404 · 서버 오류는 인증을 말해 주지 않는다. 부른 결과는 아래 읽기에서 다시 쓴다(같은 원본을 두 번 부르지 않게)"""
+        global FIRST
+        got = []
+        for k in PROBES or [FIRST]:
+            probed[k] = fetch(src(k, query=SOURCES[k][2]), k)
+            got.append((k, *probed[k]))
+        pick = next((g for g in got if g[1] in (401, 403)), None) or next((g for g in got if g[1] == 200), None) or got[-1]
+        FIRST = pick[0]
+        return pick[1], pick[2]
 
     # 저장한 쿠키가 살아 있으면 로그인하지 않는다. 거부되면 한 번만 로그인하고, 그래도 거부되면 멈춘다(다시 시도하면 계정이 잠길 수 있다)
     st0, body0 = first_read() if SESSION.exists() else (401, None)
     if st0 in (401, 403):
         login()
+        probed.clear()
         st0, body0 = first_read()
     if st0 in (401, 403):
         print(f"{FIRST:20s} {st0}")
@@ -617,8 +635,8 @@ with sync_playwright() as p:
             # 이 설치의 화면 계약에 그 원본을 읽는 요소가 없다: 이 설치에 없는 원본이라 부르지 않는다
             status[k], data[k] = "absent", None
             continue
-        if k == FIRST:
-            status[k], body = st0, body0
+        if k in probed:
+            status[k], body = probed[k]
         elif k not in PAGED and u.split("?")[0] in bad_paths:
             urls.setdefault(k, u.split("?")[0])
             status[k], body = bad_paths[u.split("?")[0]]["status"], None
@@ -1049,6 +1067,12 @@ def learn_quiet():
     return sorted(set(learned) - set(QUIET_LEARNED.get("paths") or {}))
 
 
+# 읽는 중에 인증이 끊겼으면(401 · 403 이 여럿이고 부른 원본의 30% 이상) 이번 판은 쓰지 않는다. 앞 판이 그대로 남고 주기는 올리지 않는다
+denied = [k for k, x in status.items() if x in (401, 403)]
+tried = [k for k, x in status.items() if isinstance(x, int)]
+if len(denied) >= 3 and len(denied) * 10 >= len(tried) * 3:
+    print(f"인증 거부 {len(denied)}/{len(tried)}({', '.join(denied[:5])} …): 읽는 중 인증이 끊겼습니다. raw.json 은 그대로입니다.")
+    sys.exit(1)
 new_quiet = learn_quiet()
 carry()
 raw = {"readAt": install.stamp(INSTALL), "usageReadAt": usage_at, "details": details, "partial": partial, "carried": carried, "auth": {"kind": KIND, "mode": auth_mode}, "base": BASE, "install": INSTALL.get("name"), "collector": collector,
