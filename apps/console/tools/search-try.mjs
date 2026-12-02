@@ -159,6 +159,8 @@ const CASES = [
   when(serverAgent, '에이전트의 서버', (a) => ({ q: `${a.title} 의 서버`, want: serversOfAgent(a.id) })),
   when(outsideNode, '클러스터 밖 서버의 서빙', (n) => ({ q: `${n.title} 의 서빙`, want: inn(n.id, 'hostedBy').filter((x) => typeOf(x) === 'ModelServing') })),
   when(storageWl, '워크로드의 저장소', (x) => ({ q: `${x.title} 가 쓰는 저장소`, want: volumesOf(x.id) })),
+  // 「서비스」는 워크로드 · 플랫폼 서비스가 같이 쓰는 말이라 종류를 정하지 않고, 다른 이름에 붙지도 않는다
+  when(storageWl, '서비스라 부른 워크로드의 저장소', (x) => ({ q: `${x.title} 서비스가 쓰는 저장소`, want: volumesOf(x.id) })),
   when(errGroup, '오류 낸 워크로드', (e) => ({ q: `${e.props.func} 오류가 난 워크로드`, want: out(e.id, 'raisedBy') })),
   // 통제 공백 묻기
   when(someAgent, '에이전트의 통제 공백', (a) => ({ q: `${a.title} 의 통제 공백`, wantFindings: L.agentGaps(w, findings, a.id).map((f) => f.id) })),

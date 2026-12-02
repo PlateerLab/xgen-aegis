@@ -76,13 +76,17 @@ const WORDS = TYPE_ALIASES;
 /** 소유 관계로 읽는 사용자 말(「X 의 소유자」). */
 const OWNER_WORDS = ['소유자', '주인', '만든사람'];
 
-const TYPE_TABLE: { word: string; type: string; owner?: boolean }[] = (() => {
+const ALL_TYPE_WORDS: { word: string; type: string; owner?: boolean }[] = (() => {
   const out: { word: string; type: string; owner?: boolean }[] = [];
-  OBJECT_TYPES.forEach((t) => [norm(t.label), ...(WORDS[t.id] ?? [])].forEach((word) => { if (word.length >= 2) out.push({ word, type: t.id }); }));
+  OBJECT_TYPES.forEach((t) => [norm(t.label), ...(WORDS[t.id] ?? [])].forEach((word) => { if (word.length >= 2 && !out.some((x) => x.word === word && x.type === t.id)) out.push({ word, type: t.id }); }));
   OWNER_WORDS.forEach((word) => out.push({ word, type: 'Person', owner: true }));
   return out.sort((a, b) => b.word.length - a.word.length);
 })();
-const TYPE_WORDS = new Set(TYPE_TABLE.map((x) => x.word));
+// 두 종류가 같이 쓰는 말(「서비스」: 워크로드 · 플랫폼 서비스)은 어느 종류인지 몰라 종류를 정하지 않는다.
+// 이름 찾기에도 쓰지 않는다(「XGEN-core 서비스」의 「서비스」가 다른 항목 이름에 붙지 않게): 질문에서 읽고 버린다
+const SHARED_TYPE_WORDS = new Set(ALL_TYPE_WORDS.filter((x) => ALL_TYPE_WORDS.filter((y) => y.word === x.word).length > 1).map((x) => x.word));
+const TYPE_TABLE = ALL_TYPE_WORDS.filter((x) => !SHARED_TYPE_WORDS.has(x.word));
+const TYPE_WORDS = new Set(ALL_TYPE_WORDS.map((x) => x.word));
 
 // ── 문맥: World 마다 한 번 만드는 색인 ──
 
@@ -692,6 +696,10 @@ function tokenize(c: Ctx, q: string): Tok[] {
   scan(/(지금|현재)?(어떤|무슨)?(상태|값)(이|은|는|가)?(뭐야|무엇인가요|뭔가요|뭐예요|이야|야|인가요|인가|이에요|예요|이지|일까)?|어떻게(설정)?(돼|되어|되나|되어있어|돼있어)/, (_m, at, end) => ({ k: 'state', at, end }));
   scan(/의/, (_m, at, end) => (at > 0 && used[at - 1] ? { k: 'verb', at, end, rel: 'of', word: '의', subj: null } : null));
 
+  // 두 종류가 같이 쓰는 말은 조건 말(「제품 서비스」)로 읽히지 않았으면 버린다(종류도 이름도 아니다)
+  SHARED_TYPE_WORDS.forEach((word) => {
+    for (let at = q.indexOf(word); at >= 0; at = q.indexOf(word, at + 1)) if (free(at, at + word.length)) take(at, at + word.length);
+  });
   // 7. 남은 말(세 글자 이상): 이름의 일부로 찾는다(「qwen 을 쓰는 에이전트」)
   let i = 0;
   while (i < q.length) {
