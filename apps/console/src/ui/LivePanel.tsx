@@ -22,16 +22,20 @@ const val = (o: Item | undefined, prop: string, v: string) => {
   return /^-?\d+(\.\d+)?$/.test(v) ? fmtValue(type, prop, Number(v)) : v;
 };
 
-/** 이번 판에 다 읽지 못한 원본: 일부만 읽은 목록(최근 몇 건 · 상한)과 읽지 못한 원본 수 */
+/** 이번 판에 다 읽지 못한 원본: 일부만 읽은 목록(최근 몇 건 · 상한), 읽지 못한 원본 수, 그 가운데 앞 판 값을 이은 원본 */
 const readNote = (snap: LiveSnapshot) => {
   const u = snap.unread;
   if (!u) return '';
   const part = (u.partial ?? []).map((p) => `${(p.type && TYPE[p.type]) || p.source} ${p.kept.toLocaleString('ko-KR')}/${p.total.toLocaleString('ko-KR')}`);
   const failed = Object.keys(u.failed ?? {}).length;
-  return [part.length ? `일부만 읽은 원본: ${part.join(' · ')}` : '', failed ? `읽지 못한 원본 ${failed}개` : ''].filter(Boolean).join(' · ');
+  // 앞 판 값을 이은 원본: 그 값 가운데 가장 오래된 것을 읽은 시각
+  const kept = Object.values(u.carried ?? {}).sort()[0];
+  return [part.length ? `일부만 읽은 원본: ${part.join(' · ')}` : '', failed ? `읽지 못한 원본 ${failed}개` : '',
+    kept ? `그 가운데 ${Object.keys(u.carried ?? {}).length}개는 앞 판 값(${t(kept)} 읽음)` : ''].filter(Boolean).join(' · ');
 };
-/** 읽지 못한 원본과 그 응답(마우스를 올리면 보인다) */
-const failedOf = (snap: LiveSnapshot) => Object.entries(snap.unread?.failed ?? {}).map(([k, v]) => `${k} ${v}`).join('\n') || undefined;
+/** 읽지 못한 원본과 그 응답(마우스를 올리면 보인다). 앞 판 값을 이은 원본은 그 값을 읽은 시각 */
+const failedOf = (snap: LiveSnapshot) => Object.entries(snap.unread?.failed ?? {})
+  .map(([k, v]) => `${k} ${v}${snap.unread?.carried?.[k] ? ` · 앞 판 값(${t(snap.unread.carried[k])} 읽음)` : ''}`).join('\n') || undefined;
 
 export function LivePanel({ snap, onClose, onSelect }: { snap: LiveSnapshot & { checkedAt?: string }; onClose: () => void; onSelect: (id: string) => void }) {
   const objOf = new Map<string, Item>(snap.objects.map((o) => [o.id, o]));

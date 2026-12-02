@@ -30,6 +30,8 @@ export interface AdminRaw {
   infra?: InfraRaw;
   /** 원본 키별 응답 코드(200 · 404 · 'quiet' 읽지 않기로 한 경로 …) */
   status?: Record<string, number | string>;
+  /** 서버가 잠시 답하지 못해 앞 판 값을 이어 쓴 원본 → 그 값을 읽은 시각(tools/sync-xgen.py) */
+  carried?: Record<string, string>;
   /** 원본 키별로 읽은 경로 */
   urls?: Record<string, string>;
   /** 그 설치가 돌리는 프론트 판의 화면 계약(tools/scan-screens.mjs). 관리 권한에 메뉴 이름 · 화면 유무를 붙인다 */
@@ -174,8 +176,8 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // 사람: 가명이 있으면 가명, 가리면 번호, 아니면 실제 이름. 이름이 있는 통제(결재선 · 양식 · 정책 · 역할): 가리면 이름을 바꿔 보이고(없으면 번호)
   const personTitle = (uid: unknown, real: unknown) => (opt.personName ? opt.personName(String(uid)) : opt.mask ? `사용자 #${uid}` : String(real ?? ''));
   const shownName = (name: unknown, fallback: string) => brand((!opt.mask ? String(name ?? '') || fallback : (opt.agentName && String(name ?? '').trim() ? opt.agentName(String(name)) : '') || fallback));
-  // 원본을 읽었는가(200). 동기화 결과가 없던 옛 원본(status 없음)은 값이 있으면 읽은 것으로 본다
-  const read = (k: string) => (raw.status ? raw.status[k] === 200 && d[k] !== undefined && d[k] !== null : d[k] !== undefined && d[k] !== null);
+  // 원본을 읽었는가(200, 또는 서버가 잠시 답하지 못해 앞 판 값을 이은 것). 동기화 결과가 없던 옛 원본(status 없음)은 값이 있으면 읽은 것으로 본다
+  const read = (k: string) => (raw.status ? (raw.status[k] === 200 || !!raw.carried?.[k]) && d[k] !== undefined && d[k] !== null : d[k] !== undefined && d[k] !== null);
   // 화면에 보이는 이름 속 제품 이름은 대문자 XGEN(infra.ts brand)
   const agentTitle = (name: unknown, id: unknown) => brand(opt.agentName ? opt.agentName(String(name ?? '')) || `Geny #${id}` : opt.mask ? `Geny #${id}` : String(name ?? ''));
   const objects: Obj[] = [];
@@ -868,7 +870,7 @@ export interface LiveSnapshot {
   /** 실데이터에서 생긴 종류(제품 화면 목록 줄) */
   types?: DynamicType[];
   /** 미연결: 이번 판에 읽지 못한 원본(응답 코드), 일부러 읽지 않은 원본, 그래서 판정하지 못한 규칙 */
-  unread?: { failed: Record<string, number | string>; quiet: string[]; absent?: string[]; rules: { rule: string; title: string; objects: string[]; missing?: string[] }[];
+  unread?: { failed: Record<string, number | string>; carried?: Record<string, string>; quiet: string[]; absent?: string[]; rules: { rule: string; title: string; objects: string[]; missing?: string[] }[];
     /** 일부만 읽은 원본(최근 몇 건만 읽는 목록 · 상한을 둔 상세): 원본 키, 그 원본이 만드는 종류, 읽은 수 · 전체 수 */
     partial?: { source: string; type?: string; kept: number; total: number }[] };
   /** 운영 정책(설치 파일의 policy): 한도 임박 기준 · 슈퍼유저 비율 · 결재 대기 일수 */
@@ -879,7 +881,7 @@ export interface LiveSnapshot {
 /** 동기화한 관리 주소 → 원본 이름(호스트 첫 마디). 모르면 「제품」 */
 const sourceOf = (base: unknown) => { try { return new URL(String(base)).hostname.split('.')[0] || '제품'; } catch { return '제품'; } };
 
-const show = (v: unknown) => (Array.isArray(v) ? v.join(', ') : v === undefined ? '' : String(v));
+const show = (v: unknown) => (Array.isArray(v) ? v.join(', ') : v === undefined || v === null ? '' : String(v));
 
 /** 두 판의 차이(오브젝트 더함 · 뺌 · 속성 바뀜, 링크 수, 열린 공백 · 닫힌 공백). */
 /** observed: 관측값 속성(스키마 observed)이면 참. 그 값의 변화는 통제 변경이 아니라 이력에 넣지 않는다 */

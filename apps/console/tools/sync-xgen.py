@@ -505,13 +505,35 @@ with sync_playwright() as p:
     except (OSError, ValueError):
         prev = {}
     # 실패한 읽기는 한동안 다시 부르지 않는다: 부를 때마다 제품 오류 로그에 한 줄씩 남는다. 그동안 그 원본의 상태는 실패 그대로(미연결).
-    # 요청이 틀린 것(4xx: 없는 경로 · 빠진 인자)은 하루, 서버 오류(5xx)는 1시간. 인증 · 호출 한도(401 · 403 · 408 · 429)는 일시적이라 막지 않는다
+    # 요청이 틀린 것(4xx: 없는 경로 · 빠진 인자)은 하루, 서버 오류(5xx)는 1시간. 인증 · 호출 한도(401 · 403 · 408 · 429)는 일시적이라 막지 않는다.
+    # 게이트웨이가 서비스에 닿지 못한 것(502 · 503 · 504)은 그 경로가 아니라 서비스가 잠시 없는 것이라 막지 않는다(막으면 서비스가 돌아온 뒤에도 한 시간을 못 읽는다)
+    UNAVAILABLE = (502, 503, 504)
     bad_for = lambda st: 3600 if st >= 500 else 86400  # noqa: E731
-    bad_paths = {p: v for p, v in (prev.get("badPaths") or {}).items() if time.time() - v.get("at", 0) < bad_for(v.get("status", 500))}
+    bad_paths = {p: v for p, v in (prev.get("badPaths") or {}).items()
+                 if v.get("status") not in UNAVAILABLE and time.time() - v.get("at", 0) < bad_for(v.get("status", 500))}
 
     def bad(path, st):
-        if isinstance(st, int) and st >= 400 and st not in (401, 403, 408, 429):
+        if isinstance(st, int) and st >= 400 and st not in (401, 403, 408, 429, *UNAVAILABLE):
             bad_paths[path.split("?")[0]] = {"status": st, "at": time.time()}
+
+    # 서버가 잠시 답하지 못한 원본(연결 실패 · 시간 초과 · 호출 한도 · 5xx)은 앞 판에 읽은 값을 이어 쓰고 그 값을 읽은 시각을 남긴다(raw.carried).
+    # 읽지 못한 것이 「없음」이 되어 판에서 사라지지 않게. 없는 경로 · 권한 없음(4xx)과 응답 모양이 바뀐 것은 제품의 답이라 잇지 않는다
+    carried = {}
+
+    def transient(st):
+        return isinstance(st, int) and (st == 0 or st in (408, 429) or st >= 500)
+
+    def carry():
+        prev_st, prev_carried = prev.get("status") or {}, prev.get("carried") or {}
+        for k, st in status.items():
+            old = (prev.get("data") or {}).get(k)
+            if k in carried or not transient(st) or old is None or not (prev_st.get(k) == 200 or k in prev_carried):
+                continue
+            data[k] = old
+            carried[k] = prev_carried.get(k) or prev.get("readAt")
+            # 그 값을 읽은 경로도 앞 판 것(화면 원본은 후보 경로를 차례로 불러 마지막에 실패한 경로가 남는다)
+            if (prev.get("urls") or {}).get(k):
+                urls[k] = prev["urls"][k]
 
     for k, (_op, _known, q) in SOURCES.items():
         u = src(k, query=q)
@@ -592,6 +614,8 @@ with sync_playwright() as p:
     if src("alertHistory"):
         cut("alertHistory", len(alerts), int((body or {}).get("total") or 0))
     status["alertHistory"], data["alertHistory"] = st, {"items": alerts}
+    # 목록을 읽지 못했으면 앞 판 목록으로 상세를 잇는다(상세는 목록 줄의 변경 표시를 본다)
+    carry()
     # 목록 줄마다 따로 부르는 상세(양식 상세 · 역할 권한 · 모델별 Geny · 에이전트 정의)는 수가 많다. 목록 줄의 변경 표시(수정 시각 · 수)가
     # 앞 판과 같으면 앞 판의 상세를 그대로 쓰고 부르지 않는다. 한 시간에 한 번은 모두 다시 읽는다(표시가 놓친 변경이 한 시간을 넘게 남지 않게).
     # 그때 표시는 같은데 상세가 달랐던 수를 원본별로 남긴다(raw.details.missed: 0 이 아니면 그 원본의 표시를 믿을 수 없다)
@@ -611,6 +635,9 @@ with sync_playwright() as p:
         st, val = read()
         if same and val is not None and val != old:
             details["missed"][k] = details["missed"].get(k, 0) + 1
+        # 서버가 잠시 답하지 못한 상세는 앞 판 상세를 잇는다(정의를 읽지 못한 에이전트가 판에서 빠지지 않게)
+        if val is None and old is not None and transient(st):
+            return st, old
         return st, val
 
     # 양식 상세(단계 · 블록: 평가지가 들어 있는지)
@@ -649,6 +676,9 @@ with sync_playwright() as p:
             break
         page += 1
     status["tokenPolicies"], data["tokenPolicies"] = st, {"policies": policies}
+    # 정책 목록을 읽지 못했으면 앞 판 목록으로 구성원을 읽는다(구성원 읽기도 실패하면 아래에서 앞 판 값을 잇는다)
+    carry()
+    policies = data["tokenPolicies"]["policies"]
     # 활성 정책의 구성원 사용량(정책당 한 번, 50개까지). 사람 이름은 버린다
     data["tokenPolicyMembers"], codes = {}, [] if src("tokenPolicyMembers") else ["absent"]
     active = [x for x in policies if x.get("is_active") and x.get("id") is not None and src("tokenPolicyMembers")]
@@ -928,7 +958,8 @@ def learn_quiet():
 
 
 new_quiet = learn_quiet()
-raw = {"readAt": install.stamp(INSTALL), "usageReadAt": usage_at, "details": details, "partial": partial, "base": BASE, "install": INSTALL.get("name"), "collector": collector,
+carry()
+raw = {"readAt": install.stamp(INSTALL), "usageReadAt": usage_at, "details": details, "partial": partial, "carried": carried, "base": BASE, "install": INSTALL.get("name"), "collector": collector,
        "status": status, "urls": urls, "badPaths": bad_paths,
        # 원본마다 이 설치의 어느 경로로 읽었나(화면 계약의 요소 · 계약 밖 · 이 설치에 없음)
        "sources": WHERE, "quietLearned": sorted(QUIET_LEARNED.get("paths") or {}) + new_quiet, "data": data}

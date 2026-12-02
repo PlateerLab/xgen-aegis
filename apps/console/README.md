@@ -54,6 +54,10 @@ else from the file the install file points at. They are never printed or stored.
 - Lists read only in part (the latest error and warning logs, tool permission decisions, alert history, the first 50
   active token policies, 60 models, 40 resource-heavy agents) are recorded with how many were read out of how many
   (`raw.partial`, shown in the change history panel), never cut silently.
+- A source the server could not answer this time (no connection, timeout, rate limit, 5xx) keeps the value last read,
+  with the time it was read (`raw.carried`, shown in the change history panel next to the failed sources), and so do the
+  per-item details under it: an outage does not empty the graph. A 404 or 403 is the product's answer and is not
+  carried. Gateway errors (502, 503, 504) do not hold the path back, so the next cycle reads it again.
 - Product facts read from the code (`src/cases/geny.ts`) carry their evidence (repo, file, lines). Each cycle
   `tools/scan-facts.mjs` checks those lines on the branch the installation runs: a fact whose lines changed or whose file
   is gone is marked for recheck (`staleRefs`) and the gaps that rely on it say so. An installation on another branch than

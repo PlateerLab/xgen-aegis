@@ -588,7 +588,9 @@ function screenMenus(screens) {
 // 미연결: 이번 판에 읽지 못한 원본 · 일부러 읽지 않은 원본과, 그래서 판정하지 못한 규칙
 // 일부만 읽은 원본(수집기가 남긴 읽은 수 · 전체 수)과 그 원본이 만드는 종류
 const partial = Object.entries(raw.partial ?? {}).map(([k, v]) => ({ source: k, ...(sourceHome.get(k) ? { type: sourceHome.get(k) } : {}), kept: v.kept, total: v.total }));
-const unread = { failed: Object.fromEntries(bad), quiet, ...(absent.length ? { absent } : {}), ...(partial.length ? { partial } : {}), rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread, ...(u.missing?.length ? { missing: u.missing } : {}) })) };
+// 읽지 못해 앞 판 값을 이어 쓴 원본(그 값을 읽은 시각): 실패로 남기되 판에서는 빠지지 않는다
+const carried = Object.fromEntries(Object.entries(raw.carried ?? {}).filter(([k]) => bad.some(([b]) => b === k)));
+const unread = { failed: Object.fromEntries(bad), ...(Object.keys(carried).length ? { carried } : {}), quiet, ...(absent.length ? { absent } : {}), ...(partial.length ? { partial } : {}), rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread, ...(u.missing?.length ? { missing: u.missing } : {}) })) };
 // 설치 구조: 이 판이 읽은 프론트 판(가지 · 커밋, 어디서 정했는지)과 설치의 권한 자원 수, 이 설치에 없어 뺀 화면
 const structure = { front: screensDoc?.ref ?? null, head: screensDoc?.head ?? null, frontFrom: screensDoc?.refFrom ?? null, rights: envRes.size, notHere: notHere.map((x) => x.title),
   kinds: raw.kinds ? { ref: raw.kinds.ref, head: raw.kinds.head, from: raw.kinds.refFrom ?? null, count: raw.kinds.kinds.length } : null };
