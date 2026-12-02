@@ -817,7 +817,7 @@ ${more}` : rule.text) : g.answer;
   return (
     <div className={`chat ${side ? 'side' : 'dock'}`}>
       {showCard && (
-        <div className="chat-card" role="region" aria-label="온톨로지 관제 답">
+        <div className={side ? 'chat-pane' : 'chat-card'} role="region" aria-label="온톨로지 관제 답">
           <div className="chat-head">
             <b><span className="chat-card-dot" aria-hidden="true" />{!side && focused && active !== null ? '그래프에 표시한 답' : '온톨로지 관제'}</b>
             <span className="chat-head-acts">

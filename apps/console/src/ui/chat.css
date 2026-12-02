@@ -131,10 +131,22 @@ a.ms-route { color: #3b5bdb; }
 .chat-proposal-hint { font-size: 12px; color: var(--gray-500); margin-top: 6px; }
 .chat-cta { margin-top: 6px; border: 1px solid #3b5bdb; color: #3b5bdb; background: #eef2ff; border-radius: 999px; padding: 3px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
 
-/* 옆에 붙은 대화(side, 대시보드 왼쪽): 관제와 같은 답 카드가 위를 채우고 입력 막대는 아래 */
-.chat.side { position: relative; height: 100%; display: flex; flex-direction: column; background: #0b1020; }
-.chat.side .chat-card { position: static; flex: 1 1 auto; width: auto; max-height: none; min-height: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
-.chat.side .chat-bar { position: static; transform: none; width: auto; margin-top: auto; padding: 10px 12px 14px; }
+/* 옆에 붙은 대화(side, 대시보드 왼쪽): 대시보드와 같은 흰 톤. 답 영역은 chat-pane 이라 그래프 위 답 카드(chat-card)의 어두운 색을 받지 않는다.
+   입력 막대 · 예시 칩 · 대화 단추만 흰 톤으로 덮는다(그래프 위 대화는 그대로) */
+.chat.side { position: relative; height: 100%; display: flex; flex-direction: column; background: #fff; }
+.chat-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.chat-pane .chat-head { font-size: 13px; color: var(--gray-800); }
+.chat.side .chat-bar { position: static; transform: none; width: auto; margin-top: auto; padding: 10px 12px 14px; border-top: 1px solid var(--gray-100); background: #fff; }
+.chat.side .chat-bar .chat-form { padding: 6px 6px 6px 10px; border: 1px solid var(--gray-300); border-radius: 12px; background: #fff; box-shadow: none; }
+.chat.side .chat-bar .chat-form:focus-within { border-color: #91a7ff; }
+.chat.side .chat-bar .chat-input { color: var(--gray-800); }
+.chat.side .chat-bar .chat-input::placeholder { color: var(--gray-400); }
+.chat.side .chat-intro p { color: var(--gray-500); text-shadow: none; }
+.chat.side .chat-chip { border-color: var(--gray-200); background: #fff; color: var(--gray-700); }
+.chat.side .chat-chip:hover { border-color: #91a7ff; color: #3b5bdb; }
+.chat.side .chat-hist { border-color: var(--gray-200); background: var(--gray-50); color: var(--gray-700); }
+.chat.side .chat-hist:hover { border-color: #91a7ff; }
+.chat.side .chat-arrow:disabled { background: var(--gray-200); color: #fff; }
 
 /* 그래프 위 대화(dock): 아래 입력 막대와 오른쪽 위 답 카드. 그래프는 전체 폭 */
 .chat.dock { position: absolute; inset: 0; z-index: 45; display: block; height: auto; background: transparent; pointer-events: none; }
