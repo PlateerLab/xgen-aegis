@@ -57,7 +57,9 @@ def main():
             failed += 1
             continue
         apis |= install.api_literals(js)
-    doc = {"at": install.stamp(INSTALL), "base": BASE, "origin": origin, "sig": sig, "chunks": len(chunks), "failed": failed, "apis": sorted(apis)}
+    # since: 이 서명(번들 판)을 처음 본 시각. 번들이 바뀌면 지금, 같은 번들을 다시 읽은 것이면 앞 판 그대로
+    since = (prev.get("since") or prev.get("at")) if prev.get("sig") == sig else install.stamp(INSTALL)
+    doc = {"at": install.stamp(INSTALL), "since": since, "base": BASE, "origin": origin, "sig": sig, "chunks": len(chunks), "failed": failed, "apis": sorted(apis)}
     out.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"서빙 번들 {len(chunks)}개(못 받음 {failed}) · API {len(apis)} → {out}")
     return 0

@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import branches  # noqa: E402
 import install  # noqa: E402
 
 RAW = Path(install.args()[0])
@@ -47,7 +48,7 @@ def main():
         br = json.loads((RAW / "branches.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         br = {}
-    repos = {r: f"origin/{v['branch']}" for r, v in (br.get("repos") or {}).items() if (base / r / ".git").exists()}
+    repos = {r: branches.deployed_ref(RAW, r, base / r)[0] for r in (br.get("repos") or {}) if (base / r / ".git").exists()}
     if not repos and br.get("default"):
         d = br["default"]["branch"]
         repos = {x.name: f"origin/{d}" for x in base.iterdir() if (x / ".git").exists() and git(x, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{d}").strip()}

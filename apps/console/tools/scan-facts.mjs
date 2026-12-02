@@ -43,8 +43,10 @@ const branchOf = (repo) => br.repos?.[repo] ?? br.default ?? null;
 const heads = {};
 for (const repo of new Set(refs.map((r) => r.repo))) {
   const b = branchOf(repo);
-  const head = reposDir && b ? git(repo, 'rev-parse', '--verify', '-q', `origin/${b.branch}`)?.trim() : '';
-  heads[repo] = { branch: b?.branch ?? null, from: b?.from ?? null, head: head || null };
+  const tip = reposDir && b ? git(repo, 'rev-parse', '--verify', '-q', `origin/${b.branch}`)?.trim() : '';
+  // 배포 판 상한 시각(tools/branches.py)이 있으면 그 전의 가지 마지막 커밋과 비교한다(가지 끝의 아직 배포 안 된 커밋으로 사실을 흔들지 않게)
+  const at = tip && b?.before ? git(repo, 'rev-list', '-1', '--first-parent', `--before=${b.before}`, `origin/${b.branch}`)?.trim() : '';
+  heads[repo] = { branch: b?.branch ?? null, from: b?.from ?? null, head: (at || tip) || null, ...(at ? { deployed: { before: b.before, from: b.beforeFrom ?? null }, tip } : {}) };
 }
 const prev = existsSync(OUT) ? JSON.parse(readFileSync(OUT, 'utf8')) : {};
 if (JSON.stringify(prev.heads) === JSON.stringify(heads) && refs.every((r) => prev.results?.[r.key])) {

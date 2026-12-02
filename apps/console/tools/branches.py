@@ -17,8 +17,10 @@
 import hashlib
 import json
 import re
+import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -101,6 +103,27 @@ def fingerprint(front, served, inst, cache):
     return {"branch": pick[2], "score": round(pick[0], 3), "codeApis": -pick[1], "others": [[n, round(s, 3)] for s, _, n in again if n != pick[2]]}
 
 
+def rollouts(infra, namespaces=()):
+    """제품 네임스페이스 워크로드의 이미지마다 그 파드가 가장 먼저 뜬 시각. 지금 도는 판은 이 시각 전에 합쳐진 커밋이다
+    (이미지 태그가 latest 꼴이라 태그로는 커밋을 모른다)"""
+    out = {}
+    for w in infra.get("workloads") or []:
+        if namespaces and w.get("namespace") not in namespaces:
+            continue
+        starts = [p["startedAt"] for p in w.get("pods") or [] if p.get("startedAt")]
+        if not starts:
+            continue
+        t = min(starts, key=when)
+        for c in w.get("containers") or []:
+            if c.get("image") and (c["image"] not in out or when(t) < when(out[c["image"]])):
+                out[c["image"]] = t
+    return out
+
+
+def when(iso):
+    return datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+
+
 def main():
     inst = install.load()
     raw = Path(install.args()[0]) if install.args() else install.home() / ".live-raw"
@@ -110,16 +133,19 @@ def main():
     except (OSError, ValueError):
         infra = {}
     try:
-        served = set(json.loads((raw / "served.json").read_text(encoding="utf-8")).get("apis") or [])
+        served_doc = json.loads((raw / "served.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        served = set()
+        served_doc = {}
+    served = set(served_doc.get("apis") or [])
     out_f = raw / "branches.json"
     try:
         prev = json.loads(out_f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         prev = {}
-    imgs = images(infra, [v for k, v in (inst.get("namespaces") or {}).items() if k == "product" and v])
-    sig = hashlib.sha1(json.dumps([inst.get("branch"), inst.get("branches"), imgs, sorted(served)]).encode()).hexdigest()[:16]
+    product_ns = [v for k, v in (inst.get("namespaces") or {}).items() if k == "product" and v]
+    imgs = images(infra, product_ns)
+    roll = rollouts(infra, product_ns)
+    sig = hashlib.sha1(json.dumps([inst.get("branch"), inst.get("branches"), imgs, sorted(served), sorted(roll.items()), served_doc.get("since")]).encode()).hexdigest()[:16]
     # 이미지 · 번들 · 설치 파일이 그대로고 한 시간이 안 됐으면 다시 정하지 않는다(가지 이름은 원격에서 사라질 수 있어 한 시간마다 확인)
     if prev.get("sig") == sig and time.time() - prev.get("checked", 0) < 3600:
         print(f"가지 그대로 · {summary(prev)}")
@@ -166,6 +192,20 @@ def main():
             fp["chosen"] = {"branch": chosen, "score": round(len(served & code) / len(served), 3) if code else None}
     if not default and fp:
         default = {"branch": fp["branch"], "from": "번들 지문"}
+    # 배포 판 상한: 그 저장소 이미지의 파드가 뜬 시각(그 전에 합쳐진 커밋만 돌 수 있다). 가지 끝에는 아직 배포 안 된 커밋이 있을 수 있다
+    infra_at = infra.get("readAt")
+    for img, t in roll.items():
+        repo = candidates(img)[0]
+        e = repos.get(repo)
+        if e and (not e.get("before") or when(t) < when(e["before"])):
+            e["before"], e["beforeFrom"] = t, f"파드 시작(인프라 {infra_at})"
+    # 프론트: 인프라를 읽은 뒤에 서빙 번들이 바뀌었으면 그 바뀐 것을 처음 본 시각이 상한이다(인프라를 못 읽는 동안에도 재배포를 따라간다)
+    since = served_doc.get("since")
+    if since and (not infra_at or when(since) > when(infra_at)):
+        e = repos.get(FRONT_REPO) or (dict(default) if default else None)
+        if e:
+            e["before"], e["beforeFrom"] = since, "서빙 번들이 바뀐 것을 처음 본 시각"
+            repos[FRONT_REPO] = e
     doc = {"at": install.stamp(inst), "checked": time.time(), "sig": sig, "repos": repos, "default": default,
            "fingerprint": fp, "unsure": unsure, "images": len(imgs), "servedApis": len(served)}
     out_f.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -186,6 +226,25 @@ def summary(d):
     if d.get("unsure"):
         parts.append(f"못 정함 {', '.join(d['unsure'])}")
     return " · ".join(parts) or "모름"
+
+
+def deployed_ref(raw, repo, repo_dir):
+    """그 저장소에서 읽을 판: (참조, 설명). 배포 판 상한 시각이 있으면 그 전의 가지 마지막 커밋(합치기 첫 부모 줄), 없으면 가지 끝.
+    사실 확인 · 화면 기록 · 묶음 정의 · 오류 출처가 같은 판을 읽는다. 가지를 모르면 (None, None)"""
+    try:
+        d = json.loads((Path(raw) / "branches.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, None
+    v = (d.get("repos") or {}).get(repo) or d.get("default")
+    if not v:
+        return None, None
+    tip = f"origin/{v['branch']}"
+    if v.get("before") and repo_dir and (Path(repo_dir) / ".git").exists():
+        sha = subprocess.run(["git", "-C", str(repo_dir), "rev-list", "-1", "--first-parent", f"--before={v['before']}", f"refs/remotes/{tip}"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
+        if sha:
+            return sha, f"{v['branch']} 배포 판({v.get('beforeFrom')} {v['before']} 전)"
+    return tip, f"{v['branch']} 가지 끝({v['from']})"
 
 
 def branch_of(raw, repo):

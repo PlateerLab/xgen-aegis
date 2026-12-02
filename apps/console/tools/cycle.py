@@ -210,11 +210,8 @@ def sync_screens():
     if not front or not (front / ".git").exists():
         return
     branch, known = branch_of(FRONT_REPO)
-    if os.environ.get("AEGIS_FRONTEND_REF"):
-        ref, origin = os.environ["AEGIS_FRONTEND_REF"], "환경 변수"
-    elif branch:
-        ref, origin = f"origin/{branch}", known
-    else:
+    env_ref = os.environ.get("AEGIS_FRONTEND_REF")
+    if not env_ref and not branch:
         log("화면 목록: 프론트 가지를 모름(설치 파일 · 이미지 · 번들 지문 모두 없음) · 앞 판 그대로")
         return
     cur = RAW / "screens.json"
@@ -223,11 +220,13 @@ def sync_screens():
     except (OSError, ValueError):
         prev = {}
     fetched = front / ".git" / "FETCH_HEAD"
-    if not fetched.exists() or time.time() - fetched.stat().st_mtime > 3600 or prev.get("ref") != ref:
-        remote, _, br = ref.partition("/")
+    remote, _, br = (env_ref or f"origin/{branch}").partition("/")
+    if not fetched.exists() or time.time() - fetched.stat().st_mtime > 3600 or prev.get("label") != f"{remote}/{br}":
         f = git_fetch(front, remote, br)
         if f.returncode != 0:
-            log(f"화면 목록: {ref}({origin}) 받기 실패 · 아는 참조로 {masked(f.stderr.strip())[-160:]}")
+            log(f"화면 목록: {remote}/{br} 받기 실패 · 아는 참조로 {masked(f.stderr.strip())[-160:]}")
+    # 읽을 판: 환경 변수, 아니면 배포 판(배포 판 상한 시각 전의 가지 마지막 커밋), 그것도 모르면 가지 끝
+    ref, origin = (env_ref, "환경 변수") if env_ref else branches.deployed_ref(RAW, FRONT_REPO, front)
     head = run(["git", "-C", str(front), "rev-parse", "--verify", "-q", ref]).stdout.strip()
     if not head:
         # 정한 가지가 레포에 없으면 앞 판 그대로 둔다(다른 가지로 바꿔 읽지 않는다)
@@ -235,7 +234,7 @@ def sync_screens():
         return
     if head and prev.get("head") == head and prev.get("ref") == ref and "places" in prev:
         return
-    r = run([NODE, str(TOOLS / "scan-screens.mjs"), str(front), ref, str(cur), origin], timeout=600, cwd=str(CONSOLE))
+    r = run([NODE, str(TOOLS / "scan-screens.mjs"), str(front), ref, str(cur), origin, f"{remote}/{br}"], timeout=600, cwd=str(CONSOLE))
     log(f"화면 목록 {'다시 읽음' if r.returncode == 0 else '실패 · 앞 판 유지'} {tail(r)}")
     return r.returncode == 0
 
@@ -247,7 +246,8 @@ def sync_kinds():
     branch, known = branch_of(WORKFLOW_REPO)
     if not wf or not (wf / ".git").exists() or not branch:
         return
-    ref, cur = f"origin/{branch}", RAW / "kinds.json"
+    ref, known = branches.deployed_ref(RAW, WORKFLOW_REPO, wf)
+    cur = RAW / "kinds.json"
     try:
         prev = json.loads(cur.read_text(encoding="utf-8"))
     except (OSError, ValueError):

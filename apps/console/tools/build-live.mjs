@@ -232,7 +232,7 @@ const menus = screensDoc && raw.urls ? screenMenus(screensDoc.screens) : prev?.m
       n++;
     });
   });
-  console.log(`설치 구조: 프론트 ${screensDoc?.ref ?? '?'}@${String(screensDoc?.head ?? '').slice(0, 8)} · 권한 자원 ${envRes.size} · 관리 권한 ${rights.size} · 바꾸는 통제 ${n} · 이 설치에 없는 화면 ${notHere.length}${notHere.length ? `(${notHere.map((x) => x.title).join(', ')})` : ''}`);
+  console.log(`설치 구조: 프론트 ${screensDoc?.label ?? screensDoc?.ref ?? '?'}@${String(screensDoc?.head ?? '').slice(0, 8)} · 권한 자원 ${envRes.size} · 관리 권한 ${rights.size} · 바꾸는 통제 ${n} · 이 설치에 없는 화면 ${notHere.length}${notHere.length ? `(${notHere.map((x) => x.title).join(', ')})` : ''}`);
 }
 // 판정하지 못한 규칙(원본 미연결 항목을 본 규칙)은 열림 · 닫힘을 세지 않는다: 앞 판의 그 규칙 공백은 이번 판에 닫힌 것이 아니다
 const judged = R.judge(new W.World(c.objects, c.links));
@@ -601,7 +601,7 @@ const partial = Object.entries(raw.partial ?? {}).map(([k, v]) => ({ source: k, 
 const carried = Object.fromEntries(Object.entries(raw.carried ?? {}).filter(([k]) => bad.some(([b]) => b === k)));
 const unread = { failed: Object.fromEntries(bad), ...(Object.keys(carried).length ? { carried } : {}), quiet, ...(absent.length ? { absent } : {}), ...(partial.length ? { partial } : {}), rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread, ...(u.missing?.length ? { missing: u.missing } : {}) })) };
 // 설치 구조: 이 판이 읽은 프론트 판(가지 · 커밋, 어디서 정했는지)과 설치의 권한 자원 수, 이 설치에 없어 뺀 화면
-const structure = { front: screensDoc?.ref ?? null, head: screensDoc?.head ?? null, frontFrom: screensDoc?.refFrom ?? null, screens: screensDoc?.source ?? null, rights: envRes.size, notHere: notHere.map((x) => x.title),
+const structure = { front: screensDoc?.label ?? screensDoc?.ref ?? null, head: screensDoc?.head ?? null, frontFrom: screensDoc?.refFrom ?? null, screens: screensDoc?.source ?? null, rights: envRes.size, notHere: notHere.map((x) => x.title),
   kinds: raw.kinds ? { ref: raw.kinds.ref, head: raw.kinds.head, from: raw.kinds.refFrom ?? null, count: raw.kinds.kinds.length } : null };
 const snap = { readAt: raw.readAt, source: c.source, basis: c.basis, desc: c.desc, objects: c.objects, links: c.links, menus, structure, types: c.types ?? [], unread, ...(policy ? { policy } : {}), ...(consoleConf ? { console: consoleConf } : {}), changes };
 // 판이 같으면(통제 · 활동 기록 · 관리 화면 · 설치 구조 · 미연결 · 운영 정책이 모두 같으면) 공개 파일은 앞 판 그대로 둔다: 글자 하나 바뀌지 않아
