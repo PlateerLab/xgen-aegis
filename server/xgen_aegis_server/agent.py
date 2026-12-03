@@ -93,7 +93,7 @@ TOOLS = [
          "order": {"type": "string", "enum": ["desc", "asc"], "description": "정렬 방향: desc 큰 것부터(기본), asc 작은 것부터"},
          "limit": {"type": "integer"}}, "required": ["type"]}}},
     {"type": "function", "function": {"name": "list_gaps", "description": "통제 공백 목록. 심각도({SEV}) · 분류 · 항목으로 거른다.",
-     "parameters": {"type": "object", "properties": {"severity": {"type": "string"}, "category": {"type": "string"}, "item": {"type": "string", "description": "이 항목에 걸린 공백만(이름 또는 id). 제목에 이 말이 든 공백도 나온다"}, "query": {"type": "string", "description": "제목 · 조치에 든 낱말(띄어쓰기로 여럿)"}, "limit": {"type": "integer"}}}}},
+     "parameters": {"type": "object", "properties": {"severity": {"type": "string"}, "category": {"type": "string"}, "item": {"type": "string", "description": "이 항목에 걸린 공백만(이름 또는 id). 제목에 이 말이 든 공백도 나온다"}, "query": {"type": "string", "description": "제목 · 조치에 든 낱말(띄어쓰기로 여럿)"}, "rule": {"type": "string", "description": "판정 규칙 이름(search_graph 의 gap_rules). 그 규칙에 걸린 공백 전부"}, "limit": {"type": "integer"}}}}},
     {"type": "function", "function": {"name": "related", "description": "항목에서 연결을 따라가(최대 3다리) 특정 종류의 항목을 찾는다. 모르는 종류 이름이면 이어진 종류를 돌려준다. via 를 주면 그 이름의 연결만 따라간다(연결 이름은 그래프 표기 그대로).{VIA}",
      "parameters": {"type": "object", "properties": {"ref": {"type": "string"}, "type": {"type": "string"}, "hops": {"type": "integer"}, "via": {"type": "array", "items": {"type": "string"}}}, "required": ["ref"]}}},
     {"type": "function", "function": {"name": "propose_action", "description": "사람이 적용할 조치를 제안한다(직접 바꾸지 않음). op 는 get_item 의 actions[].op. values 는 그 조치의 입력 칸(actions[].fields) key → 값.",
@@ -216,7 +216,13 @@ class Session:
     def search_graph(self, query: str) -> Dict[str, Any]:
         ex = A.explore(self.idx, query)
         ids = A.cited(self.idx, ex)[:12]
-        return {"summary": A.plain_answer(self.idx, ex), "items": [self.brief(u, 4) for u in ids], "relations": ex.get("relations", [])[:12]}
+        out = {"summary": A.plain_answer(self.idx, ex), "items": [self.brief(u, 4) for u in ids], "relations": ex.get("relations", [])[:12]}
+        # 찾은 통제 공백의 판정 규칙과 그 규칙의 공백 수: 검색은 일부만 걸리므로 목록 · 전부를 물으면 list_gaps(rule=…) 로 그 규칙의 공백을 모두 가져온다
+        hit = {g.get("ruleTitle") for g in (self.idx.node[u].get("gap") for u in ids) if g and g.get("ruleTitle")}
+        if hit:
+            out["gap_rules"] = [{"rule": r, "gaps": sum(1 for g in self._gaps() if g.get("ruleTitle") == r)} for r in sorted(hit)]
+            out["next"] = "질문이 이 공백들의 목록 · 전부 · 몇 개를 물으면 gap_rules 의 rule 로 list_gaps 를 불러라(그래야 화면에 목록이 나온다. 검색 결과는 일부만 걸린다)."
+        return out
 
     def get_item(self, ref: str) -> Dict[str, Any]:
         u = self.resolve(ref)
@@ -330,7 +336,7 @@ class Session:
             return {"count": len(ids), "sorted_by": sort_by, "order": "asc" if asc else "desc", "items": items}
         return {"count": len(ids), "items": items}
 
-    def list_gaps(self, severity: str = "", category: str = "", item: str = "", limit: int = 15, query: str = "") -> Dict[str, Any]:
+    def list_gaps(self, severity: str = "", category: str = "", item: str = "", limit: int = 15, query: str = "", rule: str = "") -> Dict[str, Any]:
         gs = self._gaps()
         if severity:
             gs = [g for g in gs if g["severity"] == severity]
@@ -345,6 +351,10 @@ class Session:
         if query:
             words = [A._flat(w) for w in re.split(r"\s+", query) if len(A._flat(w)) >= 2]
             gs = [g for g in gs if all(w in A._flat(g["title"] + g.get("fix", "")) for w in words)]
+        # 규칙: 그 판정 규칙에 걸린 공백 전부(제목에 같은 낱말이 없어도 한 물음으로 묶인 공백. 「판단하지 못한 경우 통과하는 동작」)
+        if rule:
+            key = A._flat(rule)
+            gs = [g for g in gs if key and key in A._flat(g.get("ruleTitle", ""))]
         order = {x: i for i, x in enumerate(self.idx.severity_order)}
         gs.sort(key=lambda g: (order.get(g["severity"], 3), -len(g["affected"])))
         lim = max(1, min(int(limit or 15), 30))

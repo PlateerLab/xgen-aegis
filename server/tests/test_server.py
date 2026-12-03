@@ -131,6 +131,20 @@ def test_general_call_shows_graph_items_the_question_names():
     assert r["ok"] and name in [h["name"] for h in r["graph_hits"]]
 
 
+def test_gaps_of_one_rule_are_listed_together():
+    # 검색은 한 규칙의 공백 일부만 걸 수 있다: 걸린 공백의 규칙과 그 규칙의 공백 수를 알려 주고, list_gaps(rule) 가 그 규칙의 공백을 모두 돌려준다
+    i = idx()
+    s = G.Session(i, "")
+    gaps = s._gaps()
+    rule = next(g["ruleTitle"] for g in gaps if g.get("ruleTitle"))
+    same = {g["id"] for g in gaps if g.get("ruleTitle") == rule}
+    r = s.list_gaps(rule=rule, limit=30)
+    assert r["count"] == len(same) and {g["id"] for g in r["gaps"]} == same
+    title = next(g["title"] for g in gaps if g.get("ruleTitle") == rule)
+    found = s.search_graph(title)
+    assert {"rule": rule, "gaps": len(same)} in found.get("gap_rules", [])
+
+
 @pytest.fixture()
 def server(monkeypatch):
     monkeypatch.setenv("AEGIS_GRAPH", str(GRAPH))
