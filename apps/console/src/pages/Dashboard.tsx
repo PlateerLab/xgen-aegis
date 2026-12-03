@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { KIND_LABEL, SEVERITY_LABEL } from '../model/rules';
 import { roleLayer, rolesOf, type RoleLayer } from '../model/roleLayer';
 import { OT } from '../model/schema';
+import { VIEWPOINTS, viewpointOf } from '../model/viewpoint';
 import type { Obj } from '../model/world';
 import type { LiveSnapshot } from '../adapters/xgenAdmin';
 import type { Ontology } from '../useOntology';
@@ -11,18 +12,19 @@ import { ManageScreen, screenReqOf, type ScreenOpen, type ScreenReq } from '../u
 import { Panel } from '../ui/Panel';
 
 // 대시보드: 설치 한 벌을 숫자와 표로 본다(그래프가 첫 화면이 아닌 설치의 첫 화면, 설치 파일 console.home).
-// 역할을 고르면 그 역할의 층(보는 메뉴 · 바꾸는 통제 · 감독 범위의 사람과 에이전트 · 허용된 도구 · 모델 · 데이터)만 센다.
-// 같은 역할 고르기가 관제 그래프에서도 그 층만 드러낸다(onLens)
+// 역할(담당자, model/viewpoint.ts)을 고르면 그 담당자가 맡는 화면 · 항목 · 통제 공백만 센다(머리 줄의 보는 역할과 같은 고르기).
+// 「역할별 층」 표는 제품 역할(보는 메뉴 · 바꾸는 통제 · 감독 범위의 사람과 에이전트 · 허용된 도구 · 모델 · 데이터)이고, 행을 누르면 그 역할의 층을 아래에 펼친다(onLens 는 관제 그래프에서)
 // 오른쪽은 관제와 같은 대화(같은 대화 기록): 답의 결과 창 · 제안 적용 · 관리 화면 조작 · 결재 · 항목 상세 조작을 대시보드에서 한다
 
 interface Props {
   ont: Ontology;
   live: LiveSnapshot & { checkedAt?: string };
+  /** 보는 역할(담당자 관점 id) */
   role: string | null;
   onRole: (id: string | null) => void;
-  /** 관제 그래프에서 이 역할의 층을 본다 */
+  /** 관제 그래프에서 제품 역할 하나의 층을 본다 */
   onLens: (id: string) => void;
-  /** 대화 · 조치가 쓰는 판(역할로 보는 중이면 그 범위) */
+  /** 대화 · 조치 · 숫자가 쓰는 판(역할로 보는 중이면 그 범위) */
   view: Ontology;
   selected: string | null;
   onSelect: (id: string | null) => void;
@@ -61,7 +63,12 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
   const ask = (text: string) => setIntent({ id: Date.now(), text });
   const roles = useMemo(() => rolesOf(w), [w]);
   const layers = useMemo(() => roles.map((r) => roleLayer(w, r.id, findings)).filter((x): x is RoleLayer => !!x), [w, roles, findings]);
-  const cur = role ? layers.find((l) => l.role.id === role) ?? null : null;
+  const vp = viewpointOf(role);
+  // 「역할별 층」 표에서 펼친 제품 역할
+  const [roleRow, setRoleRow] = useState<string | null>(null);
+  const cur = roleRow ? layers.find((l) => l.role.id === roleRow) ?? null : null;
+  const sw = view.world;
+  const vpWaiting = sw.ofType('ApprovalRequest').filter((r) => r.props.status === 'pending').length;
   const people = w.ofType('Person');
   const agents = w.ofType('Agent');
   const deployed = agents.filter((a) => a.props.stage === 'deployed').length;
@@ -73,7 +80,7 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
   const partial = (unread?.partial ?? []).length;
   const maxChange = Math.max(1, ...layers.map((l) => l.canChange.length));
   const noRole = people.filter((p) => !w.out(p.id, 'hasRole').length && p.props.isSuperuser !== true).length;
-  const gaps = cur ? cur.gaps : findings;
+  const gaps = vp ? view.findings : findings;
 
   return (
     <div className="dash-wrap">
@@ -81,7 +88,7 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
     <div className="page dash">
       <div className="dash-head">
         <div>
-          <h2>{cur ? `역할 「${cur.role.title}」 의 층` : '설치 대시보드'}</h2>
+          <h2>{vp ? `${vp.label} 대시보드` : '설치 대시보드'}</h2>
           <div className="muted sm">
             판 {t(live.readAt)} · 확인 {t(live.checkedAt ?? live.readAt)}
             {live.structure?.front ? ` · 프론트 ${live.structure.front}` : ''}
@@ -89,21 +96,27 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
             {partial ? ` · 일부만 읽은 원본 ${partial}개` : ''}
           </div>
         </div>
-        {cur && <button className="btn" onClick={() => onLens(cur.role.id)}>관제 그래프에서 이 층 보기</button>}
       </div>
 
-      {layers.length > 0 && (
-        <div className="dash-roles" role="tablist" aria-label="역할로 보기">
-          <button type="button" role="tab" aria-selected={!cur} className={`chip-btn ${!cur ? 'on' : ''}`} onClick={() => onRole(null)}>전체</button>
-          {layers.map((l) => (
-            <button key={l.role.id} type="button" role="tab" aria-selected={cur?.role.id === l.role.id} className={`chip-btn ${cur?.role.id === l.role.id ? 'on' : ''}`} onClick={() => onRole(l.role.id)}>
-              {l.role.title} <span className="muted">{l.members.length}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="dash-roles" role="tablist" aria-label="역할로 보기">
+        <button type="button" role="tab" aria-selected={!vp} className={`chip-btn ${!vp ? 'on' : ''}`} onClick={() => onRole(null)}>전체</button>
+        {VIEWPOINTS.map((v) => (
+          <button key={v.id} type="button" role="tab" title={v.desc} aria-selected={vp?.id === v.id} className={`chip-btn ${vp?.id === v.id ? 'on' : ''}`} onClick={() => onRole(v.id)}>{v.label}</button>
+        ))}
+      </div>
+      {vp && <div className="muted sm">{vp.desc}</div>}
 
-      {!cur ? (
+      {vp ? (
+        <div className="tiles">
+          <div className="tile"><div className="tile-label">맡는 관리 화면</div><div className="tile-value">{n(view.data.menus.length)}</div></div>
+          <div className="tile"><div className="tile-label">다루는 항목</div><div className="tile-value">{n(sw.objects.length)}</div><div className="tile-sub">{byType(sw.objects).slice(0, 3).map((x) => `${x.label} ${n(x.count)}`).join(' · ')}</div></div>
+          <button className="tile tile-btn" title="대화에서 통제 공백과 조치를 봅니다" onClick={() => ask('통제 공백 전체')}>
+            <div className="tile-label">통제 공백</div><div className={`tile-value ${view.findings.length ? 'bad' : 'ok'}`}>{n(view.findings.length)}</div>
+            <div className="tile-sub">위험 높음 {n(view.findings.filter((f) => f.severity === 'high').length)}</div>
+          </button>
+          <button className="tile tile-btn" title="대화에서 결재 대기 건을 보고 결재합니다" onClick={() => ask('결재 대기')}><div className="tile-label">결재 대기</div><div className="tile-value">{n(vpWaiting)}<span className="tile-of">건</span></div></button>
+        </div>
+      ) : (
         <div className="tiles">
           <div className="tile"><div className="tile-label">사용자</div><div className="tile-value">{n(people.length)}</div><div className="tile-sub">역할 없음 {n(noRole)}</div></div>
           <div className="tile"><div className="tile-label">역할</div><div className="tile-value">{n(roles.length)}</div><div className="tile-sub">감독 관계 {n(w.links.filter((x) => x.type === 'supervises').length)}</div></div>
@@ -117,23 +130,11 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
           <div className="tile"><div className="tile-label">데이터 분류</div><div className="tile-value">{n(w.ofType('DataCategory').length)}</div></div>
           <div className="tile"><div className="tile-label">도구 묶음</div><div className="tile-value">{n(w.ofType('ToolBundle').length)}</div><div className="tile-sub">역할에 허용 {n(w.links.filter((x) => x.type === 'allows').length)}</div></div>
         </div>
-      ) : (
-        <div className="tiles">
-          <div className="tile"><div className="tile-label">구성원</div><div className="tile-value">{n(cur.members.length)}</div><div className="tile-sub">감독 범위 사람 {n(cur.scopePeople.length)}</div></div>
-          <div className="tile"><div className="tile-label">범위 안 에이전트</div><div className="tile-value">{n(cur.agents.length)}</div><div className="tile-sub">배포 {n(cur.agents.filter((a) => a.props.stage === 'deployed').length)}</div></div>
-          <div className="tile"><div className="tile-label">보는 관리 메뉴</div><div className="tile-value">{n(cur.menus.length)}</div><div className="tile-sub">조회 권한 {n(cur.rightsView.length)} · 변경 권한 {n(cur.rightsChange.length)}</div></div>
-          <div className="tile"><div className="tile-label">바꾸는 통제</div><div className="tile-value">{n(cur.canChange.length)}</div><div className="tile-sub">보기만 {n(cur.viewOnly.length)}</div></div>
-          <button className="tile tile-btn" title="대화에서 범위 안 통제 공백과 조치를 봅니다" onClick={() => ask('통제 공백 전체')}>
-            <div className="tile-label">범위 안 통제 공백</div><div className={`tile-value ${cur.gaps.length ? 'bad' : 'ok'}`}>{n(cur.gaps.length)}</div>
-            <div className="tile-sub">위험 높음 {n(cur.gaps.filter((f) => f.severity === 'high').length)}</div>
-          </button>
-          <div className="tile"><div className="tile-label">허용된 도구 묶음</div><div className="tile-value">{n(cur.bundles.length)}</div><div className="tile-sub">모델 {n(cur.models.length)} · 데이터 분류 {n(cur.dataCategories.length)}</div></div>
-        </div>
       )}
 
-      {layers.length > 0 && (
+      {!vp && layers.length > 0 && (
         <section className="card">
-          <div className="card-head"><h3>역할별 층</h3><span className="muted sm">행을 누르면 그 역할로 봅니다</span></div>
+          <div className="card-head"><h3>제품 역할별 층</h3><span className="muted sm">행을 누르면 그 역할의 층을 아래에 펼칩니다</span></div>
           <div className="dash-scroll">
           <table className="table dash-layers">
             <thead>
@@ -144,7 +145,7 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
             </thead>
             <tbody>
               {layers.map((l) => (
-                <tr key={l.role.id} className={`clickable ${cur?.role.id === l.role.id ? 'sel' : ''}`} onClick={() => onRole(l.role.id)}>
+                <tr key={l.role.id} className={`clickable ${cur?.role.id === l.role.id ? 'sel' : ''}`} onClick={() => setRoleRow(cur?.role.id === l.role.id ? null : l.role.id)}>
                   <td><b>{l.role.title}</b></td>
                   <td>{n(l.members.length)}</td>
                   <td>{l.supervises.map((r) => r.title).join(', ') || <span className="muted">없음</span>}</td>
@@ -173,12 +174,12 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
         </section>
       )}
 
-      {cur && (
+      {!vp && cur && (
         <div className="dash-grid">
           <section className="card">
-            <div className="card-head"><h3>감독 관계</h3></div>
-            <div className="dash-kv"><span className="muted">이 역할이 감독</span>{cur.supervises.map((r) => <button key={r.id} className="chip-btn" onClick={() => onRole(r.id)}>{r.title}</button>)}{!cur.supervises.length && <span className="muted">없음</span>}</div>
-            <div className="dash-kv"><span className="muted">이 역할을 감독</span>{cur.supervisedBy.map((r) => <button key={r.id} className="chip-btn" onClick={() => onRole(r.id)}>{r.title}</button>)}{!cur.supervisedBy.length && <span className="muted">없음</span>}</div>
+            <div className="card-head"><h3>「{cur.role.title}」 감독 관계</h3><button className="btn-text" onClick={() => onLens(cur.role.id)}>관제 그래프에서 이 층 보기</button></div>
+            <div className="dash-kv"><span className="muted">이 역할이 감독</span>{cur.supervises.map((r) => <button key={r.id} className="chip-btn" onClick={() => setRoleRow(r.id)}>{r.title}</button>)}{!cur.supervises.length && <span className="muted">없음</span>}</div>
+            <div className="dash-kv"><span className="muted">이 역할을 감독</span>{cur.supervisedBy.map((r) => <button key={r.id} className="chip-btn" onClick={() => setRoleRow(r.id)}>{r.title}</button>)}{!cur.supervisedBy.length && <span className="muted">없음</span>}</div>
             <div className="card-head dash-sub"><h3>보는 관리 메뉴 {n(cur.menus.length)}</h3></div>
             <ul className="dash-list">{cur.menus.map((m) => <li key={m}>{m}</li>)}</ul>
           </section>
@@ -203,8 +204,8 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
 
       <section className="card">
         <div className="card-head">
-          <h3>{cur ? `범위 안 통제 공백 ${n(gaps.length)}` : '주요 통제 공백'}</h3>
-          <button className="btn-text" onClick={() => (cur ? onLens(cur.role.id) : onGo('map', 'all'))}>관제 그래프에서 보기</button>
+          <h3>{vp ? `맡는 통제 공백 ${n(gaps.length)}` : '주요 통제 공백'}</h3>
+          <button className="btn-text" onClick={() => onGo('map', 'all')}>관제 그래프에서 보기</button>
         </div>
         <table className="table ov-findings">
           <thead><tr><th>심각도</th><th>통제 공백</th><th>조치 구분</th></tr></thead>
@@ -219,10 +220,10 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
           </tbody>
         </table>
         {gaps.length > 12 && <div className="muted sm ov-more">외 {n(gaps.length - 12)}건</div>}
-        {!cur && unjudged.length > 0 && <div className="muted sm ov-more">이번 판에 판정하지 않은 규칙 {n(unjudged.length)}개(개요 화면에 까닭)</div>}
+        {!vp && unjudged.length > 0 &&<div className="muted sm ov-more">이번 판에 판정하지 않은 규칙 {n(unjudged.length)}개(개요 화면에 까닭)</div>}
       </section>
 
-      {!cur && live.changes?.length > 0 && (
+      {!vp && live.changes?.length > 0 && (
         <section className="card">
           <div className="card-head"><h3>최근 변경</h3></div>
           <table className="table">

@@ -3,7 +3,8 @@ import type { Category } from './model/rules';
 import { staleOf } from './model/manage';
 import { DataPage } from './pages/DataPage';
 import { Dashboard } from './pages/Dashboard';
-import { roleLayer, rolesOf } from './model/roleLayer';
+import { roleLayer } from './model/roleLayer';
+import { VIEWPOINTS } from './model/viewpoint';
 import { DeskPage } from './pages/DeskPage';
 import { GenyFlowPage } from './pages/GenyFlowPage';
 import { InfraPage } from './pages/InfraPage';
@@ -80,7 +81,7 @@ function AppInner() {
   const initMap = init.p === 'map';
   const [page, setPage] = useState<Page>(init.p);
   const HOME = homePage();
-  // 보는 역할: 머리 줄 · 대시보드에서 고른 역할. 고르면 메뉴 · 관제 그래프 · 요소 · 대화가 그 역할에게 보이는 범위로 바뀐다(대시보드는 설치 전체에서 그 역할의 층을 보인다)
+  // 보는 역할: 머리 줄 · 대시보드에서 고른 담당자(model/viewpoint.ts). 고르면 메뉴 · 관제 그래프 · 요소 · 대화가 그 담당자가 맡는 범위로 바뀐다
   const [roleLens, setRoleLens] = useState<string | null>(null);
   const [lensReq, setLensReq] = useState<{ id: number; label: string; ids: string[]; text: string } | null>(null);
   const [applied, setApplied] = useState<Applied | null>(null);
@@ -174,9 +175,6 @@ function AppInner() {
   useEffect(() => { if (!liveNote) return; const t = window.setTimeout(() => setLiveNote(null), 8000); return () => window.clearTimeout(t); }, [liveNote]);
 
   const ont = useOntology(applied, liveVersion, mg.changes);
-  const roles = useMemo(() => rolesOf(ont.world), [ont.world]);
-  // 고른 역할이 새 데이터에서 사라지면 전체로 돌아간다
-  useEffect(() => { if (roleLens && !ont.world.has(roleLens)) setRoleLens(null); }, [roleLens, ont.world]);
   const view = useMemo(() => scopeOntology(ont, roleLens), [ont, roleLens]);
   const data = view.data;
   // 분류 › 화면 메뉴 트리(제품 메뉴 순서 그대로)와 이 도구 자리
@@ -333,16 +331,14 @@ function AppInner() {
             ? <div className="live-toast mg-notice" data-mg="notice" role="status" title={toast} onClick={mg.clearNotice}>{toast}</div>
             : liveNote && <button type="button" className="live-toast" role="status" title={`${liveNote} · 변경 이력 보기`} onClick={() => { setLiveOpen(true); setChangesOpen(false); setLiveNote(null); }}>{liveNote}</button>}
           <div className="top-right mg-top">
-            {roles.length > 0 && (
-              <label className={`role-view ${roleLens ? 'on' : ''}`} title="역할을 고르면 메뉴 · 관제 그래프 · 요소 · 대화가 그 역할에게 보이는 범위로 바뀝니다(그 역할의 메뉴, 감독 범위 사람과 그 사람들의 에이전트, 범위 안 통제 공백)">
-                <span>보는 역할</span>
-                <select value={roleLens ?? ''} onChange={(e) => { setRoleLens(e.target.value || null); setSelected(null); setMenuFocus(null); }}>
-                  <option value="">전체</option>
-                  {roles.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
-                </select>
-                {view.scope && <span className="role-view-n">{view.world.objects.length.toLocaleString()}개 · 공백 {view.findings.length}</span>}
-              </label>
-            )}
+            <label className={`role-view ${roleLens ? 'on' : ''}`} title="역할을 고르면 메뉴 · 관제 그래프 · 요소 · 대화가 그 담당자가 맡는 범위로 바뀝니다(맡는 관리설정 화면, 다루는 항목, 그 항목에 걸린 통제 공백)">
+              <span>보는 역할</span>
+              <select value={roleLens ?? ''} onChange={(e) => { setRoleLens(e.target.value || null); setSelected(null); setMenuFocus(null); }}>
+                <option value="">전체</option>
+                {VIEWPOINTS.map((v) => <option key={v.id} value={v.id} title={v.desc}>{v.label}</option>)}
+              </select>
+              {view.scope && <span className="role-view-n">{view.world.objects.length.toLocaleString()}개 · 공백 {view.findings.length}</span>}
+            </label>
             <HelpButton page={page} />
             {applied ? (
               <span className="state-chip applied">
@@ -377,7 +373,8 @@ function AppInner() {
               onLens={(id) => {
                 const l = roleLayer(ont.world, id, ont.findings);
                 if (!l) return;
-                setRoleLens(id);
+                // 제품 역할의 층은 설치 전체 그래프에서 본다
+                setRoleLens(null);
                 setLensReq({ id: Date.now(), label: `역할 「${l.role.title}」 의 층`, ids: [...l.ids], text: `역할 「${l.role.title}」 의 층은 구성원 ${l.members.length}명, 범위 에이전트 ${l.agents.length}개, 바꾸는 통제 ${l.canChange.length}개, 보기만 ${l.viewOnly.length}개, 범위 안 통제 공백 ${l.gaps.length}건입니다.` });
                 setSelected(null);
                 setMapView('universe');

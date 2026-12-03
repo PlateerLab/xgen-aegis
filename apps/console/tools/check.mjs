@@ -603,27 +603,32 @@ engine('항목 상태를 물으면 지금 값으로 답함', () => {
   const a = SE.ask(w, o.findings, `${set.title} 지금 어떤 상태야?`);
   return [!!a && a.nodes?.[0] === set.id && /지금 「/.test(a.text), a ? a.text : '답 없음'];
 });
-const RL = await server.ssrLoadModule('/src/model/roleLayer.ts');
-engine('역할로 보기: 범위 안 항목 · 그 역할 메뉴 · 설치 전체 판정의 공백만', () => {
-  // 역할마다 자른 온톨로지가 범위 밖 항목 · 끊긴 연결 · 범위 밖 대상을 가리키는 공백 · 다시 판정한 공백 · 그 역할 밖 메뉴를 갖지 않는다(설치 판 · 예시 판 모두)
+const VP = await server.ssrLoadModule('/src/model/viewpoint.ts');
+engine('역할(담당자)로 보기: 범위 안 항목 · 맡는 관리설정 화면 · 설치 전체 판정의 공백만', () => {
+  // 담당자마다 자른 온톨로지가 범위 밖 항목 · 끊긴 연결 · 범위 밖 대상을 가리키는 공백 · 다시 판정한 공백 · 맡지 않는 화면 · 사용자 화면을 갖지 않는다(설치 판 · 예시 판 모두)
+  // 그리고 통제 공백은 하나도 빠짐없이 어느 담당자에게든 든다(전체에서만 보이는 공백이 없다)
   const bad = [];
-  let roles = 0;
-  for (const d of [SETS.live, SETS.geny, SETS.bank]) {
+  let n = 0;
+  for (const [name, d] of Object.entries(SETS)) {
     const o = m.buildOntology(d, null);
     const full = new Set(o.findings.map((f) => f.id));
-    for (const r of RL.rolesOf(o.world)) {
-      roles++;
-      const v = m.scopeOntology(o, r.id);
-      const l = RL.roleLayer(o.world, r.id, o.findings);
+    const seen = new Set();
+    for (const p of VP.VIEWPOINTS) {
+      n++;
+      const v = m.scopeOntology(o, p.id);
+      v.findings.forEach((f) => seen.add(f.id));
       const ids = new Set(v.scope?.ids ?? []);
       const w = v.world;
-      if (!w.has(r.id) || w.objects.some((x) => !ids.has(x.id))) bad.push(`${r.title}: 범위 밖 항목`);
-      if (w.links.some((x) => !w.has(x.from) || !w.has(x.to))) bad.push(`${r.title}: 끊긴 연결`);
-      if (v.findings.some((f) => !full.has(f.id) || (f.anchor && !w.has(f.anchor)) || f.affected.some((a) => !w.has(a)))) bad.push(`${r.title}: 공백이 범위 밖을 가리킴`);
-      if (v.data.menus.some((x) => !l.menus.includes(x.menu))) bad.push(`${r.title}: 역할 밖 메뉴`);
+      const menus = new Set(VP.viewpointMenus(p, o.data.menus).map((x) => x.menu));
+      if (v.scope?.view !== p.id || w.objects.some((x) => !ids.has(x.id))) bad.push(`${p.label}: 범위 밖 항목`);
+      if (w.links.some((x) => !w.has(x.from) || !w.has(x.to))) bad.push(`${p.label}: 끊긴 연결`);
+      if (v.findings.some((f) => !full.has(f.id) || (f.anchor && !w.has(f.anchor)) || f.affected.some((a) => !w.has(a)))) bad.push(`${p.label}: 공백이 범위 밖을 가리킴`);
+      if (v.data.menus.some((x) => !menus.has(x.menu) || x.scope === 'main')) bad.push(`${p.label}: 맡지 않는 화면`);
     }
+    const miss = o.findings.filter((f) => !seen.has(f.id));
+    if (miss.length) bad.push(`${name}: 어느 담당자에도 없는 공백 ${miss.length}(${miss[0].title})`);
   }
-  return [roles > 0 && bad.length === 0, `역할 ${roles}개${bad.length ? ` · ${bad.slice(0, 3).join(' | ')}` : ''}`];
+  return [n > 0 && bad.length === 0, `담당자 ${VP.VIEWPOINTS.length} × 판 3${bad.length ? ` · ${bad.slice(0, 3).join(' | ')}` : ''}`];
 });
 console.log(`엔진 시험 ${enginePassed}/${engineTotal}${engineSkipped ? ` · 건너뜀 ${engineSkipped}(화면 계약이 없거나 그 종류의 조작이 없는 판: 그 기능이 있는 설치 데이터로 돌리면 함께 돈다, AEGIS_HOME=<설치 폴더>)` : ''}`);
 await server.close();

@@ -73,13 +73,16 @@ fact evidence, rules not judged, and what to change for each gap. Python depende
 - **Roles as layers** (`src/model/roleLayer.ts`): for one role, the admin menus its view and change permissions open, the
   controls those permissions change or only show, the people in its supervision scope (its members and the roles it
   supervises, one level, as the product computes it), their agents and the agents shared with the role, and the tool
-  bundles, models, data categories and token policies granted to it. The dashboard lists every role's layer and the graph
-  can show one layer.
-- **View as one role**: the header's role picker scopes the whole console (menus, graph, element pages, chat) to what that
-  role sees: its layer, the items of its menus (an item with a known screen only for roles with that menu, settings only
-  through their screen or a setting in scope, items that belong to one person or agent only when that owner is in scope),
-  what its agents use, and the gaps on those items as judged on the whole install. The chat sends that scope and the
-  search server answers from those items only.
+  bundles, models, data categories and token policies granted to it. The dashboard lists every product role's layer (a row
+  opens it) and the graph can show one layer.
+- **View as one owner** (`src/model/viewpoint.ts`): the header's role picker and the dashboard chips choose one of four
+  owners, or everything: system developer, platform developer, governance officer, information security officer. Each owns
+  a set of the product's admin screens (by the screen's view name in the product code, so the same on every install) and a
+  set of item types. Catalog settings go to the system developer, other settings follow the screen that changes them (or
+  the platform developer for code behaviours without a screen), and any setting also joins the owner of what it configures.
+  The pick scopes the whole console (left tabs, graph, element pages, dashboard, chat) to those items and the gaps whose
+  fix point is among them, as judged on the whole install; every gap belongs to at least one owner. The chat sends that
+  scope and the search server answers from those items only.
 - **Dashboard with the chat**: the dashboard has the console chat on its right, the same conversation as on the graph, with
   the same actions: the result window, proposals to apply, management screens and their operations, approvals and the item
   detail. Gap and approval tiles ask the chat.
