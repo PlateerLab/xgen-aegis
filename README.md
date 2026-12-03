@@ -230,7 +230,9 @@ The LLM is grounded before it starts: OmniFuse links the names in the question t
 passed with their real attributes and example values, so filters use the right spelling. Each action comes with its input kind
 and the item's current value: a proposal carries the value to give, one that equals the current value is not made, and a
 follow-up that only changes the value replaces the last proposal. A sentence that claims a proposal the model did not make is
-dropped from the answer. `POST /ask` answers with `answer`, `found`, `items`, `list`, `proposals` (`askServer` in
+dropped from the answer. A question that is not about the graph (what a term means, a greeting, how to use the console) is
+answered in plain words when the request sends `general: true`: the model marks it with the `answer_general` tool, skips the
+graph tools, and the reply carries `general: true` with no items, so the console shows only the text. `POST /ask` answers with `answer`, `found`, `items`, `list`, `proposals` (`askServer` in
 `@xgen-aegis/core` turns it into the graph-only answer's shape); `POST /search` is OmniFuse alone. The graph file is re-indexed when it
 changes. Questions are rate limited per IP and per day and are not logged. If the server is unreachable the chat answers from
 the graph.

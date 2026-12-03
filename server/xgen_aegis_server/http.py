@@ -9,7 +9,8 @@
 다른 설치도 같은 서버를 쓸 수 있다(AEGIS_SITES). 그 설치 사이트는 자기 주소에서 요청을 받아 사이트 이름 · 열쇠를 붙여 넘기고,
 서버는 열쇠가 맞을 때만 그 설치의 그래프로 답한다(로그인을 건 사이트의 그래프가 열린 서버 주소로 새지 않게).
 공개 사이트에서 부르므로 허용 출처 · 질문 길이 · 요청 수를 제한한다. 읽기 전용이며 아무것도 쓰지 않는다.
-    POST /ask      {"q", "selected"?, "history"?, "local"?, "local_ids"?, "scope"?} → GPT 도구 호출 답(aegis_agent) · 근거 항목 · 조치 제안
+    POST /ask      {"q", "selected"?, "history"?, "local"?, "local_ids"?, "scope"?, "general"?} → GPT 도구 호출 답(aegis_agent) · 근거 항목 · 조치 제안.
+                   general: 일반 질문(개념 · 인사 · 쓰는 법)을 글로만 받을 수 있다는 화면 표시. 그렇게 답하면 {"general": true}
     scope(항목 id 목록)가 있으면 그 범위 안 항목 · 공백만으로 찾고 답한다(콘솔에서 역할로 볼 때). /search 도 같다
 GPT 키는 AEGIS_LLM_KEY(없으면 대화만 꺼지고 검색은 된다). GPT 질문은 IP 당 분당 · 하루 전체 상한을 따로 둔다(비용 상한).
 """
@@ -107,15 +108,16 @@ def ask(body: dict, graph: str = "") -> dict:
     scope = scope_of(body)
     hist = [h for h in (body.get("history") or []) if isinstance(h, dict)][-6:]
     local_ids = [str(x) for x in (body.get("local_ids") or [])][:60]
-    key = (graph, hash(tuple(sorted(scope))) if scope else 0, idx.read_at, " ".join(str(body["q"]).split()), body.get("selected"), body.get("local") or "", tuple(local_ids)) if not hist else None
+    key = (graph, hash(tuple(sorted(scope))) if scope else 0, idx.read_at, " ".join(str(body["q"]).split()), body.get("selected"), body.get("local") or "", tuple(local_ids), bool(body.get("general"))) if not hist else None
     if key in _ANSWERS:
         _ANSWERS.move_to_end(key)
         note(f"ask 같은 답 다시 씀 · {str(body['q'])[:30]}")
         return {**_ANSWERS[key], "took": 0}
-    r = G.ask(idx, str(body["q"]), selected=body.get("selected"), history=hist, local=body.get("local") or None, local_ids=local_ids)
+    r = G.ask(idx, str(body["q"]), selected=body.get("selected"), history=hist, local=body.get("local") or None, local_ids=local_ids, general=bool(body.get("general")))
     items = [A.item(idx, u) for u in r["ids"]]
     out = {"engine": "gpt", "model": r["model"], "readAt": idx.read_at, "answer": r["answer"], "found": r["found"], "items": items, "focus": focus_of(idx, items),
-           "named": r["named"], "list": [A.item(idx, u, (r.get("sort") or {}).get("attr", "")) for u in r["list"]], "proposals": r["proposals"], "tools": r["tools"], "took": r["took"]}
+           "named": r["named"], "list": [A.item(idx, u, (r.get("sort") or {}).get("attr", "")) for u in r["list"]], "proposals": r["proposals"], "tools": r["tools"], "took": r["took"],
+           **({"general": True} if r.get("general") else {})}
     note(f"ask {r['took']}ms · 도구 {len(r['tools'])} · 제안 {len(r['proposals'])}{' · 시간 상한' if r.get('late') else ''} · {str(body['q'])[:30]}")
     # 시간 상한으로 줄인 답은 다시 쓰지 않는다(다음에 같은 질문이면 다시 묻는다)
     if key is not None and out["answer"] and not r.get("late"):

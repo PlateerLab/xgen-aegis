@@ -73,6 +73,13 @@ SYSTEM = """너는 {WHO}AI 거버넌스 관제 도우미다. Aegis 그래프({GR
 - 화면 규칙 계산 결과에 항목 이름이 주어지면 그것이 답 목록이다(화면이 목록을 보여 준다). 이름을 못 찾았다고 말하지 않는다.
 - 질문이 모호하면 가장 그럴듯한 뜻으로 찾고, 어떻게 해석했는지 한마디 덧붙인다."""
 
+# 일반 질문(이 설치의 그래프를 묻지 않는 개념 · 용어의 뜻 · 인사 · 쓰는 법)은 그래프를 찾지 않고 바로 답한다. 일반 질문인지는 모델이 정해 answer_general 로 알린다.
+# 화면이 그 답을 목록 · 찾은 항목 없이 글로만 보일 수 있다고 알린 요청(general)에만 준다
+GENERAL_RULE = """
+- 질문이 이 설치의 그래프(항목 · 연결 · 수 · 상태 · 통제 공백 · 조치)를 묻는 것이 아니라 일반 질문(개념 · 용어의 뜻 · 인사 · 이 관제 쓰는 법)이면 answer_general 을 먼저 부르고, 다른 도구 없이 일반 지식으로 짧게 답한다. 그래프에서 찾았다 · 못 찾았다, 어떻게 해석했다는 말은 쓰지 않고 이 설치의 항목 · 통제 공백을 끌어와 덧붙이지 않는다. 질문이 이 설치의 항목 · 수 · 상태를 함께 물으면 일반 질문이 아니다."""
+GENERAL_TOOL = {"type": "function", "function": {"name": "answer_general", "description": "질문이 이 설치의 그래프를 묻지 않는 일반 질문(개념 · 용어의 뜻 · 인사 · 이 관제 쓰는 법)일 때 먼저 부른다. 부른 뒤에는 그래프를 찾지 않고 일반 지식으로 바로 답한다.",
+                                                 "parameters": {"type": "object", "properties": {}}}}
+
 TOOLS = [
     {"type": "function", "function": {"name": "search_graph", "description": "omnifuse 로 Aegis 그래프 전체에서 질문과 관련된 항목 · 통제 공백 · 관계를 찾는다. 자유 질문 · 키워드에 쓴다.",
      "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}},
@@ -134,6 +141,9 @@ class Session:
         # 정렬해서 낸 목록 → (정렬 속성, 방향). 답 목록이 이 목록이면 답과 목록 줄에 그 기준 · 값을 보인다
         self.sorted_lists: Dict[tuple, tuple] = {}
         self.used: List[Dict[str, Any]] = []
+        # 일반 질문 도구를 준 요청인가(general_ok), 모델이 일반 질문이라고 알렸는가(general)
+        self.general_ok = False
+        self.general = False
         self.type_by_label = {}
         for w, ts in idx.class_words:
             self.type_by_label.setdefault(w, list(ts))
@@ -476,9 +486,15 @@ class Session:
                     "retry": "이 칸 이름은 그 조치에 없어 값이 빠졌습니다. fields 의 key 로 같은 대상 · op 에 다시 propose_action 하세요."}
         return {"ok": True}
 
+    def answer_general(self, **_: Any) -> Dict[str, Any]:
+        self.general = True
+        # 뜻과 함께 이 설치의 수 · 상태도 묻는 질문(「통제 공백이 뭐고 지금 몇 개야?」)은 그 부분을 도구로 찾게 한다(그러면 일반 답이 아니다)
+        return {"ok": True, "next": "질문에 이 설치의 항목 · 수 · 상태 · 통제 공백을 묻는 부분이 있으면 그 부분은 그래프 도구로 찾아 함께 답하라. 없으면 그래프를 찾지 말고 일반 지식으로 바로 짧게 답하라."}
+
     def call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         self.used.append({"name": name, "args": args})
-        fn = getattr(self, name, None) if name in {t["function"]["name"] for t in TOOLS} else None
+        names = {t["function"]["name"] for t in TOOLS} | ({"answer_general"} if self.general_ok else set())
+        fn = getattr(self, name, None) if name in names else None
         if not fn:
             return {"error": f"모르는 도구 {name}"}
         try:
@@ -628,14 +644,16 @@ def vocab(idx: A.AegisIndex) -> Dict[str, str]:
 
 
 def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, history: Optional[List[Dict[str, str]]] = None,
-        local: Optional[str] = None, local_ids: Optional[List[str]] = None) -> Dict[str, Any]:
+        local: Optional[str] = None, local_ids: Optional[List[str]] = None, general: bool = False) -> Dict[str, Any]:
     """도구 호출 루프. 실패하면 예외를 그대로 올린다(호출부가 omnifuse 답으로 내려간다).
-    시간 상한(BUDGET_S)을 넘기면 더 묻지 않고 그때까지 본 것(도구 목록 · 제안)으로 답한다."""
+    시간 상한(BUDGET_S)을 넘기면 더 묻지 않고 그때까지 본 것(도구 목록 · 제안)으로 답한다.
+    general 이면 일반 질문 도구를 준다: 모델이 일반 질문이라고 알리고 그래프 도구 없이 답하면 항목 · 목록 없이 글로만 돌려준다(general: True)."""
     t0 = time.perf_counter()
     deadline = t0 + BUDGET_S
     left = lambda: deadline - time.perf_counter()  # noqa: E731
     late = False
     s = Session(idx, question)
+    s.general_ok = general
     # 앞 대화에 아직 처리하지 않은 제안이 있으면 값만 이어 말해도 다시 제안할 수 있다
     open_props = [p for h in (history or [])[-2:] if h.get("role") == "assistant" for p in (h.get("proposals") or []) if isinstance(p, dict) and not p.get("done")]
     s.followup = bool(open_props)
@@ -732,7 +750,7 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
                 s.touched.append(u)
     # 조치 구분 · 심각도 표기는 그래프(사이트 규칙 모듈)의 표기를 쓴다
     kl, sev = idx.kind_label, " · ".join(idx.severity_order)
-    system = SYSTEM.replace("{PRODUCT}", kl["product"]).replace("{OPS}", kl["ops"])
+    system = (SYSTEM + (GENERAL_RULE if general else "")).replace("{PRODUCT}", kl["product"]).replace("{OPS}", kl["ops"])
     # 종류 · 속성 · 연결 이름은 그래프에서(vocab)
     names = vocab(idx)
     for k, x in names.items():
@@ -740,7 +758,7 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
     tools_text = json.dumps(TOOLS, ensure_ascii=False).replace("{SEV}", sev)
     for k, x in names.items():
         tools_text = tools_text.replace("{" + k + "}", json.dumps(x, ensure_ascii=False)[1:-1])
-    tool_defs = json.loads(tools_text)
+    tool_defs = json.loads(tools_text) + ([GENERAL_TOOL] if general else [])
     messages: List[Dict[str, Any]] = [{"role": "system", "content": system}]
     for h in (history or [])[-6:]:
         if h.get("role") in ("user", "assistant") and h.get("text"):
@@ -774,7 +792,8 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
                 messages.append({"role": "assistant", "content": answer})
                 messages.append({"role": "user", "content": "확정 계산에 없는 수를 말했다. 확정 계산은 화면이 그대로 보여 주니, 덧붙일 수는 도구로 확인한 것만 말하라." if extra
                                  else "도구로 확인한 결과로 다시 답하라. 조건에 맞는 항목은 find_items 로 찾아 이름을 들어 말한다." if kinds
-                                 else "도구로 그래프를 찾아 확인한 결과로 다시 답하라. 질문의 말로 search_graph 를 부르고, 나온 항목 · 통제 공백을 열어 본다."})
+                                 else "도구로 그래프를 찾아 확인한 결과로 다시 답하라. 질문의 말로 search_graph 를 부르고, 나온 항목 · 통제 공백을 열어 본다."
+                                 + (" 이 설치의 그래프를 묻지 않는 일반 질문이면 answer_general 을 부르고 앞의 답을 그대로 다시 써라." if general and not extra else "")})
                 answer = ""
                 continue
             done = True
@@ -795,6 +814,10 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
         except Late:
             # 시간 안에 마무리 답을 못 받았다: 제안 · 목록은 그대로 돌려주고 문장은 비운다(화면이 확정 계산 · 목록으로 보인다)
             late = True
+    # 일반 질문으로 답했으면(그래프 도구 없이) 글만 돌려준다: 찾은 항목 · 목록 · 강조를 붙이지 않는다
+    if s.general and answer and all(u["name"] == "answer_general" for u in s.used):
+        return {"answer": answer, "general": True, "found": [], "ids": [], "named": [], "list": [], "proposals": [], "tools": [u["name"] for u in s.used],
+                "model": LLM_MODEL, "late": late, "took": round((time.perf_counter() - t0) * 1000)}
     # 할 일을 말로만 권하고(「… 빼야 합니다」 · 「… 켜면 됩니다」) 조치를 내지 않았으면, 그 일을 하는 조치가 있는지 한 번 더 보게 한다.
     # 맞는 조치가 있으면 제안하고, 없으면 같은 답을 그대로 쓴다(판단은 모델이 한다)
     if answer and not s.proposals and not asked_change and not late and re.search(r"(야|면)\s*(합니다|됩니다)", answer) and left() > POLISH_S:

@@ -102,6 +102,25 @@ def test_ask_runs_the_tools_and_returns_found_items_and_proposals(monkeypatch):
     assert agent["id"] in r["ids"]
 
 
+def test_general_question_is_answered_in_words_without_graph_items(monkeypatch):
+    i = idx()
+    seen = []
+    scripted(monkeypatch, [[("answer_general", {})], "온톨로지는 대상과 그 관계를 정해 둔 지식 구조입니다."])
+    chat = G._chat
+    monkeypatch.setattr(G, "_chat", lambda messages, tools, deadline=None: (seen.append([t["function"]["name"] for t in tools or []]), chat(messages, tools, deadline))[1])
+    r = G.ask(i, "온톨로지가 뭐야?", general=True)
+    assert r["general"] and r["answer"].startswith("온톨로지는")
+    assert r["found"] == [] and r["ids"] == [] and r["list"] == [] and r["tools"] == ["answer_general"]
+    assert "answer_general" in seen[0]
+    # 화면이 글로만 받을 수 있다고 알리지 않은 요청에는 그 도구를 주지 않는다(옛 화면은 지금처럼 그래프를 찾아 답한다)
+    seen.clear()
+    scripted(monkeypatch, [[("search_graph", {"query": "온톨로지"})], "그래프에서 찾은 답"])
+    chat = G._chat
+    monkeypatch.setattr(G, "_chat", lambda messages, tools, deadline=None: (seen.append([t["function"]["name"] for t in tools or []]), chat(messages, tools, deadline))[1])
+    r = G.ask(i, "온톨로지가 뭐야?")
+    assert not r.get("general") and all("answer_general" not in x for x in seen)
+
+
 @pytest.fixture()
 def server(monkeypatch):
     monkeypatch.setenv("AEGIS_GRAPH", str(GRAPH))

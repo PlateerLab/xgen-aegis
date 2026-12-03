@@ -9,6 +9,13 @@
 .msg.bot.reshow { cursor: pointer; }
 .msg.bot.reshow:hover { border-left-color: #bac8ff; }
 .chat-text { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--gray-800); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+/* 답을 기다리는 동안: 점 세 개가 차례로 떠오른다 */
+.chat-typing { display: inline-flex; align-items: center; gap: 4px; height: 21px; }
+.chat-typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--gray-500); animation: chat-typing 1.2s ease-in-out infinite; }
+.chat-typing span:nth-child(2) { animation-delay: 0.15s; }
+.chat-typing span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes chat-typing { 0%, 60%, 100% { opacity: 0.3; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .chat-typing span { animation: none; opacity: 0.6; } }
 .chat-list { list-style: none; margin: 6px 0 0; padding: 0; }
 .chat-row { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 5px 6px; margin-left: -6px; border: 0; border-radius: 6px; background: none; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
 .chat-row:hover:not(:disabled), .chat-row.on { background: #eef2ff; }
@@ -156,6 +163,7 @@ a.ms-route { color: #3b5bdb; }
 .chat-card-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #7d9cff; margin-right: 8px; vertical-align: middle; }
 .chat-card .chat-log { flex: 1 1 auto; padding: 12px 14px 10px; }
 .chat-card .chat-text { color: #e6e9f2; }
+.chat-card .chat-typing span { background: #9aa4bd; }
 .chat-card .msg.me { background: rgba(255, 255, 255, 0.08); }
 .chat-card .msg.me .chat-text { color: #c9d1e6; }
 .chat-card .msg.bot.active { border-left-color: #7d9cff; }

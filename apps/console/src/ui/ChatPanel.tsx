@@ -29,7 +29,7 @@ export interface ChatFocus { nodes: Set<string>; links: Set<string> | null; /** 
 
 interface Msg {
   id: number; who: 'me' | 'bot'; text: string; answer?: Answer; links?: string[]; examples?: string[]; ops?: { target: string; ids: string[]; auto?: string };
-  /** 답을 찾는 중 */
+  /** 답을 기다리는 중(점 세 개) */
   pending?: boolean;
   /** 화면 규칙으로 답했을 때 omnifuse 가 함께 찾은 근거(답 목록에 없는 것) */
   extra?: AnswerRow[];
@@ -55,7 +55,8 @@ interface OmniItem { id: string; title: string; type: string; typeLabel: string;
 interface Omni { answer: string; items: OmniItem[]; focus: string[]; relations: string[]; version: string; took: number; enumerated: number; llm: boolean; exact: string[] }
 /** GPT 가 제안한 조치. values 는 말에서 읽은 입력 값(있으면 대화에서 바로 적용한다) */
 type Proposal = { target: string; op: string; label: string; reason: string; values?: Values };
-interface Gpt { answer: string; found?: string[]; items: OmniItem[]; list?: OmniItem[]; focus: string[]; named: string[]; proposals: Proposal[]; tools: string[]; model: string; took: number }
+/** general: 대화 모델이 이 설치의 그래프를 묻지 않는 일반 질문(개념 · 인사 · 쓰는 법)으로 보고 글로만 답했다 */
+interface Gpt { answer: string; general?: boolean; found?: string[]; items: OmniItem[]; list?: OmniItem[]; focus: string[]; named: string[]; proposals: Proposal[]; tools: string[]; model: string; took: number }
 /** 대화 서버가 질문 하나에 쓰는 시간 상한은 45초다(aegis_agent BUDGET_S). 화면은 그보다 넉넉히 기다린다 */
 const ASK_WAIT_MS = 60000;
 /** 서버 오류가 이보다 빨리 돌아왔으면 한 번 다시 묻는다(잠깐 실패. 다시 물어도 기다림 안에 든다) */
@@ -211,7 +212,7 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
   useEffect(() => { if (selected) recent = [selected, ...recent.filter((x) => x !== selected)].slice(0, 12); }, [selected]);
 
   // 새 말이 오면 맨 아래로
-  // 새 답이 오면 그 질문이 맨 위에 오게(답 첫머리가 스크롤 없이 보이게). 찾는 중 · 다른 알림은 그 말풍선이 보이게
+  // 새 답이 오면 그 질문이 맨 위에 오게(답 첫머리가 스크롤 없이 보이게). 기다림 · 다른 알림은 그 말풍선이 보이게
   const lastKey = msgs.length ? `${msgs[msgs.length - 1].id}:${msgs[msgs.length - 1].pending ? 'p' : 'd'}` : '';
   useEffect(() => {
     const el = log.current;
@@ -364,10 +365,10 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
     onScreen(req);
   };
   live.current = { applyProposal, dropProposals: (mid: number, list: Proposal[]) => dropProposals(mid, list) };
-  /** 질문 말풍선과 「찾는 중」 말풍선을 올리고, 답이 오면 그 자리를 채운다. */
+  /** 질문 말풍선과 기다림 말풍선(점 세 개)을 올리고, 답이 오면 그 자리를 채운다. 일반 질문에도 맞게 「찾는 중」 같은 말은 쓰지 않는다 */
   const postLater = (q: string, work: () => Promise<Omit<Msg, 'id' | 'who'>>) => {
     const me: Msg = { id: seq++, who: 'me', text: q };
-    const wait: Msg = { id: seq++, who: 'bot', text: '찾는 중입니다.', pending: true };
+    const wait: Msg = { id: seq++, who: 'bot', text: '', pending: true };
     setMsgs((m) => [...m, me, wait]);
     void work().then((bot) => {
       const reply: Msg = { ...wait, ...bot, pending: false };
@@ -531,10 +532,12 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       // 질문이 통제 공백 제목을 그대로 담으면(「조치하기」 · 공백 이름으로 묻기) 제목 속 낱말을 종류로 읽은 계산은 쓰지 않는다
       const namesGap = findings.some((f) => f.title.length >= 6 && resolved.includes(f.title));
       const rule = a && !a.generic && !namesGap ? a : null;
-      // 역할로 보는 중이면 그 범위를 넘겨 서버도 범위 안 항목 · 공백만 찾는다
-      const reply = await gptAsk({ q: resolved, selected: sel?.id ?? null, history, local: rule?.text ?? null, local_ids: rule ? rule.rows.map((r) => r.id).slice(0, 60) : [], ...(ont.scope ? { scope: ont.scope.ids } : {}) });
+      // 역할로 보는 중이면 그 범위를 넘겨 서버도 범위 안 항목 · 공백만 찾는다. general: 일반 질문이면 글로만 받는다(아래)
+      const reply = await gptAsk({ q: resolved, selected: sel?.id ?? null, history, local: rule?.text ?? null, local_ids: rule ? rule.rows.map((r) => r.id).slice(0, 60) : [], general: true, ...(ont.scope ? { scope: ont.scope.ids } : {}) });
       const g = reply === 'failed' ? null : reply;
       const late = reply === 'failed';
+      // 대화 모델이 일반 질문(개념 · 용어의 뜻 · 인사 · 쓰는 법)으로 답했으면 그 글만: 화면 규칙 계산 · 찾은 항목 · 목록 · 강조를 붙이지 않는다
+      if (g?.general && g.answer) return { text: g.answer, engine: `대화 모델 ${g.model} · 일반 질문 · ${(g.took / 1000).toFixed(1)}초` };
       // GPT 빈 답은 「화면 규칙 계산이 답을 다 했다」는 뜻이다
       if (g && (g.answer || rule)) {
         // 답 목록은 질문에 맞는 것만: 화면 규칙이 계산한 목록이 있으면 그것(정확), 없으면 GPT 가 가져온 목록(연결 따라가기 · 조건 검색 · 통제 공백), 그것도 없으면 답이 이름을 부른 항목
@@ -651,7 +654,9 @@ ${more}` : rule.text) : g.answer;
                   ))}
                 </div>
               )}
-              <p className="chat-text">{m.text}</p>
+              {m.pending
+                ? <div className="chat-typing" role="status" aria-label="답을 기다리는 중"><span /><span /><span /></div>
+                : <p className="chat-text">{m.text}</p>}
               {fs.length > 0 && (
                 <ul className="chat-list">
                   {(all ? fs : fs.slice(0, LIST)).map((f) => {
