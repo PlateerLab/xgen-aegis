@@ -45,8 +45,11 @@ const MANAGE: Page[] = ['overview', 'desk', 'resources', 'infra', 'matrix', 'set
 const REFER: Page[] = ['flow', 'tasks', 'schema', 'data'];
 const NAV_KEY = 'aegis-nav-open';
 // 설치의 첫 화면(설치 파일 console.home: 「dashboard」 면 대시보드, 아니면 관제 그래프). 주소에 화면이 있으면 그 화면
+// 대시보드는 그것을 첫 화면으로 고른 설치에만, 보는 역할(담당자로 보기 · 제품 역할별 층)은 설치 파일이 console.roleLayers 로 켠 설치에만 둔다
 // 데이터를 받은 뒤(main.tsx 가 판을 끼운 뒤) 정해지므로 쓸 때마다 읽는다
-const homePage = (): Page => (LIVE.snap?.console?.home === 'dashboard' ? 'dashboard' : 'map');
+const hasDashboard = () => LIVE.snap?.console?.home === 'dashboard';
+const hasRoleView = () => LIVE.snap?.console?.roleLayers === true;
+const homePage = (): Page => (hasDashboard() ? 'dashboard' : 'map');
 
 // 왼쪽 메뉴는 데이터의 관리 화면(실데이터는 제품 화면 계약에서 찾은 것)으로 만든다.
 // 이 관제(거버넌스 온톨로지)는 제품 관리 화면 전체를 한데 묶어 보고 고치는 자리라 제품 메뉴들 위의 큰 탭으로 둔다
@@ -61,7 +64,7 @@ function readHash(): { p: Page; r: string | null; f: string | null } {
   if (['live', 'geny', 'bank'].includes(seg[0])) seg.shift();
   const [p, r, f] = seg;
   const dec = (x?: string) => { try { return x ? decodeURIComponent(x) : null; } catch { return null; } };
-  return { p: (PAGES.some(([k]) => k === p) ? p : homePage()) as Page, r: dec(r), f: dec(f) };
+  return { p: (PAGES.some(([k]) => k === p) && (p !== 'dashboard' || hasDashboard()) ? p : homePage()) as Page, r: dec(r), f: dec(f) };
 }
 const has = (id: string | null) => !!id && MODEL.data.objects.some((o) => o.id === id);
 // 상세 서랍이 있는 화면: 변경 목록에서 대상을 누르면 그 화면에서 상세를 연다
@@ -305,7 +308,7 @@ function AppInner() {
           <div className="top-title mg-top-title">
             <h1><button type="button" className="top-home" title={HOME === 'dashboard' ? '대시보드로' : '관제 그래프로'} onClick={() => { setFull(false); setMapView('universe'); go(HOME); setSelected(null); }}>XGEN Aegis</button></h1>
             <nav className="top-nav" aria-label="요소">
-              {(HOME === 'dashboard' ? (['dashboard', 'map'] as Page[]) : (['map', 'dashboard'] as Page[])).map((k) => (
+              {(HOME === 'dashboard' ? (['dashboard', 'map'] as Page[]) : (['map'] as Page[])).map((k) => (
                 <button key={k} type="button" className={page === k ? 'on' : ''} onClick={() => go(k)}>{k === 'map' ? '관제' : '대시보드'}</button>
               ))}
               <div className="top-more" onMouseLeave={() => setNavMenu(false)}>
@@ -331,14 +334,16 @@ function AppInner() {
             ? <div className="live-toast mg-notice" data-mg="notice" role="status" title={toast} onClick={mg.clearNotice}>{toast}</div>
             : liveNote && <button type="button" className="live-toast" role="status" title={`${liveNote} · 변경 이력 보기`} onClick={() => { setLiveOpen(true); setChangesOpen(false); setLiveNote(null); }}>{liveNote}</button>}
           <div className="top-right mg-top">
-            <label className={`role-view ${roleLens ? 'on' : ''}`} title="역할을 고르면 메뉴 · 관제 그래프 · 요소 · 대화가 그 담당자가 맡는 범위로 바뀝니다(맡는 관리설정 화면, 다루는 항목, 그 항목에 걸린 통제 공백)">
-              <span>보는 역할</span>
-              <select value={roleLens ?? ''} onChange={(e) => { setRoleLens(e.target.value || null); setSelected(null); setMenuFocus(null); }}>
-                <option value="">전체</option>
-                {VIEWPOINTS.map((v) => <option key={v.id} value={v.id} title={v.desc}>{v.label}</option>)}
-              </select>
-              {view.scope && <span className="role-view-n">{view.world.objects.length.toLocaleString()}개 · 공백 {view.findings.length}</span>}
-            </label>
+            {hasRoleView() && (
+              <label className={`role-view ${roleLens ? 'on' : ''}`} title="역할을 고르면 메뉴 · 관제 그래프 · 요소 · 대화가 그 담당자가 맡는 범위로 바뀝니다(맡는 관리설정 화면, 다루는 항목, 그 항목에 걸린 통제 공백)">
+                <span>보는 역할</span>
+                <select value={roleLens ?? ''} onChange={(e) => { setRoleLens(e.target.value || null); setSelected(null); setMenuFocus(null); }}>
+                  <option value="">전체</option>
+                  {VIEWPOINTS.map((v) => <option key={v.id} value={v.id} title={v.desc}>{v.label}</option>)}
+                </select>
+                {view.scope && <span className="role-view-n">{view.world.objects.length.toLocaleString()}개 · 공백 {view.findings.length}</span>}
+              </label>
+            )}
             <HelpButton page={page} />
             {applied ? (
               <span className="state-chip applied">
@@ -368,6 +373,7 @@ function AppInner() {
             <Dashboard
               ont={ont}
               live={live}
+              roleView={hasRoleView()}
               role={roleLens}
               onRole={setRoleLens}
               onLens={(id) => {

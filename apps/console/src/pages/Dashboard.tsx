@@ -19,6 +19,8 @@ import { Panel } from '../ui/Panel';
 interface Props {
   ont: Ontology;
   live: LiveSnapshot & { checkedAt?: string };
+  /** 설치가 보는 역할을 켰나(설치 파일 console.roleLayers): 꺼져 있으면 역할 칩 · 제품 역할별 층을 두지 않는다 */
+  roleView: boolean;
   /** 보는 역할(담당자 관점 id) */
   role: string | null;
   onRole: (id: string | null) => void;
@@ -42,7 +44,7 @@ const byType = (xs: Obj[]) => {
   return [...m].sort((a, b) => b[1] - a[1]).map(([ty, c]) => ({ label: OT[ty]?.label ?? ty, count: c }));
 };
 
-export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onSelect, onCenter, onGo }: Props) {
+export function Dashboard({ ont, live, roleView, role, onRole, onLens, view, selected, onSelect, onCenter, onGo }: Props) {
   const { world: w, findings, unjudged } = ont;
   // 대화 · 관리 화면 창 · 항목 상세(관제 화면과 같은 동작)
   const [intent, setIntent] = useState<ChatIntent | null>(null);
@@ -98,12 +100,14 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
         </div>
       </div>
 
-      <div className="dash-roles" role="tablist" aria-label="역할로 보기">
-        <button type="button" role="tab" aria-selected={!vp} className={`chip-btn ${!vp ? 'on' : ''}`} onClick={() => onRole(null)}>전체</button>
-        {VIEWPOINTS.map((v) => (
-          <button key={v.id} type="button" role="tab" title={v.desc} aria-selected={vp?.id === v.id} className={`chip-btn ${vp?.id === v.id ? 'on' : ''}`} onClick={() => onRole(v.id)}>{v.label}</button>
-        ))}
-      </div>
+      {roleView && (
+        <div className="dash-roles" role="tablist" aria-label="역할로 보기">
+          <button type="button" role="tab" aria-selected={!vp} className={`chip-btn ${!vp ? 'on' : ''}`} onClick={() => onRole(null)}>전체</button>
+          {VIEWPOINTS.map((v) => (
+            <button key={v.id} type="button" role="tab" title={v.desc} aria-selected={vp?.id === v.id} className={`chip-btn ${vp?.id === v.id ? 'on' : ''}`} onClick={() => onRole(v.id)}>{v.label}</button>
+          ))}
+        </div>
+      )}
       {vp && <div className="muted sm">{vp.desc}</div>}
 
       {vp ? (
@@ -132,7 +136,7 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
         </div>
       )}
 
-      {!vp && layers.length > 0 && (
+      {roleView && !vp && layers.length > 0 && (
         <section className="card">
           <div className="card-head"><h3>제품 역할별 층</h3><span className="muted sm">행을 누르면 그 역할의 층을 아래에 펼칩니다</span></div>
           <div className="dash-scroll">
@@ -174,7 +178,7 @@ export function Dashboard({ ont, live, role, onRole, onLens, view, selected, onS
         </section>
       )}
 
-      {!vp && cur && (
+      {roleView && !vp && cur && (
         <div className="dash-grid">
           <section className="card">
             <div className="card-head"><h3>「{cur.role.title}」 감독 관계</h3><button className="btn-text" onClick={() => onLens(cur.role.id)}>관제 그래프에서 이 층 보기</button></div>

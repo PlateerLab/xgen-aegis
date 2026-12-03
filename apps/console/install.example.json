@@ -67,7 +67,8 @@
     "rps": 2
   },
   "console": {
-    "home": "dashboard"
+    "home": "dashboard",
+    "roleLayers": true
   },
   "branch": "only when neither the images nor the served bundle tell it"
 }

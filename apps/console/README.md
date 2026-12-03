@@ -25,7 +25,8 @@ holds several), the infrastructure routes (`infra.routes` in order of `kubectl` 
 nodes), namespaces (`namespaces.product` also tells this install's images from another install's on the same cluster),
 company domains, paths never to read, the alert rules the collector account's own login sets off, the request pace for a
 shared server (`limits.rps`), the branch when nothing else tells it (`branch`, or `branches` per repo), the console's
-first page (`console.home`: `dashboard` or the graph) and the operator policy (`policy`: near-limit percent, superuser
+first page (`console.home`: `dashboard` or the graph; the dashboard exists only on installs that choose it), whether the
+console offers the role view (`console.roleLayers`: off unless set) and the operator policy (`policy`: near-limit percent, superuser
 share, days an approval may wait). Start from [`install.example.json`](install.example.json).
 
 To see what an installation gives before scheduling it, run `AEGIS_HOME=<install folder> python tools/probe.py`: one pass
@@ -75,7 +76,8 @@ fact evidence, rules not judged, and what to change for each gap. Python depende
   supervises, one level, as the product computes it), their agents and the agents shared with the role, and the tool
   bundles, models, data categories and token policies granted to it. The dashboard lists every product role's layer (a row
   opens it) and the graph can show one layer.
-- **View as one owner** (`src/model/viewpoint.ts`): the header's role picker and the dashboard chips choose one of four
+- **View as one owner** (`src/model/viewpoint.ts`, on installs with `console.roleLayers`; so is the dashboard's product role
+  table): the header's role picker and the dashboard chips choose one of four
   owners, or everything: system developer, platform developer, governance officer, information security officer. Each owns
   a set of the product's admin screens (by the screen's view name in the product code, so the same on every install) and a
   set of item types. Catalog settings go to the system developer, other settings follow the screen that changes them (or
