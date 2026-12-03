@@ -232,7 +232,8 @@ def sync_screens():
         # 정한 가지가 레포에 없으면 앞 판 그대로 둔다(다른 가지로 바꿔 읽지 않는다)
         log(f"화면 목록: {ref}({origin}) 가 프론트 레포에 없음 · 앞 판 그대로")
         return
-    if head and prev.get("head") == head and prev.get("ref") == ref and "places" in prev:
+    # 옛 기록에 화면별 설정 키(keysRead)가 없으면 같은 판이어도 한 번 다시 읽는다(설정마다 보이는 화면을 가를 때 쓴다)
+    if head and prev.get("head") == head and prev.get("ref") == ref and "places" in prev and prev.get("keysRead"):
         return
     r = run([NODE, str(TOOLS / "scan-screens.mjs"), str(front), ref, str(cur), origin, f"{remote}/{br}"], timeout=600, cwd=str(CONSOLE))
     log(f"화면 목록 {'다시 읽음' if r.returncode == 0 else '실패 · 앞 판 유지'} {tail(r)}")

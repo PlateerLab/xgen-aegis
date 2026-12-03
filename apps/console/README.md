@@ -88,6 +88,20 @@ fact evidence, rules not judged, and what to change for each gap. Python depende
 - **Dashboard with the chat**: the dashboard has the console chat on its right, the same conversation as on the graph, with
   the same actions: the result window, proposals to apply, management screens and their operations, approvals and the item
   detail. Gap and approval tiles ask the chat.
+- **Verified fix plans** (`src/model/fixPlan.ts`): for each gap the engine searches the console operations that close it and
+  keeps only what it has run on the graph and seen close the gap: one operation on the gap's fix point, the same operation on
+  several options or items of the same kind, or two operations in a row; then other control items near it, then registering
+  the missing control record, and only last the people and agents themselves (marked as such). It never uses deletes,
+  risky or record-only operations or the loosening side of an operation, rejects plans that move the gap onto another item
+  of the same rule, and when a plan opens another gap it appends the steps that close that one too. The cycle finds plans
+  for every gap in a new snapshot (`build-live`, `AEGIS_PLAN_SECONDS` caps the time) and ships them in the data; the console
+  runs a shipped plan again on its current graph before offering it, and searches again if local changes broke it. Asking
+  about a gap (a dashboard row, "fix this") puts the plan's steps in the chat as proposals to apply, with or without the chat
+  model, and the search graph hands the same plan to the chat model.
+- **Each setting on its own screen**: the screens that read the whole settings catalog are told apart by the setting keys their
+  feature code names (`scan-screens` records them per screen): a setting belongs to the narrowest screen that names its key,
+  the rest to the catalog screen. The settings catalog save of one screen only acts on that screen's settings, and a
+  management screen lists only its own settings.
 - A rule that looks up a setting or approval action this install does not have, and so finds nothing, is reported as
   *not judged* rather than passed.
 

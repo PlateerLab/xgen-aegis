@@ -70,6 +70,9 @@ export function ManageScreen({ ont, req, onClose, onSelect, onDetail, onDone }: 
   onDone?: (r: RunResult) => void;
 }) {
   const w = ont.world;
+  // 이 화면의 줄: 운영 설정은 그 설정을 보이는 화면에서만(여러 화면이 같은 설정 원본을 읽는다, 설정의 메뉴). Aegis 의 종류 화면(제품에 없는 메뉴)은 전부
+  const product = useMemo(() => ont.data.menus.some((m) => m.menu === req.menu), [ont.data.menus, req.menu]);
+  const listOf = useMemo(() => (x: string) => w.ofType(x).filter((o) => o.type !== 'Setting' || !product || String(o.props.menu ?? '') === req.menu), [w, product, req.menu]);
   // 대화 결과: 답이 가리킨 항목의 종류(많은 순). 「대화 결과」로 보는 동안은 그 항목만 줄로 낸다
   const resultTypes = useMemo(() => {
     const n = new Map<string, number>();
@@ -95,19 +98,19 @@ export function ManageScreen({ ont, req, onClose, onSelect, onDetail, onDone }: 
   const t = OT[type];
   // 열: 이 종류에서 값이 있는 속성 앞 몇 개. 대화 결과로 열었으면 답이 말한 속성(「90일 토큰」 등)을 먼저
   const cols = useMemo(() => {
-    const filled = (t?.props ?? []).filter((p) => (type ? w.ofType(type) : []).some((o) => !empty(o.props[p.key])));
+    const filled = (t?.props ?? []).filter((p) => (type ? listOf(type) : []).some((o) => !empty(o.props[p.key])));
     const said = req.result?.hint ? filled.filter((p) => p.label.length >= 2 && req.result!.hint!.includes(p.label)) : [];
     return [...said, ...filled.filter((p) => !said.includes(p))].slice(0, COLS);
-  }, [t, w, type, req.result]);
+  }, [t, listOf, type, req.result]);
   // 답과 같은 수(에이전트는 그 구성의 통제 공백까지)
-  const gapsOf = useMemo(() => new Map((type ? w.ofType(type) : []).map((o) => [o.id, itemGaps(w, ont.findings, o.id).length])), [w, type, ont.findings]);
+  const gapsOf = useMemo(() => new Map((type ? listOf(type) : []).map((o) => [o.id, itemGaps(w, ont.findings, o.id).length])), [w, listOf, type, ont.findings]);
   const rows = useMemo(() => {
-    const all = (type ? w.ofType(type) : []).filter((o) => (scope === 'all' || inResult.has(o.id) || o.id === req.focus) &&(!q.trim() || o.title.toLowerCase().includes(q.trim().toLowerCase())));
+    const all = (type ? listOf(type) : []).filter((o) => (scope === 'all' || inResult.has(o.id) || o.id === req.focus) &&(!q.trim() || o.title.toLowerCase().includes(q.trim().toLowerCase())));
     // 대상 줄을 맨 위에, 그다음 답이 가리킨 줄, 통제 공백 많은 순
     // 대화 결과는 답이 말한 순서대로(1위가 맨 위)
     const at = (id: string) => { const i = (req.result?.ids ?? []).indexOf(id); return i < 0 ? Infinity : i; };
     return all.sort((a, b) => Number(b.id === req.focus) - Number(a.id === req.focus) || Number(inResult.has(b.id)) - Number(inResult.has(a.id)) || (at(a.id) === at(b.id) ? 0 : at(a.id) < at(b.id) ? -1 : 1) || (gapsOf.get(b.id) ?? 0) - (gapsOf.get(a.id) ?? 0) || a.title.localeCompare(b.title, 'ko'));
-  }, [w, type, q, req.focus, gapsOf, scope, inResult]);
+  }, [listOf, type, q, req.focus, gapsOf, scope, inResult]);
   const props = (req.proposals ?? []).filter((p) => !gone.has(p.key) && w.has(p.target));
   const ids = useMemo(() => new Set(rows.map((o) => o.id)), [rows]);
   // 이 화면 항목에 걸린 진행 중 결재 문서
@@ -167,7 +170,7 @@ export function ManageScreen({ ont, req, onClose, onSelect, onDetail, onDone }: 
           {tabs.length > 1 && (
             <div className="ms-types" role="tablist">
               {tabs.map((x) => (
-                <button key={x} type="button" role="tab" aria-selected={x === type} className={x === type ? 'on' : ''} onClick={() => setType(x)}>{OT[x]?.label ?? x} {scope === 'result' ? w.ofType(x).filter((o) => inResult.has(o.id)).length : w.ofType(x).length}</button>
+                <button key={x} type="button" role="tab" aria-selected={x === type} className={x === type ? 'on' : ''} onClick={() => setType(x)}>{OT[x]?.label ?? x} {scope === 'result' ? listOf(x).filter((o) => inResult.has(o.id)).length : listOf(x).length}</button>
               ))}
             </div>
           )}

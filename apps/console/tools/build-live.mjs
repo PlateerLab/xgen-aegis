@@ -622,6 +622,25 @@ if (errs.length) {
   await server.close();
   process.exit(2);
 }
+// 통제 공백마다 그 공백을 닫는 콘솔 조작 차례(src/model/fixPlan.ts): 판이 바뀌었거나 앞 판에 계획이 없을 때만 찾는다. 한 판에 쓰는 시간에 상한(AEGIS_PLAN_SECONDS, 기본 90초)
+if (!unchanged || !out.plans) {
+  const L = await server.ssrLoadModule('/src/cases/live.ts');
+  const U = await server.ssrLoadModule('/src/useOntology.ts');
+  const P = await server.ssrLoadModule('/src/model/fixPlan.ts');
+  L.putLive(out);
+  const o = U.buildOntology(L.LIVE.data, null);
+  const until = Date.now() + Number(process.env.AEGIS_PLAN_SECONDS ?? 90) * 1000;
+  const plans = {};
+  let seen = 0;
+  for (const f of o.findings) {
+    if (Date.now() > until) break;
+    seen++;
+    const p = P.planFor(o.world, f, 400);
+    if (p) plans[f.id] = P.shipPlan(p);
+  }
+  out.plans = plans;
+  console.log(`조치 계획 ${Object.keys(plans).length}/${o.findings.length}${seen < o.findings.length ? ` · 시간 상한으로 ${o.findings.length - seen}개는 찾지 않음` : ''}`);
+}
 // 공개 파일에 사람 이름 · 메일과 바꾸기로 한 말이 남지 않았는지: 하나라도 있으면 멈춘다(에이전트 이름은 일부러 보인다)
 const pub = JSON.stringify(out);
 // 계정 표시 이름 · 아이디가 값 전체로 남았는지도 본다. 에이전트 이름과 글자가 같은 것(test 같은 흔한 이름)은 에이전트 이름으로 보인 것이라 뺀다

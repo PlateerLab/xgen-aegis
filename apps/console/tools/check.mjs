@@ -390,7 +390,13 @@ for (const [id, data] of Object.entries(SETS)) {
   engine(`완화 단조(${id})`, () => {
     const w = m.buildOntology(data, null).world;
     const tp = w.setting('TOOL_PERMISSION');
-    const flipSwitch = (s) => s.run(settingOp(w, tp).id, {}, { target: tp.id });
+    // 화면 계약의 스위치 조작은 값 없이 뒤집고, 손 조작(값 변경)은 지금 값의 반대 값을 넣는다
+    const flipSwitch = (s) => {
+      const op = settingOp(w, tp);
+      const now = s.ont().world.get(tp.id);
+      const next = String(now?.props.value ?? '') === 'on' ? 'off' : 'on';
+      return s.run(op.id, MG.fieldsOf(op, ctxOf(s.ont().world, now)).length ? { value: next } : {}, { target: tp.id });
+    };
     // [이름, 준비(없으면 null), 완화 조작]
     const loosen = [
       ...(tp && tp.props.exists !== false ? [['판정 스위치 끄기', (s) => { if (tp.props.value !== 'on') settle(s, flipSwitch(s)); }, flipSwitch]] : []),
@@ -629,6 +635,42 @@ engine('역할(담당자)로 보기: 범위 안 항목 · 맡는 관리설정 �
     if (miss.length) bad.push(`${name}: 어느 담당자에도 없는 공백 ${miss.length}(${miss[0].title})`);
   }
   return [n > 0 && bad.length === 0, `담당자 ${VP.VIEWPOINTS.length} × 판 3${bad.length ? ` · ${bad.slice(0, 3).join(' | ')}` : ''}`];
+});
+const FP = await server.ssrLoadModule('/src/model/fixPlan.ts');
+const R = await server.ssrLoadModule('/src/model/rules.ts');
+engine('조치 계획: 공백을 실제로 닫고 · 지우지 않고 · 같은 규칙의 다른 공백을 키우지 않음', () => {
+  // 판마다 「설정으로 해결」 공백의 조치 계획을 찾아, 실어 보내는 꼴로 바꾼 뒤 처음 그래프에 다시 돌려 본다
+  const bad = [];
+  const cover = [];
+  for (const [name, d] of Object.entries(SETS)) {
+    const o = m.buildOntology(d, null);
+    const fs = o.findings.filter((f) => f.kind === 'setting').slice(0, 40);
+    let found = 0;
+    for (const f of fs) {
+      const p = FP.planFor(o.world, f, 300);
+      if (!p) continue;
+      found++;
+      const back = FP.replayPlan(o.world, f, FP.shipPlan(p));
+      if (!back) { bad.push(`${name}: 다시 돌리면 안 닫힘 ${f.title}`); continue; }
+      if (p.steps.some((s) => MG.opById(s.op)?.kind === 'delete')) bad.push(`${name}: 지우기 조작 ${f.title}`);
+      // 같은 규칙의 다른 공백이 커지지 않는다
+      let w = o.world;
+      for (const s of p.steps) { const r = MG.runOp(w, MG.opById(s.op), s.values, { target: s.target }, 990000, '2026-01-01T00:00:00Z'); if (r.ok) { const a = applyOps(w.objects, w.links, r.change.ops); w = new World(a.objects, a.links); } }
+      const rule = R.RULES.find((x) => x.id === f.rule);
+      const before = new Map(rule.run(o.world).map((g) => [g.id, g.affected.length]));
+      rule.run(w).forEach((g) => { if (g.id === f.id || !before.has(g.id) || g.affected.length > before.get(g.id)) bad.push(`${name}: 같은 규칙 공백이 남거나 커짐 ${g.title}`); });
+    }
+    cover.push(`${name} ${found}/${fs.length}`);
+  }
+  return [bad.length === 0, `설정으로 해결 공백의 계획 ${cover.join(' · ')}${bad.length ? ` · ${bad.slice(0, 3).join(' | ')}` : ''}`];
+});
+engine('설정 카탈로그 저장 조작은 그 설정을 보이는 화면 것만', () => {
+  // 원본의 줄 전부를 쓰는 저장 조작(by pool)이 다른 화면의 설정에 붙으면, 그 화면 이름으로 결재 · 대응 메뉴가 잘못 남는다
+  const o = m.buildOntology(SETS.live, null);
+  const bad = o.world.ofType('Setting').flatMap((s) => MG.opsFor(o.world, s.id).filter((d) => d.contract?.by === 'pool' && d.tab !== s.props.menu).map((d) => `${s.title} → ${d.tab}`));
+  const pooled = MG.OPS.filter((d) => d.contract?.by === 'pool').length;
+  if (!pooled) throw new NoContract('원본의 줄 전부를 쓰는 설정 저장 조작이 없는 판');
+  return [bad.length === 0, `줄 전부 저장 조작 ${pooled}개${bad.length ? ` · 다른 화면 설정에 붙음 ${bad.length}(${bad.slice(0, 2).join(' | ')})` : ''}`];
 });
 console.log(`엔진 시험 ${enginePassed}/${engineTotal}${engineSkipped ? ` · 건너뜀 ${engineSkipped}(화면 계약이 없거나 그 종류의 조작이 없는 판: 그 기능이 있는 설치 데이터로 돌리면 함께 돈다, AEGIS_HOME=<설치 폴더>)` : ''}`);
 await server.close();

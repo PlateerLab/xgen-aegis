@@ -297,15 +297,24 @@ const settingGate = (v: Values, c: OpCtx) => !!c.target && settingTightens(c.w, 
 const SETTING_OP = new Map<string, OpDef>();
 /** 그 원본의 줄 전부를 쓰는 설정 저장 조작(대표 화면의 「값 변경」 같은 것) */
 let SETTING_POOL: OpDef[] = [];
-const settingOpFor = (key: string): OpDef | undefined => SETTING_OP.get(key) ?? SETTING_POOL.find((d) => d.contract?.keys?.includes(key));
-/** 운영 설정의 대응 제품 메뉴 · API · 구분. 화면 계약의 조작이 그 설정을 쓰면 그 화면 · API, 배포 값에서 읽은 설정은 배포 값, 제품에 없으면 없음 */
+/** 그 설정을 보이는 제품 화면(설정의 메뉴가 화면 계약 · 등록부에 있는 화면일 때) */
+const settingMenu = (o: Obj): string => { const m = str(o.props.menu); return LIVE_MENUS.some((x) => x.menu === m) ? m : ''; };
+/** 설정 하나를 바꾸는 화면 계약 조작: 키 · 이름으로 묶은 조작, 아니면 원본의 줄 전부를 쓰는 조작 가운데 그 설정을 보이는 화면의 것.
+ *  원본 전체를 읽고 한 갈래만 보이는 화면(모델별 설정 화면 등)의 저장 조작이 다른 화면의 설정을 맡지 않게 한다 */
+const settingOpFor = (o: Obj | null | undefined): OpDef | undefined => {
+  if (!o) return undefined;
+  const key = str(o.props.key);
+  return SETTING_OP.get(key) ?? SETTING_POOL.find((d) => d.contract?.keys?.includes(key) && d.tab === settingMenu(o));
+};
+/** 운영 설정의 대응 제품 메뉴 · API · 구분. 화면 계약의 조작이 그 설정을 쓰면 그 화면 · API, 배포 값에서 읽은 설정은 배포 값, 제품에 없으면 없음.
+ *  조작을 모르면 메뉴는 그 설정을 보이는 화면 */
 export function settingRef(o: Obj): { menu: string; api: string; via: Via } {
   const key = str(o.props.key);
   if (o.props.exists === false) return { menu: '', api: '설정 없음', via: 'none' };
-  const op = settingOpFor(key);
+  const op = settingOpFor(o);
   if (op?.contract) return { menu: str(op.tab), api: `${op.contract.method} ${fillPath(op.contract.path, o)}`, via: 'admin' };
   if (o.props.readFrom === 'deploy') return { menu: '', api: `환경 변수 ${key}`, via: 'deploy' };
-  return { menu: '', api: '대응 API 확인 안 됨', via: 'none' };
+  return { menu: settingMenu(o), api: '대응 API 확인 안 됨', via: 'none' };
 }
 
 // ── 속성 입력의 제품 대응 ──
@@ -327,7 +336,7 @@ export function propRef(type: string, prop: string, o?: Obj): Ref {
 /** 속성 값 변경에 걸리는 결재 대상 행위: 그 속성을 바꾸는 조작의 판정을 따른다(조작이 없으면 대상의 결재 대상 행위에서 속성 이름 낱말로 찾는다). */
 function propAction(w: World, o: Obj, prop: string, value: Val): string | undefined {
   const ctx: OpCtx = { w, target: o, actor: ownerOf(w, o.id) };
-  const op = o.type === 'Setting' && prop === 'value' ? settingOpFor(str(o.props.key)) ?? SETTING_VALUE_DEF : PROP_OP.get(`${o.type}.${prop}`);
+  const op = o.type === 'Setting' && prop === 'value' ? settingOpFor(o) ?? SETTING_VALUE_DEF : PROP_OP.get(`${o.type}.${prop}`);
   // 조작의 입력 칸 이름으로 값을 넘긴다(조작의 결재 조건이 그 칸을 읽는다)
   const v: Values = { value: value as FieldValue, [prop]: value as FieldValue };
   if (op) {
@@ -1627,9 +1636,9 @@ export const OPS: OpDef[] = [
 
   // 1.10 통제 정책 · 운영 설정
   {
-    id: 'setting.value', area: 'policy', types: ['Setting'], label: (c) => (c.target?.props.exists === false ? '통제 추가' : '값 변경'),
+    id: 'setting.value', area: 'policy', types: ['Setting'], kind: 'update', label: (c) => (c.target?.props.exists === false ? '통제 추가' : '값 변경'),
     // 화면 계약의 조작이 이 설정을 쓰면 그 조작이 맡는다(같은 일을 두 이름으로 내지 않는다)
-    when: (c) => !settingOpFor(str(c.target?.props.key)),
+    when: (c) => !settingOpFor(c.target),
     disabled: (c) => (unknownValue(c.target) ? '값을 확인하지 못한 설정' : null),
     fields: (c) => [settingField(tgt(c), tgt(c).title)],
     build: (v, c) => {
@@ -1828,7 +1837,9 @@ const twoValues = (o: Obj): [string, string] | null => {
 function contractOp(m: LiveMenu, a: ContractAction): OpDef {
   const kind: OpKind = a.kind ?? 'run';
   const mock = (summary: string, o: Obj | null) => `${summary} · ${a.method} ${fillPath(a.path, o)} (모의, 제품에 보내지 않음)`;
-  const inRows = (c: OpCtx) => !!c.target && (!a.rows || a.rows.includes(c.target.id)) && (!a.keys || a.keys.includes(str(c.target.props.key)));
+  // 원본의 줄 전부를 쓰는 설정 저장(by pool)은 그 설정을 보이는 화면의 것만 그 설정에 낸다(settingOpFor 와 같은 기준)
+  const inRows = (c: OpCtx) => !!c.target && (!a.rows || a.rows.includes(c.target.id)) && (!a.keys || a.keys.includes(str(c.target.props.key)))
+    && (a.by !== 'pool' || c.target.type !== 'Setting' || settingMenu(c.target) === m.menu);
   const base: OpDef = {
     id: a.id, area: 'screen', types: a.types.length ? a.types : ['*'], label: a.label, kind, contract: a,
     confirm: a.risky ? 'danger' : 'plain', confirmText: () => '제품에는 보내지 않고 이 화면에만 모의로 남깁니다.',

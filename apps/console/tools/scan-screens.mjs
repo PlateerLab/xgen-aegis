@@ -48,6 +48,8 @@ for (const [scope, s] of Object.entries(scopes)) {
 
 const screens = [];
 const skipped = [];
+// 설정 키 모양 낱말(대문자 · 밑줄): 화면 기능 코드가 글자 그대로 적은 것. 설정 카탈로그 전체를 읽는 화면들 가운데 어느 화면이 그 설정을 보이는지 가를 때(build-live)
+const KEY_RE = /['"`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)['"`]/g;
 for (const f of files.filter((x) => /^features\/[^/]+\/contracts\/screen\.contract\.ts$/.test(x))) {
   const feature = f.split('/')[1];
   let c;
@@ -100,9 +102,12 @@ for (const f of files.filter((x) => /^features\/[^/]+\/contracts\/screen\.contra
   // 요소 권한이 분류표에 없으면 분류표에서 화면 제목과 같은 이름의 메뉴를 찾는다
   const title = c.title ?? feature;
   const at = top ? place.get(top) : [...place.values()].find((p) => p.path[1] === title);
+  const keys = new Set();
+  files.filter((x) => x.startsWith(`features/${feature}/src/`) && /\.tsx?$/.test(x) && !/\.(test|spec|stories)\.tsx?$/.test(x)).forEach((x) => { for (const m of show(x).matchAll(KEY_RE)) keys.add(m[1]); });
   screens.push({
     id: c.featureId ?? feature, title, description: c.description ?? '', route,
     scope: at?.scope ?? null, menu: at ? [at.path[0], title] : null, order: at?.order ?? 9999, resource, rights, apis: [...apis.values()],
+    ...(keys.size ? { keys: [...keys].sort().slice(0, 400) } : {}),
   });
 }
 // 계약 파일이 없는 판(화면 계약이 생기기 전 가지 · 다른 사이트 가지): 같은 꼴을 그 판의 코드에서 뽑는다
@@ -324,10 +329,12 @@ if (!files.some((x) => /^features\/[^/]+\/contracts\/screen\.contract\.ts$/.test
   for (const [feature, items] of declared) {
     const own = [...new Set([feature, ...(plugged.get(feature) ?? [])].flatMap(reach))].flatMap((x) => srcFiles.filter((f) => f.startsWith(`features/${x}/src/`)));
     const apis = new Map();
+    const keys = new Set();
     for (const f of own) {
       const text = textOf.get(f);
       for (const [fn, method, path] of callsIn(text, f)) apis.set(`${method} ${path}`, { method, path, operation: null });
       for (const m of fnRe ? text.matchAll(fnRe) : []) { const a = apiFns.get(m[1]); if (a) apis.set(`${a.method} ${a.path}`, { ...a, operation: m[1] }); }
+      for (const m of text.matchAll(KEY_RE)) keys.add(m[1]);
     }
     for (const it of items) {
       // 관리 화면 항목(adminSection 객체)은 /admin, 그 밖은 사용자 화면 /main. 등록부가 있으면 등록부의 자리(섹션 · 차례), 등록부에 없으면 그 설치에 없는 화면
@@ -347,6 +354,7 @@ if (!files.some((x) => /^features\/[^/]+\/contracts\/screen\.contract\.ts$/.test
         id: it.id, title, description: say(it.descriptionKey) ?? '', route: `/${admin ? 'admin' : 'main'}?view=${it.id}`,
         scope: at2?.scope ?? at?.scope ?? null, menu: at2?.menu ?? (at ? [at.path[0], title] : null), order: at2?.order ?? at?.order ?? 9999, resource,
         rights: resource && list.some((a) => a.method !== 'GET') ? [resource] : [], apis: list, derived: true,
+        ...(keys.size ? { keys: [...keys].sort().slice(0, 400) } : {}),
       });
     }
   }
@@ -365,6 +373,6 @@ const head = git('rev-parse', ref).trim();
 // 권한 자원 → 메뉴 위치(분류 › 메뉴): 화면이 없는 권한 자원에도 제품 메뉴 이름을 붙인다
 const places = Object.fromEntries([...place].map(([r, x]) => [r, { scope: x.scope, path: x.path, order: x.order }]));
 // 못 읽은 계약도 남긴다: 그 판에서는 계약에 없는 원본을 「이 설치에 없음」으로 볼 수 없다(install.api_of)
-writeFileSync(out, JSON.stringify({ ref, refFrom, ...(label ? { label } : {}), head, at, source: derived ? 'code' : 'contracts', screens, places, skipped, ...(apiPaths ? { apiPaths } : {}) }, null, 1), 'utf8');
+writeFileSync(out, JSON.stringify({ ref, refFrom, ...(label ? { label } : {}), head, at, source: derived ? 'code' : 'contracts', keysRead: true, screens, places, skipped, ...(apiPaths ? { apiPaths } : {}) }, null, 1), 'utf8');
 console.log(`화면 ${screens.length} · 메뉴 위치 있음 ${screens.filter((s) => s.menu).length} · API ${screens.reduce((a, s) => a + s.apis.length, 0)} · 못 읽음 ${skipped.length} → ${out}`);
 skipped.slice(0, 5).forEach((x) => console.log('  못 읽음', x));

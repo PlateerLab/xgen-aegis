@@ -10,6 +10,9 @@ import type { Ontology } from '../useOntology';
 import { DecideBar, OpButton, opLabel } from './ManageKit';
 import { fieldsOf, initialValues, opById, opGroups, opsFor, optionsFor, ownerOf, presetFor, type OpDef, type RunResult, type Values } from '../model/manage';
 import { useManage } from '../custom';
+import { LIVE } from '../cases/live';
+import { World, applyOps } from '../model/world';
+import { planFor, replayPlan, type Plan } from '../model/fixPlan';
 import type { ScreenOpen } from './ManageScreen';
 import './chat.css';
 
@@ -141,7 +144,8 @@ const plain = (s: string) => s.replace(/[\s?？.!]/g, '');
 // 열린 제안에 대한 짧은 대답(말로 적용 · 취소). 「전부 · 모두」가 앞에 오면 모두
 const YES = /^(전부|모두|다)?(응|네|넵|예|ㅇㅇ|ㅇㅋ|좋아|좋아요|그래|그렇게해|진행|진행해|진행해줘|적용|적용해|적용해줘|해줘|바꿔|바꿔줘|ok|okay|yes|go)(요|주세요)?$/i;
 const NO = /^(아니|아뇨|아니요|취소|취소해|그만|하지마|됐어|no)/i;
-const pkey = (p: { target: string; op: string }) => `${p.target}|${p.op}`;
+// 같은 항목에 같은 조작을 값만 바꿔 여러 번 하는 제안(역할 여럿에서 권한 빼기)이 있어 값까지 가른다
+const pkey = (p: { target: string; op: string; values?: Values }) => `${p.target}|${p.op}|${JSON.stringify(p.values ?? {})}`;
 const count = (n: number) => n.toLocaleString('ko-KR');
 
 /** 통제 공백 목록 답: 심각도 높은 순, 근거는 대상 · 기준 항목, 강조 연결은 통제 공백 연결.
@@ -251,23 +255,24 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
 
   /** 대화의 조치가 끝나면 그 결과를 대화에 잇는다: 바로 적용이면 무엇이 바뀌었는지, 결재 대상이면 결재 대기 문서와 결재 단추. */
   const mg = useManage();
-  /** 제안 조치를 대화에서 바로 적용한다(말에서 읽은 값으로). 지우기 · 회수 같은 위험 조작이나 입력이 모자라면 관리 화면 입력 창으로. 적용하면 그 화면을 띄워 바뀐 줄을 보인다 */
-  const applyProposal = (mid: number, pp: Proposal) => {
+  /** 제안 조치를 대화에서 바로 적용한다(말에서 읽은 값으로). 지우기 · 회수 같은 위험 조작이나 입력이 모자라면 관리 화면 입력 창으로. 적용하면 그 화면을 띄워 바뀐 줄을 보인다.
+   *  base 는 이 조치를 돌릴 그래프(여러 제안을 한 번에 적용할 때 앞 제안이 바로 적용된 그래프), 돌려주는 값은 이 조치까지 바로 적용된 그래프 */
+  const applyProposal = (mid: number, pp: Proposal, base: World = w): World => {
     const def = opById(pp.op);
-    const o = w.get(pp.target);
-    if (!def || !o) return;
+    const o = base.get(pp.target);
+    if (!def || !o) return base;
     const star = def.types.includes('*');
-    const actor = ownerOf(w, pp.target);
-    const ctx = { w, target: star ? null : o, actor };
+    const actor = ownerOf(base, pp.target);
+    const ctx = { w: base, target: star ? null : o, actor };
     const preset: Values = { ...(star ? presetFor(def, o) : {}), ...(pp.values ?? {}) };
     setMsgs((ms) => ms.map((x) => (x.id === mid ? { ...x, done: [...(x.done ?? []), pkey(pp)] } : x)));
     const conf = typeof def.confirm === 'function' ? def.confirm(ctx) : def.confirm;
     if (conf === 'danger') {
       onScreen({ focus: pp.target, op: pp.op, preset });
       setMsgs((m) => [...m, { id: seq++, who: 'bot', text: `「${pp.label}」${josa(pp.label, '은', '는')} 되돌리기 어려운 조작이라 관리 화면의 확인 창에서 마저 확인해 주세요.` }]);
-      return;
+      return base;
     }
-    const r = mg.run(w, def, initialValues(def, ctx, preset), { target: star ? null : pp.target, actor });
+    const r = mg.run(base, def, initialValues(def, ctx, preset), { target: star ? null : pp.target, actor });
     if (r.ok) {
       afterOp(r);
       // 그 답의 결과 창에서 적용했으면 같은 창(답의 줄 · 남은 제안)을 유지하고 바뀐 줄을 짚는다
@@ -276,10 +281,13 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
         lp.open = { ...lp.open, focus: pp.target, proposals: (lp.open.proposals ?? []).filter((x) => x.key !== pkey(pp)) };
         onScreen(lp.open);
       } else onScreen({ focus: pp.target });
-    } else {
-      setMsgs((m) => [...m, { id: seq++, who: 'bot', text: `「${pp.label}」${josa(pp.label, '을', '를')} 바로 적용하지 못했습니다. ${r.error} 관리 화면 입력 창에서 마저 채워 주세요.` }]);
-      onScreen({ focus: pp.target, op: pp.op, preset });
+      if (r.change.state !== 'direct') return base;
+      const a = applyOps(base.objects, base.links, r.change.ops);
+      return new World(a.objects, a.links);
     }
+    setMsgs((m) => [...m, { id: seq++, who: 'bot', text: `「${pp.label}」${josa(pp.label, '을', '를')} 바로 적용하지 못했습니다. ${r.error} 관리 화면 입력 창에서 마저 채워 주세요.` }]);
+    onScreen({ focus: pp.target, op: pp.op, preset });
+    return base;
   };
   /** 아직 적용 · 취소하지 않은 제안이 있는 가장 최근 답 */
   const openProposals = () => {
@@ -305,7 +313,9 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       .filter(([k, v]) => fresh || JSON.stringify(now[k] ?? null) !== JSON.stringify(v ?? null))
       .map(([k, v]) => {
         const f = fields.find((x) => x.key === k);
-        return fresh ? `${f?.label ?? k} ${show(f, v)}` : `${f?.label ?? k} ${show(f, now[k])} → ${show(f, v)}`;
+        // 지금 값이 빈 칸(고를 대상을 정하는 칸 등)은 고른 값만
+        const empty = now[k] === null || now[k] === undefined || now[k] === '' || (Array.isArray(now[k]) && !(now[k] as unknown[]).length);
+        return fresh || empty ? `${f?.label ?? k} ${show(f, v)}` : `${f?.label ?? k} ${show(f, now[k])} → ${show(f, v)}`;
       }).join(' · ');
   };
   const afterOp = (r: RunResult) => {
@@ -371,6 +381,23 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
   };
 
   const selGaps = (): Finding[] => (!sel ? [] : itemGaps(w, findings, sel.id));
+  /** 질문이 부른 통제 공백(제목을 그대로 담은 질문: 대시보드 · 공백 목록에서 누름, 「조치하기」)의 검증된 조치 계획을 제안으로.
+   *  엔진이 조작을 돌려 보고 그 공백이 닫히는 차례만 낸다(model/fixPlan.ts). 주기 작업이 실어 온 계획을 지금 그래프에 다시 돌려 보고, 맞지 않으면 여기서 찾는다.
+   *  역할로 보는 중이어도 설치 전체 그래프에서 찾고 돌려 본다(범위 밖 항목을 바꾸는 계획은 내지 않는다) */
+  const planProposals = (q: string): Proposal[] => {
+    const whole = ont.whole ?? w;
+    return findings.filter((f) => f.title.length >= 6 && q.includes(f.title)).slice(0, 2).flatMap((f) => {
+      const shipped = LIVE.snap?.plans?.[f.id];
+      const p: Plan | null = (shipped && replayPlan(whole, f, shipped)) || planFor(whole, f, 250);
+      if (!p || p.steps.some((s) => !w.has(s.target))) return [];
+      const n = p.steps.length;
+      const why = `엔진이 미리 돌려 보니 ${n > 1 ? `이 ${n}걸음을 차례로 하면` : '이대로 하면'} 「${f.title}」${josa(f.title, '이', '가')} 닫힙니다`
+        + (p.steps.some((s) => s.gate === 'pending') ? ' · 결재가 걸린 걸음은 승인되면 적용' : '')
+        + (p.subjectSide ? ' · 사람 · 에이전트 쪽을 바꾸는 조치(통제 설정은 그대로)' : '')
+        + (p.opens.length ? ` · 대신 새로 생기는 공백: ${p.opens.slice(0, 2).join(', ')}` : '');
+      return p.steps.map((s, i) => ({ target: s.target, op: s.op, label: s.label, values: s.values, reason: i === 0 ? why : `${i + 1}/${n}걸음` }));
+    });
+  };
   const postGaps = (q: string) => {
     if (!sel) return;
     const scope = new Set([sel.id, ...w.out(sel.id).map((x) => x.id), ...w.in(sel.id).map((x) => x.id)]);
@@ -422,7 +449,8 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
         return;
       }
       setMsgs((ms) => [...ms, { id: seq++, who: 'me', text: q }]);
-      (/^(전부|모두|다)/.test(plain(q)) ? pend.list : pend.list.slice(0, 1)).forEach((pp) => applyProposal(pend.m.id, pp));
+      // 여럿이면 차례로: 앞 제안이 바로 적용된 그래프 위에서 다음 제안을 돌린다(조치 계획의 걸음은 앞 걸음을 전제로 한다)
+      (/^(전부|모두|다)/.test(plain(q)) ? pend.list : pend.list.slice(0, 1)).reduce((cur, pp) => applyProposal(pend.m.id, pp, cur), w);
       return;
     }
     // 열린 제안이 없는데 「적용해 · 응」만 말하면 질문으로 넘기지 않는다(무엇을 바꿀지 모르는 채 다른 화면이 열리지 않게)
@@ -489,7 +517,11 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       text: m.text,
       ...((m.proposals ?? []).length ? { proposals: (m.proposals ?? []).map((pp) => ({ target: pp.target, op: pp.op, label: pp.label, values: pp.values, done: (m.done ?? []).includes(pkey(pp)) || !!m.stale })) } : {}),
     }));
-    postLater(q, async () => {
+    const planned = planProposals(resolved);
+    // 검증된 조치 계획을 앞에, 대화 모델의 제안은 같은 것을 빼고 뒤에
+    const withPlan = (r: Omit<Msg, 'id' | 'who'>): Omit<Msg, 'id' | 'who'> => (planned.length
+      ? { ...r, proposals: [...planned, ...(r.proposals ?? []).filter((x) => !planned.some((y) => y.target === x.target && y.op === x.op))] } : r);
+    postLater(q, async () => withPlan(await (async (): Promise<Omit<Msg, 'id' | 'who'>> => {
       // 규칙 이름으로 물었는데(「권한을 나눠 줄 수 있는 일반 사용자 있어?」) 화면 규칙이 확정 계산을 못 하면 그 규칙이 낸 통제 공백이 확정 답이다(화면이 센다).
       // 화면 규칙이 셀 수 있는 질문(「네트워크 정책 없는 워크로드」 18개)은 그 계산을 그대로 쓴다. 대화 모델은 그 위에 설명 · 조치만 덧붙인다
       const computed = ask(w, findings, resolved);
@@ -554,7 +586,7 @@ ${more}` : rule.text) : g.answer;
         return { text: `「${first.title}」(${first.sub})로 이동했습니다.`, engine };
       }
       return { text: late ? LATE : NOT_READ, examples: samples, engine };
-    });
+    })()));
   };
 
   // 바깥에서 넣은 질문(같은 것을 두 번 넣지 않는다)
@@ -695,7 +727,7 @@ ${more}` : rule.text) : g.answer;
                     const gone = (m.done ?? []).includes(pkey(pp)) || !!m.stale;
                     const vals = valuesText(pp);
                     return (
-                    <div key={pp.target + pp.op} className={`chat-proposal ${gone ? 'done' : ''}`}>
+                    <div key={pkey(pp)} className={`chat-proposal ${gone ? 'done' : ''}`}>
                       <div className="chat-proposal-title"><b>{pp.label}</b><span className="chat-sub"> · {w.get(pp.target)!.title}</span></div>
                       {vals && <div className="chat-proposal-vals">{vals}</div>}
                       <div className="chat-proposal-why">{pp.reason}</div>

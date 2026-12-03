@@ -230,8 +230,14 @@ class Session:
         if n.get("gap"):
             g = n["gap"]
             out["gap"] = {"severity": g["severity"], "kind": g["kind"], "fix": g["fix"], "where": g["where"], "affected": len(g["affected"]),
-                          "anchor": self.idx.label_of.get(g.get("anchor") or "", None)}
+                          "anchor": self.idx.label_of.get(g.get("anchor") or "", None),
+                          **({"verified_plan": self._plan(g)} if g.get("plan") else {})}
         return out
+
+    def _plan(self, g: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """엔진이 돌려 보고 그 공백이 닫히는 것을 확인한 조작 차례(콘솔이 실어 보낸 것). 제안은 이 차례대로 한다"""
+        return [{"target_id": x["target"], "target": self.idx.label_of.get(x["target"], x["target"]), "op": x["op"], "label": x["label"], "change": x.get("summary", ""),
+                 **({"approval": True} if x.get("approval") else {})} for x in (g.get("plan") or [])[:8]]
 
     def _gaps(self) -> List[Dict[str, Any]]:
         return [n["gap"] | {"id": u} for u, n in self.idx.node.items() if n.get("gap")]
@@ -656,7 +662,9 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
             by.setdefault(idx.type_label.get(idx.type_of[u], idx.type_of[u]), []).append(idx.label_of[u])
         scope = " · ".join(f"{t} {len(xs)}(「" + "」, 「".join(xs[:4]) + "」" + (" 등" if len(xs) > 4 else "") + ")" for t, xs in by.items())
         ctx.append(f"질문이 부른 통제 공백: 「{g['title']}」(id {g['id']}" + (f", 규칙 「{g['ruleTitle']}」" if g.get("ruleTitle") else "") + f", 조치 구분 {g['kind']}, 조치 {g['fix']}"
-                   + (f", 기준 항목 「{idx.label_of[anchor]}」 id {anchor}" if anchor in idx.node else "") + (f", 걸린 항목 {scope}" if scope else "") + ")")
+                   + (f", 기준 항목 「{idx.label_of[anchor]}」 id {anchor}" if anchor in idx.node else "") + (f", 걸린 항목 {scope}" if scope else "")
+                   + (", 엔진이 돌려 보고 닫히는 것을 확인한 조치 차례 " + " → ".join(f"{x['label']}(대상 「{idx.label_of.get(x['target'], x['target'])}」 id {x['target']}, 조작 {x['op']})" for x in g["plan"][:6])
+                      + (" · 사람 · 에이전트 쪽 조치" if g.get("planSubjectSide") else "") if g.get("plan") else "") + ")")
     # 질문에 나온 종류 말(옴니퓨즈 종류 링크)과 그 종류의 실제 속성 · 값 예시: 조건 검색을 처음부터 맞는 표기로 하게 한다
     kinds = [c[2:] for c in A.AegisGraph(idx, question)._class_hits() if c[2:] != A.GAP][:3]
     for t in kinds:

@@ -44,6 +44,8 @@ export interface Ontology {
   summaries: Map<string, Summary>;
   /** 관점(담당자)으로 보는 중이면 그 관점과 남긴 항목(대화 서버도 이 범위 안에서 찾는다) */
   scope?: { view: string; label: string; ids: string[] };
+  /** 범위로 자른 판이면 자르기 전 그래프(조치 계획은 설치 전체에서 찾고 돌려 본다) */
+  whole?: World;
 }
 
 /** 관점 하나(model/viewpoint.ts)의 범위로 자른 온톨로지. 판정은 설치 전체에서 한 결과를 쓰고(일부만 보고 다시 판정하면 범위 밖 항목이 없어 거짓 공백이 난다)
@@ -65,6 +67,7 @@ export function scopeOntology(ont: Ontology, viewId: string | null): Ontology {
     baseFindings: trim(ont.baseFindings),
     summaries: new Map([...ont.summaries].filter(([k]) => ids.has(k))),
     scope: { view: v.id, label: v.label, ids: [...ids] },
+    whole: ont.world,
   };
 }
 

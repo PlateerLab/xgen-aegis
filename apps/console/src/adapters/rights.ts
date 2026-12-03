@@ -141,8 +141,8 @@ function zeroOf(desc: string): string | undefined {
   return m ? `0(${m[1].trim().replace(/(합니다|입니다|됩니다)$/, '').trim()})` : undefined;
 }
 /** 설치의 설정 카탈로그를 운영 설정 Object 로 옮긴다. 이미 있는 설정(관리 API · 제품 사실)은 그 키의 설치 값으로 덮는다
- * (제품에 없다고 적은 사실도 설치에 그 키가 있으면 있는 설정이 된다). menu 는 그 설치에서 설정 카탈로그를 목록으로 보여 주는 화면 */
-export function addSettings(d: Record<string, J>, ctx: Ctx & { menu: string; idOf: (key: string) => string }): void {
+ * (제품에 없다고 적은 사실도 설치에 그 키가 있으면 있는 설정이 된다). menuOf 는 그 설정을 보이는 화면(설정 키 → 메뉴, 모르면 '') */
+export function addSettings(d: Record<string, J>, ctx: Ctx & { menuOf: (key: string) => string; idOf: (key: string) => string }): void {
   const cats: Record<string, J> = d.config?.categories ?? {};
   const byKey = new Map(ctx.objects.filter((x) => x.type === 'Setting').map((x) => [String(x.props.key), x]));
   Object.entries(cats).forEach(([cat, c]) => Object.entries((c?.configs ?? {}) as Record<string, J>).forEach(([k, row]) => {
@@ -150,7 +150,7 @@ export function addSettings(d: Record<string, J>, ctx: Ctx & { menu: string; idO
     const desc = row?.description ? maskText(tidy(String(row.description))) : '';
     const op = secret ? undefined : optionsOf(row);
     const props: Obj['props'] = Object.fromEntries(Object.entries({
-      key: k, value: settingValue(row), exists: true, readFrom: 'catalog', category: cat, menu: ctx.menu || undefined,
+      key: k, value: settingValue(row), exists: true, readFrom: 'catalog', category: cat, menu: ctx.menuOf(k) || undefined,
       desc: desc || undefined, defaultValue: secret ? undefined : settingValue({ current_value: row?.default_value }),
       optionValues: op?.values, optionLabels: op?.labels, zero: zeroOf(desc), secret: secret || undefined,
     }).filter(([, v]) => v !== undefined && v !== '')) as Obj['props'];

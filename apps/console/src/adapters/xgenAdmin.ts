@@ -5,6 +5,7 @@
 // 아이디는 원본의 키에서 만든다(사람 u-<id>, Geny wf-<workflow_id>, 결재 행위 act-<action_type>, Geny 별 자원 ws- · sbx- · snap- · mem-<workflow_id>, 토큰 한도 정책 tq-<id> …).
 // 그래서 다시 읽어도 같은 대상은 같은 아이디라, 두 번 읽은 결과를 비교하면 바뀐 것만 나온다(증분).
 
+import type { ShippedPlan } from '../model/fixPlan';
 import { parseEvidence } from '../model/evidence';
 import { ALWAYS_ON_FAMILIES, BUNDLE_EFFECTS, CODE_FACT_LINKS, CODE_LOCKED_BUNDLES, RESOURCE_GATES, DEPLOY_TEMPLATES, EVIDENCE_REPOS, FACT_BASIS, GENY, MCP_SERVER_FACTS, PLATFORM_FACT_IDS, REC_MODEL_LIMIT, SETTING_TARGETS, fillDeploy, gateLinks } from '../cases/geny';
 import { buildBaseline, type OrgValues } from '../model/baseline';
@@ -252,7 +253,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     const x = objects.find((y) => y.id === id);
     if (x) Object.entries(props).forEach(([k, t]) => { x.props[k] = fillDeploy(t, deploy, factOk(x.props.evidence)); });
   });
-  // 운영 설정: 설치의 설정 카탈로그 전부(사실의 설정도 설치에 그 키가 있으면 설치 값으로). 메뉴는 그 설치에서 설정 카탈로그를 목록으로 보여 주는 화면
+  // 운영 설정: 설치의 설정 카탈로그 전부(사실의 설정도 설치에 그 키가 있으면 설치 값으로). 메뉴는 그 설정을 보이는 화면
   const sameApi = (a: unknown, b: unknown) => String(a ?? '').split('?')[0].replace(/\/+$/, '') === String(b ?? '').split('?')[0].replace(/\/+$/, '');
   // 설정 카탈로그를 목록(region · table)으로 읽는 화면 가운데, 화면의 API 중 설정 카탈로그 API 비중이 가장 큰 화면(설정 전용 화면)
   const cfgPath = String(raw.urls?.config ?? '').split('?')[0].replace(/\/+$/, '');
@@ -261,8 +262,19 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const screens = (raw.screens?.screens ?? []) as J[];
   const listed = screens.filter((sc) => ((sc?.apis ?? []) as J[]).some((a) => a?.method === 'GET' && sameApi(a.path, cfgPath) && ['region', 'table'].includes(a.role)));
   const fromCode = screens.filter((sc) => sc?.derived && (sc?.menu ?? []).length && ((sc?.apis ?? []) as J[]).some((a) => String(a?.path ?? '').startsWith(`${cfgPath}/`) || sameApi(a?.path, cfgPath)));
-  const configScreen = !cfgPath ? undefined : (listed.length ? listed : fromCode).sort((a, b) => share(b) - share(a))[0];
-  addSettings(d, { o, l, has: (id) => has.has(id), objects, menu: configScreen ? (configScreen.menu ?? []).join(' > ') : '', idOf: settingIdOf });
+  // 설정 하나를 보이는 화면은 화면 기능 코드가 적은 설정 키(scan-screens 의 keys)로 가른다: 그 키를 적은 설정 카탈로그 화면(여럿이면 다루는 설정 분류가 적은, 더 좁은 화면),
+  // 어느 화면도 적지 않은 설정은 설정 카탈로그 화면(계약이 목록으로 읽는 화면, 계약이 없으면 여러 분류의 키를 다루는 화면, 키를 적은 화면이 없으면 설정 API 비중이 큰 화면)
+  const catOf = new Map<string, string>(Object.entries((d.config?.categories ?? {}) as Record<string, J>).flatMap(([cat, c]) => Object.keys((c?.configs ?? {}) as Record<string, J>).map((k) => [k, cat] as [string, string])));
+  const spread = (sc: J) => new Set(((sc?.keys ?? []) as string[]).map((k) => catOf.get(k)).filter(Boolean)).size;
+  const readsCfg = (sc: J) => ((sc?.apis ?? []) as J[]).some((a) => String(a?.path ?? '').startsWith(`${cfgPath}/`) || sameApi(a?.path, cfgPath));
+  // 관리 화면(관리설정 사이드바)만: 사용자 화면이 같은 키를 읽어도 그 설정을 바꾸는 곳은 관리 화면이다
+  const keyed = !cfgPath ? [] : screens.filter((sc) => (sc?.menu ?? []).length && sc.scope !== 'main' && readsCfg(sc) && spread(sc) > 0);
+  const configScreen = !cfgPath ? undefined : listed.length ? listed.sort((a, b) => share(b) - share(a))[0]
+    : keyed.some((sc) => sc.derived) ? keyed.filter((sc) => sc.derived).sort((a, b) => spread(b) - spread(a))[0] : fromCode.sort((a, b) => share(b) - share(a))[0];
+  const menuOfScreen = (sc: J | undefined) => (sc ? ((sc.menu ?? []) as string[]).join(' > ') : '');
+  const narrow = [...keyed].sort((a, b) => spread(a) - spread(b));
+  const settingScreen = (key: string) => menuOfScreen(narrow.find((sc) => sc !== configScreen && ((sc.keys ?? []) as string[]).includes(key)) ?? configScreen);
+  addSettings(d, { o, l, has: (id) => has.has(id), objects, menuOf: settingScreen, idOf: settingIdOf });
   /** 설정 키로 운영 설정 아이디를 찾는다(없으면 그 키의 새 아이디: 링크는 양끝이 있을 때만 생긴다) */
   const sid = (key: string) => objects.find((x) => x.type === 'Setting' && x.props.key === key)?.id ?? settingIdOf(key);
 
@@ -923,6 +935,8 @@ export interface LiveSnapshot {
   /** 운영 정책(설치 파일의 policy): 한도 임박 기준 · 슈퍼유저 비율 · 결재 대기 일수 */
   policy?: Record<string, number>;
   changes: LiveChange[];
+  /** 통제 공백마다 그 공백을 닫는 콘솔 조작 차례(주기 작업이 미리 찾아 돌려 본 것, model/fixPlan.ts). 공백 id → 계획 */
+  plans?: Record<string, ShippedPlan>;
 }
 
 /** 동기화한 관리 주소 → 원본 이름(호스트 첫 마디). 모르면 「제품」 */

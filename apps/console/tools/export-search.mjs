@@ -15,6 +15,7 @@ try {
   const D = await server.ssrLoadModule('/src/model/describe.ts');
   const M = await server.ssrLoadModule('/src/model/manage.ts');
   const L = await server.ssrLoadModule('/src/model/lineage.ts');
+  const P = await server.ssrLoadModule('/src/model/fixPlan.ts');
   // 설치 데이터가 없으면 제품 예시(화면과 같다). 대화 서버 시험 그래프(server/tests/fixtures/example-graph.json)는 이것으로 만든다
   const snap = await putInstallData(server, HOME);
   if (snap.source === '예시') console.log('설치 데이터(public/data/live.json) 없음: 제품 예시로 만듭니다');
@@ -76,6 +77,11 @@ try {
     kind: R.KIND_LABEL[f.kind] ?? f.kind, fix: f.fix ?? '', where: f.where ?? '', anchor: f.anchor ?? null, affected: f.affected ?? [],
     // 규칙 이름과 설명: 공백 제목(「… 9명」)과 다른 말로 물어도(「권한을 나눠 줄 수 있는 일반 사용자 있어?」) 검색이 그 공백을 찾게
     ruleTitle: ruleTitle.get(f.rule) ?? '', detail: f.detail ?? '',
+    // 이 공백을 닫는 검증된 조치 차례(주기 작업이 찾아 데이터에 실은 계획을 이 그래프에 다시 돌려 본 것): 대화 모델이 이 차례로 제안한다
+    ...(() => {
+      const p = snap.plans?.[f.id] ? P.replayPlan(w, f, snap.plans[f.id]) : null;
+      return p ? { plan: p.steps.map((s) => ({ target: s.target, op: s.op, label: s.label, summary: s.summary, ...(s.gate === 'pending' ? { approval: true } : {}) })), ...(p.subjectSide ? { planSubjectSide: true } : {}) } : {};
+    })(),
   }));
   const types = Object.fromEntries(S.OBJECT_TYPES.map((t) => [t.id, { label: t.label, group: t.group, ...(S.TYPE_ALIASES[t.id]?.length ? { aliases: S.TYPE_ALIASES[t.id] } : {}), ...(S.BASE_TYPE_IDS.has(t.id) ? {} : { screenList: true }) }]));
   // 심각도(높은 것부터) · 조치 구분 표기: 검색 서버가 정렬 · 말에 같은 표기를 쓴다
