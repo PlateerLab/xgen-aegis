@@ -304,6 +304,7 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'records', label: '남는 기록', type: 'string' },
       { key: 'adminView', label: '관리 화면', type: 'bool', desc: '관리자가 현황을 조회하는 화면 또는 관리 API 가 있는가' },
       { key: 'onFail', label: '판단 실패한 경우', type: 'string' },
+      { key: 'zeroLimit', label: '한도 0 인 정책', type: 'enum', readonly: true, options: { unavailable: '판정 불가(실행하지 않음)', skip: '그 정책을 건너뜀(한도 없음)' }, desc: '한도가 0 인 활성 정책을 제품의 한도 판정이 어떻게 다루는가(제품 판마다 다르다)' },
       { key: 'evidence', label: '근거', type: 'string', readonly: true },
     ],
   },

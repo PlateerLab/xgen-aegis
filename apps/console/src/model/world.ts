@@ -112,6 +112,8 @@ export class World {
   private readonly inIdx = new Map<string, Link[]>();
   /** 읽기 추적 중이면 규칙이 본 미연결 항목(props.unread · 판 확인 안 됨) id 를 모은다 */
   private seen?: Set<string>;
+  /** 읽기 추적 중이면 규칙이 항목마다 훑다가 값을 몰라 건너뛴 항목 id 를 모은다(known) */
+  private skipped?: Set<string>;
   /** 읽기 추적 중이면 규칙이 찾았는데 이 설치에 없는 설정 · 결재 행위 키를 모은다 */
   private missed?: Set<string>;
 
@@ -128,15 +130,17 @@ export class World {
   }
 
   /** fn 을 돌리는 동안 본 미연결 항목 id. 규칙이 그 값을 보고 판정했는지 안다 */
-  track<T>(fn: () => T): { result: T; unread: string[]; missing: string[] } {
-    const prev = this.seen, prevMissed = this.missed;
+  track<T>(fn: () => T): { result: T; unread: string[]; skipped: string[]; missing: string[] } {
+    const prev = this.seen, prevSkipped = this.skipped, prevMissed = this.missed;
     this.seen = new Set();
+    this.skipped = new Set();
     this.missed = new Set();
     try {
       const result = fn();
-      return { result, unread: [...this.seen], missing: [...this.missed] };
+      return { result, unread: [...this.seen], skipped: [...this.skipped], missing: [...this.missed] };
     } finally {
       this.seen = prev;
+      this.skipped = prevSkipped;
       this.missed = prevMissed;
     }
   }
@@ -161,6 +165,16 @@ export class World {
 
   ofType(type: string) {
     return this.sawAll(this.objects.filter((o) => o.type === type));
+  }
+
+  /** 항목마다 따로 공백을 내는 규칙의 훑기: 그 종류에서 match(값이 아닌 사실만 보는 조건)에 드는 항목 중 값을 아는 것만 돌려준다.
+   *  원본을 읽지 못한 항목은 그 항목만 모르고(읽은 항목의 공백까지 숨기지 않는다), 규칙이 공백을 하나도 내지 못한 경우에만
+   *  그 항목 때문에 판정 못 함이 된다 */
+  known(type: string, match: (o: Obj) => boolean = () => true) {
+    const all = this.objects.filter((o) => o.type === type && match(o));
+    const unknown = (o: Obj) => o.props.unread === true || o.props.unverified === true;
+    if (this.skipped) all.filter(unknown).forEach((o) => this.skipped!.add(o.id));
+    return all.filter((o) => !unknown(o));
   }
 
   out(id: string, type?: string) {

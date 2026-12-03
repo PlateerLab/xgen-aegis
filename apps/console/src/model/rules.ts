@@ -724,7 +724,7 @@ export const RULES: Rule[] = [
     id: 'fail-open', title: '판단하지 못한 경우 통과하는 동작', category: 'approval',
     when: '운영 설정.실패한 경우 통과 = 예 인 경우(결재 규칙 없음 · 발행본 없음 · 도구 제외 실패 · 하위 에이전트 실행처럼 막지 않고 진행하는 동작)',
     // 설정이 닿는 대상(configures)이 하나도 없으면 내지 않는다. 설정한 도구를 쓰는 에이전트와 설정한 러너에서 실행되는 에이전트도 대상이다
-    run: (w) => w.ofType('Setting').filter((s) => s.props.failOpen === true && w.out(s.id, 'configures').length > 0).map((s) => ({
+    run: (w) => w.known('Setting', (s) => s.props.failOpen === true && w.out(s.id, 'configures').length > 0).map((s) => ({
       id: `fail-open:${s.id}`, rule: 'fail-open', title: `${s.title}: ${fmtSetting(s.props.value, String(s.props.key ?? ''))}`,
       severity: (s.props.area === 'isolation' || s.props.area === 'tool' ? 'high' : 'mid') as Severity, kind: (s.props.exists === false ? 'product' : 'setting') as FindingKind, category: ((s.props.area as Category) ?? 'approval'),
       affected: ids([
@@ -1373,7 +1373,7 @@ export const RULES: Rule[] = [
     when: '통제를 정하는 운영 설정이 제품에 없거나 통제를 적용하는 값이 아니고 그 설정이 닿는 대상이 있는 경우(비밀값 전달 · 패키지 허용 목록 · 공유 범위 · 에이전트 용도 구분 · 모델 변경 제한 · 토큰 한도 단위 · 실행 예산 · 결과물 저장 결재)',
     // 제품에 추가한 한 턴 한도의 값(0 은 무제한)은 규칙 turn-budget 이 본다
     // 대상: 없을 때의 심각도를 사실이 적은 통제 설정(severity)
-    run: (w) => w.ofType('Setting').filter((s) => s.props.failOpen !== true && typeof s.props.severity === 'string' && w.out(s.id, 'configures').length > 0).flatMap((s) => {
+    run: (w) => w.known('Setting', (s) => s.props.failOpen !== true && typeof s.props.severity === 'string' && w.out(s.id, 'configures').length > 0).flatMap((s) => {
       const key = String(s.props.key);
       const state = controlState(w, key);
       if (!state || state === 'closed' || (state === 'open' && s.props.closedWhen === 'nonzero')) return [];
@@ -1437,11 +1437,17 @@ export const RULES: Rule[] = [
     when: '활성 정책.한도 < 1 인 경우',
     run: (w) => {
       const all = w.ofType('TokenDepth').find((d) => d.props.key === 'all_users');
-      return w.ofType('TokenQuotaPolicy').filter((p) => p.props.active === true && Number(p.props.tokenLimit) < 1).map((p) => ({
+      const zero = w.ofType('TokenQuotaPolicy').filter((p) => p.props.active === true && Number(p.props.tokenLimit) < 1);
+      if (!zero.length) return [];
+      // 한도 0 을 제품이 어떻게 다루는지는 판마다 다르다(사용량 한도 자원의 사실): 판정 불가로 모든 실행을 막거나, 그 정책만 건너뛴다
+      const skip = w.find('ResourceKind', (k) => k.props.key === 'quota')?.props.zeroLimit === 'skip';
+      return zero.map((p) => ({
         id: `token-zero-limit:${p.id}`, rule: 'token-zero-limit', title: `${p.title}: 한도 0`, severity: 'high' as const, kind: 'setting' as const, category: 'budget' as const,
-        affected: ids(all ? [p, all] : [p]), anchor: p.id,
-        detail: '한도가 0 인 활성 정책이 하나라도 있으면 대상이 아닌 사용자까지 모든 실행이 판정 불가로 중단됩니다.',
-        fix: '한도를 1 이상으로 변경하거나 정책을 비활성으로 둡니다.',
+        affected: ids(all && !skip ? [p, all] : [p]), anchor: p.id,
+        detail: skip
+          ? '한도가 0 인 정책은 한도 판정에서 건너뜁니다. 막으려던 대상이 오히려 이 정책의 한도 없이 실행됩니다(관리 화면은 0 을 저장할 수 있습니다).'
+          : '한도가 0 인 활성 정책이 하나라도 있으면 대상이 아닌 사용자까지 모든 실행이 판정 불가로 중단됩니다.',
+        fix: skip ? '막으려면 정책을 비활성으로 두고 사용 권한을 거두고, 한도를 주려면 1 이상으로 변경합니다.' : '한도를 1 이상으로 변경하거나 정책을 비활성으로 둡니다.',
         where: placeOfType('TokenQuotaPolicy'),
       }));
     },
@@ -1467,7 +1473,7 @@ export const RULES: Rule[] = [
     run: (w) => {
       const out: Finding[] = [];
       // 실행당 비용 상한: 설정이 속한 설치 분류가 곧 제공사다(설정 카탈로그의 분류)
-      w.ofType('Setting').filter((s) => /_MAX_BUDGET_USD$/.test(String(s.props.key)) && s.props.exists !== false && settingNum(s) === 0 && s.props.category).forEach((s) => {
+      w.known('Setting', (s) => /_MAX_BUDGET_USD$/.test(String(s.props.key)) && s.props.exists !== false && !!s.props.category).filter((s) => settingNum(s) === 0).forEach((s) => {
         const cat = String(s.props.category).toLowerCase();
         const models = w.ofType('LlmModel').filter((m) => String(m.props.provider ?? '').toLowerCase() === cat && modelUsers(w, m).length > 0);
         if (!models.length) return;
@@ -1480,7 +1486,7 @@ export const RULES: Rule[] = [
         });
       });
       // 한 턴 한도(0 이 무제한): 제품에 없는 동안은 규칙 control-missing 이 보고, 제품에 추가한 뒤에는 값 0 을 여기서 본다
-      w.ofType('Setting').filter((t) => t.props.closedWhen === 'nonzero').forEach((t) => {
+      w.known('Setting', (t) => t.props.closedWhen === 'nonzero').forEach((t) => {
         const key = String(t.props.key);
         if (controlState(w, key) !== 'open') return;
         out.push({
@@ -1595,7 +1601,7 @@ export const RULES: Rule[] = [
     id: 'auth-key', title: '인증 토큰 · 키', category: 'isolation',
     when: '인증 토큰 · 키가 관리 API 응답에 원문으로 실리거나, 빈 값인 경우 인증 없이 열리거나, 원문으로 보관하면서 만료가 없거나, 교체 절차 또는 발급 · 교체 기록이 없는 경우',
     run: (w) => {
-      const keys = w.ofType('AuthKey');
+      const keys = w.known('AuthKey');
       const withTargets = (xs: Obj[]) => ids([...xs, ...xs.flatMap((k) => w.out(k.id, 'authenticates'))]);
       const names = (xs: Obj[]) => xs.map((k) => k.title).join(' · ');
       const out: Finding[] = keys.filter((k) => k.props.adminReadable === true).map((k) => ({
@@ -1773,10 +1779,11 @@ export function judge(w: World): { findings: Finding[]; unjudged: Unjudged[] } {
   const findings: Finding[] = [];
   const unjudged: Unjudged[] = [];
   RULES.forEach((r) => {
-    const { result, unread, missing } = w.track(() => r.run(w));
-    // 미연결 항목을 봤거나, 찾는 설정 · 행위가 이 설치에 없어 아무 공백도 내지 못했으면 판정하지 못한 것이다(없다고 통과로 보지 않는다)
+    const { result, unread, skipped, missing } = w.track(() => r.run(w));
+    // 미연결 항목을 봤거나, 찾는 설정 · 행위가 이 설치에 없거나 항목마다 훑다 값을 몰라 건너뛴 항목이 있어 아무 공백도 내지 못했으면
+    // 판정하지 못한 것이다(없다고 통과로 보지 않는다)
     if (unread.length) unjudged.push({ rule: r.id, title: r.title, unread, ...(missing.length ? { missing } : {}) });
-    else if (!result.length && missing.length) unjudged.push({ rule: r.id, title: r.title, unread: [], missing });
+    else if (!result.length && (missing.length || skipped.length)) unjudged.push({ rule: r.id, title: r.title, unread: skipped, ...(missing.length ? { missing } : {}) });
     else findings.push(...result);
   });
   // 조치 위치를 적지 않은 공백은 기준 항목이 있는 화면(그 항목의 메뉴, 없으면 그 종류의 관리 화면)

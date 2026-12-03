@@ -102,10 +102,10 @@ export function gateLinks(objects: Obj[]): Link[] {
 }
 
 // ── 플랫폼 사실: 자원 종류(코드에서 읽은 단위 · 한도 출처 · 변경 권한 · 남는 기록). 건수는 실데이터 어댑터가 채운다 ──
-type RkText = { limit: string; changeBy: string; records: string; onFail: string; evidence: string };
+type RkText = { limit: string; changeBy: string; records: string; onFail: string; evidence: string; facts?: Obj['props'] };
 const rk = (key: string, family: string, unit: string, title: string, limitBy: string, changeLog: string, adminView: boolean, t: RkText, instanceType = '') => {
   if (/\{[A-Z0-9_]+:/.test(t.limit)) DEPLOY_TEMPLATES[`rk-${key}`] = { limit: t.limit };
-  return o(`rk-${key}`, 'ResourceKind', title, { key, family, unit, instanceType, limitBy, limit: fillDeploy(t.limit), changeBy: t.changeBy, changeLog, records: t.records, adminView, onFail: t.onFail, evidence: t.evidence });
+  return o(`rk-${key}`, 'ResourceKind', title, { key, family, unit, instanceType, limitBy, limit: fillDeploy(t.limit), changeBy: t.changeBy, changeLog, records: t.records, adminView, onFail: t.onFail, evidence: t.evidence, ...t.facts });
 };
 const DEPLOY_ONLY = '배포 설정으로만 변경합니다.';
 /** 사용자 전용 워커 파드의 한도 글(유휴 회수 시간은 파드 재고 응답의 값) */
@@ -486,7 +486,9 @@ const RESOURCE_KINDS: Obj[] = [
     changeBy: '토큰 한도 정책 권한(admin.user-token-policy:manage)으로 결재 없이 변경하고 저장 즉시 적용됩니다.',
     records: '사용량 표와 한도 감사 표(token_quota_audit_logs)에 남지만 감사 표를 조회하는 화면과 API 가 없습니다.',
     onFail: '실행 입구는 정책 저장소 장애나 형식 오류가 있는 경우 실행하지 않습니다. 앱 LLM 과 RSI 정리는 판정에 실패한 경우 통과합니다.',
-    evidence: 'WF controller/workflow/utils/quota_check.py:1-36,529,740-781 · quota_resolution.py:11-48,63-72 · CORE controller/admin/adminUserTokenPolicyController.py:320-372',
+    // 한도 0 인 활성 정책은 정책을 읽는 단계의 형식 오류(한도 1 이상)라 판정 불가
+    evidence: 'WF controller/workflow/utils/quota_check.py:1-36,84-92,164,172-174,529,740-781 · quota_resolution.py:11-48,63-72 · CORE controller/admin/adminUserTokenPolicyController.py:320-372',
+    facts: { zeroLimit: 'unavailable' },
   }, 'TokenQuotaPolicy'),
   rk('llmkey', 'model', 'install', 'LLM 키', 'setting', 'table', true, {
     limit: '관리자 설정 LLM_CREDENTIAL_BINDING_ENABLED 로 에이전트별 키 선택을 켭니다. 키 선택 순서는 노드에 입력한 키 → 에이전트가 선택한 키 → 공용 키 → 환경 변수입니다.',

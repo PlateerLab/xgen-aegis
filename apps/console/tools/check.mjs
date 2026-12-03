@@ -672,6 +672,26 @@ engine('설정 카탈로그 저장 조작은 그 설정을 보이는 화면 것�
   if (!pooled) throw new NoContract('원본의 줄 전부를 쓰는 설정 저장 조작이 없는 판');
   return [bad.length === 0, `줄 전부 저장 조작 ${pooled}개${bad.length ? ` · 다른 화면 설정에 붙음 ${bad.length}(${bad.slice(0, 2).join(' | ')})` : ''}`];
 });
+const propsOf = (w, change) => new World(w.objects.map((x) => (change[x.id] ? { ...x, props: { ...x.props, ...change[x.id] } } : x)), w.links);
+engine('못 읽은 항목은 그 항목만 모름: 항목마다 판정하는 규칙이 읽은 항목의 공백을 숨기지 않음', () => {
+  // 상관없는 설정 하나를 못 읽어도 실패한 경우 통과 공백은 그대로, 공백을 낼 설정을 모두 못 읽으면 그 규칙은 판정 못 함(없다고 통과로 보지 않는다)
+  const o = m.buildOntology(G, null);
+  const hits = o.findings.filter((f) => f.rule === 'fail-open');
+  const other = o.world.objects.find((x) => x.type === 'Setting' && x.props.failOpen !== true && !hits.some((f) => f.anchor === x.id));
+  const a = R.judge(propsOf(o.world, { [other.id]: { unread: true } }));
+  const b = R.judge(propsOf(o.world, Object.fromEntries(hits.map((f) => [f.anchor, { unread: true }]))));
+  const kept = hits.length > 0 && hits.every((f) => a.findings.some((g) => g.id === f.id)) && !a.unjudged.some((u) => u.rule === 'fail-open');
+  const held = !b.findings.some((f) => f.rule === 'fail-open') && b.unjudged.some((u) => u.rule === 'fail-open');
+  return [kept && held, `실패한 경우 통과 공백 ${hits.length}개 · 다른 설정을 못 읽어도 ${kept ? '그대로' : '숨음'} · 공백 낼 설정을 모두 못 읽으면 ${held ? '판정 못 함' : '잘못 판정'}`];
+});
+engine('한도 0 인 정책의 설명은 그 판의 제품 동작(사용량 한도 자원의 사실)을 따름', () => {
+  const o = m.buildOntology(G, null);
+  const p = o.world.objects.find((x) => x.type === 'TokenQuotaPolicy' && x.props.active === true);
+  const quota = o.world.objects.find((x) => x.type === 'ResourceKind' && x.props.key === 'quota');
+  const zero = (fact) => R.judge(propsOf(o.world, { [p.id]: { tokenLimit: 0 }, [quota.id]: { zeroLimit: fact } })).findings.find((f) => f.id === `token-zero-limit:${p.id}`);
+  const stop = zero('unavailable'), skip = zero('skip');
+  return [!!stop && !!skip && /판정 불가/.test(stop.detail) && /건너뜁니다/.test(skip.detail), `판정 불가 판: ${stop?.detail.slice(0, 24) ?? '공백 없음'} · 건너뛰는 판: ${skip?.detail.slice(0, 24) ?? '공백 없음'}`];
+});
 console.log(`엔진 시험 ${enginePassed}/${engineTotal}${engineSkipped ? ` · 건너뜀 ${engineSkipped}(화면 계약이 없거나 그 종류의 조작이 없는 판: 그 기능이 있는 설치 데이터로 돌리면 함께 돈다, AEGIS_HOME=<설치 폴더>)` : ''}`);
 await server.close();
 if (fail) { console.error(`검사 실패 ${fail}건`); process.exit(1); }
