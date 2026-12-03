@@ -121,6 +121,16 @@ def test_general_question_is_answered_in_words_without_graph_items(monkeypatch):
     assert not r.get("general") and all("answer_general" not in x for x in seen)
 
 
+def test_general_call_shows_graph_items_the_question_names():
+    # 모델이 일반 질문이라 불러도 질문 말로 찾은 이 설치의 항목을 돌려줘, 제품 동작을 묻는 질문이면 그래프로 답하게 한다
+    i = idx()
+    name = next(lab for u, lab in i.label_of.items() if i.type_of[u] == "Setting" and len(lab) >= 4)
+    s = G.Session(i, f"{name} 은 실패하면 어떻게 돼?")
+    s.general_ok = True
+    r = s.call("answer_general", {})
+    assert r["ok"] and name in [h["name"] for h in r["graph_hits"]]
+
+
 @pytest.fixture()
 def server(monkeypatch):
     monkeypatch.setenv("AEGIS_GRAPH", str(GRAPH))
