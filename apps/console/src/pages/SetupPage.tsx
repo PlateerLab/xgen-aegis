@@ -24,7 +24,7 @@ function downloadChecklist(caseName: string, level: string, rows: (DiffRow & { l
   const lines = [['순서', '화면', '항목', '현재 값', '변경 값', '구분', '수준', '선행 조건', '확인'].map(q).join(',')];
   [...rows].sort((a, b) => a.where.localeCompare(b.where)).forEach((r, i) => lines.push([String(i + 1), r.where, r.item, r.before, r.after, KIND_LABEL[r.kind] ?? r.kind, r.levelLabel, r.pending.map(ruleTitle).join(' · '), ''].map(q).join(',')));
   lines.push('');
-  lines.push(['잔여 통제 공백', '화면', '통제 공백', '조치', '', '구분', ''].map(q).join(','));
+  lines.push(['잔여 보완 항목', '화면', '보완 항목', '조치', '', '구분', ''].map(q).join(','));
   left.forEach((f, i) => lines.push([String(i + 1), f.where, f.title, f.fix, '', KIND_LABEL[f.kind as keyof typeof KIND_LABEL] ?? f.kind, ''].map(q).join(',')));
   const blob = new Blob([String.fromCharCode(0xfeff) + lines.join(String.fromCharCode(13, 10))], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
@@ -159,12 +159,12 @@ export function SetupPage({ ont, applied, onApply, onReset, onGo }: Props) {
         <section className="card">
           <div className="card-head">
             <h3>변경 사항 미리보기</h3>
-            <span className="muted">{level} · 통제 공백 {preview.before.length} → {preview.after.length}</span>
+            <span className="muted">{level} · 보완 항목 {preview.before.length} → {preview.after.length}</span>
             <button className="btn" onClick={() => downloadChecklist(data.name, level, preview.rows.map((r) => ({ ...r, levelLabel: levelOf(r), pending: pending(r.requires) })), preview.after)}>적용 체크리스트 다운로드</button>
           </div>
           {localChanges > 0 && <p className="muted sm" style={{ margin: '0 0 10px' }}>로컬 변경 {localChanges}건은 통제 수준 적용 뒤에 적용됩니다.</p>}
           <div className="tiles small">
-            <div className="tile"><div className="tile-label">해소되는 통제 공백</div><div className="tile-value ok">{preview.closed.length}</div></div>
+            <div className="tile"><div className="tile-label">해소되는 보완 항목</div><div className="tile-value ok">{preview.closed.length}</div></div>
             <div className="tile"><div className="tile-label">잔여 · 설정으로 해결</div><div className="tile-value">{preview.after.filter((f) => f.kind === 'setting').length}</div></div>
             <div className="tile"><div className="tile-label">잔여 · 제품 보강</div><div className="tile-value">{preview.after.filter((f) => f.kind === 'product').length}</div></div>
             <div className="tile"><div className="tile-label">잔여 · 운영 조치</div><div className="tile-value">{preview.after.filter((f) => f.kind === 'ops').length}</div></div>
@@ -192,7 +192,7 @@ export function SetupPage({ ont, applied, onApply, onReset, onGo }: Props) {
           </table>
           {preview.after.length > 0 && (
             <>
-              <h4 className="sub-h">잔여 통제 공백</h4>
+              <h4 className="sub-h">잔여 보완 항목</h4>
               <ul className="finding-list">
                 {preview.after.map((f) => (
                   <li key={f.id}><span className={`sm ${f.severity === 'high' ? 'bad-text' : 'muted'}`}>{SEVERITY_LABEL[f.severity]}</span>{f.title}</li>
@@ -213,7 +213,7 @@ export function SetupPage({ ont, applied, onApply, onReset, onGo }: Props) {
           {isApplied ? (
             <div className="applied">
               <div className="applied-title">적용 완료</div>
-              <p>통제 공백이 {preview.before.length}건에서 {preview.after.length}건으로 변경되었습니다.</p>
+              <p>보완 항목이 {preview.before.length}건에서 {preview.after.length}건으로 변경되었습니다.</p>
               <div className="card-foot left">
                 <button className="btn primary" onClick={() => onGo('map')}>온톨로지 맵 보기</button>
                 <button className="btn" onClick={() => onGo('matrix')}>통제 매트릭스 보기</button>
@@ -222,7 +222,7 @@ export function SetupPage({ ont, applied, onApply, onReset, onGo }: Props) {
             </div>
           ) : (
             <div className="applied">
-              <p>{level} 적용 시 항목 {preview.rows.length}개가 변경되고 통제 공백 {preview.closed.length}건이 해소됩니다.</p>
+              <p>{level} 적용 시 항목 {preview.rows.length}개가 변경되고 보완 항목 {preview.closed.length}건이 해소됩니다.</p>
               <div className="card-foot left">
                 <button className="btn primary" onClick={() => onApply(choice)}>적용</button>
                 <button className="btn" onClick={() => setStep(2)}>이전</button>

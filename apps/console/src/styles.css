@@ -536,7 +536,7 @@ textarea.prop-input { width: 100%; resize: vertical; line-height: 1.5; display: 
 .shell.full .top { padding: 8px 16px; }
 .shell.full .top h1 { font-size: 16px; }
 
-/* 상세 서랍: 접는 구역 · 한 줄 통제 공백 */
+/* 상세 서랍: 접는 구역 · 한 줄 보완 항목 */
 .panel-body section.fold { padding: 0; }
 .panel-body section.fold h4 { margin: 0; }
 .fold-head { display: flex; align-items: center; width: 100%; padding: 11px 0; border: 0; background: none; font: inherit; color: var(--gray-500); font-weight: 700; font-size: 12px; cursor: pointer; text-align: left; }
@@ -573,11 +573,11 @@ textarea.prop-input { width: 100%; resize: vertical; line-height: 1.5; display: 
 .ctl-view-menu button:hover { background: var(--gray-100); }
 .ctl-view-menu button[aria-checked='true'] { color: #3b5bdb; font-weight: 700; }
 .ctl-view-menu button[aria-checked='false'][role='menuitemcheckbox'] { color: var(--gray-400); }
-/* 궤도 밖의 보기(평면 · 사용자별 탐색 · 스키마)는 위쪽에 그 보기의 단추가 있어 왼쪽 아래에 둔다 */
+/* 전체 그래프 밖의 보기(그룹별 그래프 · 사용자별 탐색 · 스키마)는 위쪽에 그 보기의 단추가 있어 왼쪽 아래에 둔다 */
 .ctl-view.low { top: auto; right: auto; bottom: 12px; left: 12px; }
 .ctl-view.low .ctl-view-btn { background: #fff; color: var(--gray-700); border-color: var(--gray-200); }
 .ctl-view.low .ctl-view-menu { top: auto; bottom: calc(100% + 6px); right: auto; left: 0; }
-/* 평면은 왼쪽 아래에 확대 단추가 있어 오른쪽 아래 */
+/* 그룹별 그래프는 왼쪽 아래에 확대 단추가 있어 오른쪽 아래 */
 .ctl-view.low.right { left: auto; right: 12px; }
 .ctl-view.low.right .ctl-view-menu { left: auto; right: 0; }
 .ctl-view-sec { padding: 6px 8px 2px; font-size: 11px; color: var(--gray-500); font-weight: 700; }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { KIND_LABEL, SEVERITY_LABEL } from '../model/rules';
+import { KIND_LABEL, SEVERITY_LABEL, partialNoteOf } from '../model/rules';
 import { roleLayer, rolesOf, type RoleLayer } from '../model/roleLayer';
 import { OT } from '../model/schema';
 import { VIEWPOINTS, viewpointOf } from '../model/viewpoint';
@@ -92,10 +92,10 @@ export function Dashboard({ ont, live, roleView, role, onRole, onLens, view, sel
         <div>
           <h2>{vp ? `${vp.label} 대시보드` : '설치 대시보드'}</h2>
           <div className="muted sm">
-            판 {t(live.readAt)} · 확인 {t(live.checkedAt ?? live.readAt)}
+            데이터 기준 {t(live.readAt)} · 최종 확인 {t(live.checkedAt ?? live.readAt)}
             {live.structure?.front ? ` · 프론트 ${live.structure.front}` : ''}
-            {failed ? ` · 읽지 못한 원본 ${failed}개${carried ? `(앞 판 값 ${carried})` : ''}` : ''}
-            {partial ? ` · 일부만 읽은 원본 ${partial}개` : ''}
+            {failed ? ` · 수집 실패 ${failed}개${carried ? `(이전 수집 값 ${carried})` : ''}` : ''}
+            {partial ? ` · 일부 수집 ${partial}개` : ''}
           </div>
         </div>
       </div>
@@ -114,8 +114,8 @@ export function Dashboard({ ont, live, roleView, role, onRole, onLens, view, sel
         <div className="tiles">
           <div className="tile"><div className="tile-label">맡는 관리 화면</div><div className="tile-value">{n(view.data.menus.length)}</div></div>
           <div className="tile"><div className="tile-label">다루는 항목</div><div className="tile-value">{n(sw.objects.length)}</div><div className="tile-sub">{byType(sw.objects).slice(0, 3).map((x) => `${x.label} ${n(x.count)}`).join(' · ')}</div></div>
-          <button className="tile tile-btn" title="대화에서 통제 공백과 조치를 봅니다" onClick={() => ask('통제 공백 전체')}>
-            <div className="tile-label">통제 공백</div><div className={`tile-value ${view.findings.length ? 'bad' : 'ok'}`}>{n(view.findings.length)}</div>
+          <button className="tile tile-btn" title="대화에서 보완 항목과 조치를 봅니다" onClick={() => ask('보완 항목 전체')}>
+            <div className="tile-label">보완 항목</div><div className={`tile-value ${view.findings.length ? 'bad' : 'ok'}`}>{n(view.findings.length)}</div>
             <div className="tile-sub">위험 높음 {n(view.findings.filter((f) => f.severity === 'high').length)}</div>
           </button>
           <button className="tile tile-btn" title="대화에서 결재 대기 건을 보고 결재합니다" onClick={() => ask('결재 대기')}><div className="tile-label">결재 대기</div><div className="tile-value">{n(vpWaiting)}<span className="tile-of">건</span></div></button>
@@ -125,8 +125,8 @@ export function Dashboard({ ont, live, roleView, role, onRole, onLens, view, sel
           <div className="tile"><div className="tile-label">사용자</div><div className="tile-value">{n(people.length)}</div><div className="tile-sub">역할 없음 {n(noRole)}</div></div>
           <div className="tile"><div className="tile-label">역할</div><div className="tile-value">{n(roles.length)}</div><div className="tile-sub">감독 관계 {n(w.links.filter((x) => x.type === 'supervises').length)}</div></div>
           <div className="tile"><div className="tile-label">에이전트</div><div className="tile-value">{n(agents.length)}</div><div className="tile-sub">배포 {n(deployed)}</div></div>
-          <button className="tile tile-btn" title="대화에서 통제 공백과 조치를 봅니다" onClick={() => ask('통제 공백 전체')}>
-            <div className="tile-label">통제 공백</div><div className={`tile-value ${findings.length ? 'bad' : 'ok'}`}>{n(findings.length)}</div>
+          <button className="tile tile-btn" title="대화에서 보완 항목과 조치를 봅니다" onClick={() => ask('보완 항목 전체')}>
+            <div className="tile-label">보완 항목</div><div className={`tile-value ${findings.length ? 'bad' : 'ok'}`}>{n(findings.length)}</div>
             <div className="tile-sub">위험 높음 {n(high)}{unjudged.length ? ` · 판정 못 함 ${n(unjudged.length)}` : ''}</div>
           </button>
           <div className="tile"><div className="tile-label">관리 권한</div><div className="tile-value">{n(w.ofType('ManageRight').length)}</div><div className="tile-sub">바꾸는 통제 {n(w.links.filter((x) => x.type === 'governs').length)}</div></div>
@@ -144,7 +144,7 @@ export function Dashboard({ ont, live, roleView, role, onRole, onLens, view, sel
             <thead>
               <tr>
                 <th>역할</th><th>구성원</th><th>감독하는 역할</th><th>보는 메뉴</th><th>바꾸는 통제</th><th>보기만</th>
-                <th>범위 에이전트</th><th>도구 묶음</th><th>모델</th><th>데이터 분류</th><th>범위 안 공백</th>
+                <th>범위 에이전트</th><th>도구 묶음</th><th>모델</th><th>데이터 분류</th><th>범위 안 보완 항목</th>
               </tr>
             </thead>
             <tbody>
@@ -208,30 +208,34 @@ export function Dashboard({ ont, live, roleView, role, onRole, onLens, view, sel
 
       <section className="card">
         <div className="card-head">
-          <h3>{vp ? `맡는 통제 공백 ${n(gaps.length)}` : '주요 통제 공백'}</h3>
+          <h3>{vp ? `맡는 보완 항목 ${n(gaps.length)}` : '주요 보완 항목'}</h3>
           <button className="btn-text" onClick={() => onGo('map', 'all')}>관제 그래프에서 보기</button>
         </div>
         <table className="table ov-findings">
-          <thead><tr><th>심각도</th><th>통제 공백</th><th>조치 구분</th></tr></thead>
+          <thead><tr><th>심각도</th><th>보완 항목</th><th>조치 구분</th></tr></thead>
           <tbody>
             {gaps.slice(0, 12).map((f) => (
-              <tr key={f.id} className="clickable" title="대화에서 이 공백과 조치를 봅니다" onClick={() => ask(f.title)}>
+              <tr key={f.id} className="clickable" title="대화에서 이 보완 항목과 조치를 봅니다" onClick={() => ask(f.title)}>
                 <td className={f.severity === 'high' ? 'bad-text' : 'muted'}>{SEVERITY_LABEL[f.severity]}</td>
-                <td>{f.title}</td>
+                <td>
+                  {f.title}
+                  {/* 일부만 읽은 원본으로 낸 공백 */}
+                  {partialNoteOf(f) ? <div className="muted sm">{partialNoteOf(f)}</div> : null}
+                </td>
                 <td className="muted">{KIND_LABEL[f.kind]}</td>
               </tr>
             ))}
           </tbody>
         </table>
         {gaps.length > 12 && <div className="muted sm ov-more">외 {n(gaps.length - 12)}건</div>}
-        {!vp && unjudged.length > 0 &&<div className="muted sm ov-more">이번 판에 판정하지 않은 규칙 {n(unjudged.length)}개(개요 화면에 까닭)</div>}
+        {!vp && unjudged.length > 0 &&<div className="muted sm ov-more">이번 판에 판정하지 않은 규칙 {n(unjudged.length)}개(사유는 개요 화면)</div>}
       </section>
 
       {!vp && live.changes?.length > 0 && (
         <section className="card">
           <div className="card-head"><h3>최근 변경</h3></div>
           <table className="table">
-            <thead><tr><th>판</th><th>추가</th><th>삭제</th><th>바뀜</th><th>공백 열림</th><th>공백 닫힘</th></tr></thead>
+            <thead><tr><th>기준 시각</th><th>추가</th><th>삭제</th><th>변경</th><th>보완 항목 추가</th><th>보완 항목 해소</th></tr></thead>
             <tbody>
               {live.changes.slice(0, 5).map((c) => (
                 <tr key={c.at}><td>{t(c.at)}</td><td>{n(c.added.length)}</td><td>{n(c.removed.length)}</td><td>{n(c.changed.length)}</td><td>{n(c.opened?.length ?? 0)}</td><td>{n(c.closed?.length ?? 0)}</td></tr>

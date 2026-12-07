@@ -26,18 +26,29 @@ const val = (o: Item | undefined, prop: string, v: string) => {
 const readNote = (snap: LiveSnapshot) => {
   const u = snap.unread;
   if (!u) return '';
-  // 종류 이름으로 적고, 같은 종류를 만드는 원본이 여럿이면(오류 로그 · 경고 로그 → 오류 묶음) 원본 이름을 붙여 가른다
-  const name = (p: { type?: string; source: string }) => (p.type && TYPE[p.type]) || p.source;
-  const part = (u.partial ?? []).map((p) => `${name(p)}${(u.partial ?? []).filter((x) => name(x) === name(p)).length > 1 ? `(${p.source})` : ''} ${p.kept.toLocaleString('ko-KR')}/${p.total.toLocaleString('ko-KR')}`);
+  // 업무 이름으로 적는다: 그 원본이 만드는 종류와 그 원본을 읽는 관리 화면(내부 원본 키는 적지 않는다).
+  // 같은 이름이 여럿이면(오류 로그 · 경고 로그 → 오류 묶음) 건수를 합쳐 한 번만 적는다. 이름을 모르는 원본(「수집 원본」)끼리는 합치지 않는다
+  const name = (p: { type?: string; name?: string }) => {
+    const ty = p.type ? TYPE[p.type] : undefined;
+    const m = p.name?.split(' > ').pop();
+    return ty && m ? `${ty}(${m})` : ty || m || '';
+  };
+  const sum = new Map<string, { n: string; kept: number; total: number | null }>();
+  (u.partial ?? []).forEach((p, i) => {
+    const key = name(p) || `#${i}`;
+    const s = sum.get(key);
+    sum.set(key, s ? { ...s, kept: s.kept + p.kept, total: s.total === null || p.total === null ? null : s.total + p.total } : { n: name(p) || '수집 원본', kept: p.kept, total: p.total });
+  });
+  const part = [...sum.values()].map((p) => `${p.n} ${p.total === null ? `${p.kept.toLocaleString('ko-KR')}건(전체 수 확인 못 함)` : `${p.total.toLocaleString('ko-KR')}건 중 ${p.kept.toLocaleString('ko-KR')}건`}`);
   const failed = Object.keys(u.failed ?? {}).length;
   // 앞 판 값을 이은 원본: 그 값 가운데 가장 오래된 것을 읽은 시각
   const kept = Object.values(u.carried ?? {}).sort()[0];
-  return [part.length ? `일부만 읽은 원본: ${part.join(' · ')}` : '', failed ? `읽지 못한 원본 ${failed}개` : '',
-    kept ? `그 가운데 ${Object.keys(u.carried ?? {}).length}개는 앞 판 값(${t(kept)} 읽음)` : ''].filter(Boolean).join(' · ');
+  return [part.length ? `일부 수집 원본: ${part.join(' · ')}` : '', failed ? `수집 실패 원본 ${failed}개` : '',
+    kept ? `그 가운데 ${Object.keys(u.carried ?? {}).length}개는 이전 수집 값(${t(kept)} 기준)` : ''].filter(Boolean).join(' · ');
 };
 /** 읽지 못한 원본과 그 응답(마우스를 올리면 보인다). 앞 판 값을 이은 원본은 그 값을 읽은 시각 */
 const failedOf = (snap: LiveSnapshot) => Object.entries(snap.unread?.failed ?? {})
-  .map(([k, v]) => `${k} ${v}${snap.unread?.carried?.[k] ? ` · 앞 판 값(${t(snap.unread.carried[k])} 읽음)` : ''}`).join('\n') || undefined;
+  .map(([k, v]) => `${k} ${v}${snap.unread?.carried?.[k] ? ` · 이전 수집 값(${t(snap.unread.carried[k])} 기준)` : ''}`).join('\n') || undefined;
 
 export function LivePanel({ snap, onClose, onSelect }: { snap: LiveSnapshot & { checkedAt?: string }; onClose: () => void; onSelect: (id: string) => void }) {
   const objOf = new Map<string, Item>(snap.objects.map((o) => [o.id, o]));
@@ -70,8 +81,8 @@ export function LivePanel({ snap, onClose, onSelect }: { snap: LiveSnapshot & { 
               <div className="live-sum">
                 <span>추가 {c.added.length.toLocaleString('ko-KR')}</span><span>삭제 {c.removed.length.toLocaleString('ko-KR')}</span><span>변경 {changed.length.toLocaleString('ko-KR')}</span>
                 <span>Link +{c.links.added.toLocaleString('ko-KR')} −{c.links.removed.toLocaleString('ko-KR')}</span>
-                {c.opened.length ? <span className="bad-text">통제 공백 발생 {c.opened.length.toLocaleString('ko-KR')}</span> : null}
-                {c.closed.length ? <span>통제 공백 해소 {c.closed.length.toLocaleString('ko-KR')}</span> : null}
+                {c.opened.length ? <span className="bad-text">보완 항목 추가 {c.opened.length.toLocaleString('ko-KR')}</span> : null}
+                {c.closed.length ? <span>보완 항목 해소 {c.closed.length.toLocaleString('ko-KR')}</span> : null}
               </div>
               {!first ? (
                 <ul className="live-list">
@@ -81,8 +92,8 @@ export function LivePanel({ snap, onClose, onSelect }: { snap: LiveSnapshot & { 
                   })}
                   {c.added.slice(0, LIST_LIMIT.added).map((x) => <li key={'a' + x.id}>+ {TYPE[x.type] ?? x.type} <button className="link" onClick={() => onSelect(x.id)}>{x.title}</button></li>)}
                   {c.removed.slice(0, LIST_LIMIT.removed).map((x) => <li key={'r' + x.id}>− {TYPE[x.type] ?? x.type} {x.title}</li>)}
-                  {c.opened.slice(0, LIST_LIMIT.gaps).map((x) => <li key={'o' + x} className="bad-text">통제 공백 발생 · {x}</li>)}
-                  {c.closed.slice(0, LIST_LIMIT.gaps).map((x) => <li key={'d' + x}>통제 공백 해소 · {x}</li>)}
+                  {c.opened.slice(0, LIST_LIMIT.gaps).map((x) => <li key={'o' + x} className="bad-text">보완 항목 추가 · {x}</li>)}
+                  {c.closed.slice(0, LIST_LIMIT.gaps).map((x) => <li key={'d' + x}>보완 항목 해소 · {x}</li>)}
                   {hidden ? <li className="muted">외 {hidden.toLocaleString('ko-KR')}건</li> : null}
                   {!changed.length && !c.added.length && !c.removed.length && !c.opened.length && !c.closed.length ? <li className="muted">표시할 변경이 없습니다.</li> : null}
                 </ul>

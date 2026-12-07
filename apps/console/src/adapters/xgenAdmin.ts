@@ -38,6 +38,8 @@ export interface AdminRaw {
   branches?: { repos?: Record<string, { branch: string; from: string }>; default?: { branch: string; from: string } | null };
   /** 서버가 잠시 답하지 못해 앞 판 값을 이어 쓴 원본 → 그 값을 읽은 시각(tools/sync-xgen.py) */
   carried?: Record<string, string>;
+  /** 끝까지 읽지 못한 원본: 원본 키 → 읽은 수 · 전체 수(전체 수를 모르면 null, tools/sync-xgen.py) */
+  partial?: Record<string, { kept: number; total: number | null }>;
   /** 원본 키별로 읽은 경로 */
   urls?: Record<string, string>;
   /** 그 설치가 돌리는 프론트 판의 화면 계약(tools/scan-screens.mjs). 관리 권한에 메뉴 이름 · 화면 유무를 붙인다 */
@@ -948,8 +950,8 @@ export interface LiveSnapshot {
   console?: { home?: 'dashboard' | 'map'; roleLayers?: boolean };
   /** 미연결: 이번 판에 읽지 못한 원본(응답 코드), 일부러 읽지 않은 원본, 그래서 판정하지 못한 규칙 */
   unread?: { failed: Record<string, number | string>; carried?: Record<string, string>; quiet: string[]; absent?: string[]; rules: { rule: string; title: string; objects: string[]; missing?: string[] }[];
-    /** 일부만 읽은 원본(최근 몇 건만 읽는 목록 · 상한을 둔 상세): 원본 키, 그 원본이 만드는 종류, 읽은 수 · 전체 수 */
-    partial?: { source: string; type?: string; kept: number; total: number }[] };
+    /** 일부만 읽은 원본(최근 몇 건만 읽는 목록 · 상한을 둔 상세): 원본 키, 그 원본이 만드는 종류, 그 원본을 읽는 관리 화면, 읽은 수 · 전체 수(모르면 null) */
+    partial?: { source: string; type?: string; name?: string; kept: number; total: number | null }[] };
   /** 운영 정책(설치 파일의 policy): 한도 임박 기준 · 슈퍼유저 비율 · 결재 대기 일수 */
   policy?: Record<string, number>;
   changes: LiveChange[];
@@ -996,6 +998,33 @@ export function diffSnapshots(prev: Pick<LiveSnapshot, 'objects' | 'links'> | nu
     opened: gapsNext.filter((g) => !gapsPrev.includes(g)),
     closed: gapsPrev.filter((g) => !gapsNext.includes(g)),
   };
+}
+
+/** 일부만 읽은 원본(raw.partial)이 만드는 항목 종류와 연결: 그 원본을 빼고 어댑터를 다시 돌려(without) 사라지는 것.
+ *  값만 보태는 원본(에이전트 컴퓨터 목록 → 에이전트의 일하는 곳)은 못 읽은 항목의 값이 비어 그 항목이 판정 불가로 드러나므로 종류에 달지 않는다.
+ *  madeBy: 원본 키 → 그 원본이 만드는 항목 종류 · 연결 종류. 관리 화면 잇기가 더하는 연결과 섞이지 않게 어댑터 결과만으로 정하고, 표시는 판정 직전에 mark 로 단다.
+ *  그 종류를 훑은 규칙은 「일부만 읽음」(공백이 없으면 판정 불가). 읽은 수 · 전체 수는 항목에 두지 않는다(새로 읽을 때마다 늘어 바뀐 것으로 세지 않게) */
+export function partialMarks(c: Pick<CaseData, 'objects' | 'links'>, keys: string[], without: (k: string) => Pick<CaseData, 'objects' | 'links'>) {
+  const lk = (x: Link) => `${x.type}|${x.from}|${x.to}`;
+  const types = new Set<string>();
+  const links = new Set<string>();
+  const madeBy = new Map<string, string[]>();
+  keys.forEach((k) => {
+    let n: Pick<CaseData, 'objects' | 'links'>;
+    try { n = without(k); } catch { return; }
+    const ids = new Set(n.objects.map((o) => o.id));
+    const kept = new Set(n.links.map(lk));
+    const made = new Set(c.objects.filter((o) => !ids.has(o.id)).map((o) => o.type));
+    const lost = c.links.filter((x) => !kept.has(lk(x)));
+    made.forEach((t) => types.add(t));
+    lost.forEach((x) => links.add(lk(x)));
+    madeBy.set(k, [...made, ...new Set(lost.map((x) => x.type))]);
+  });
+  const mark = () => {
+    c.objects.filter((o) => types.has(o.type)).forEach((o) => { o.props.partialRead = true; });
+    c.links.filter((x) => links.has(lk(x))).forEach((x) => { x.partial = true; });
+  };
+  return { types, links, madeBy, mark };
 }
 
 export const isEmptyChange = (c: LiveChange) => !c.added.length && !c.removed.length && !c.changed.length && !c.links.added && !c.links.removed;

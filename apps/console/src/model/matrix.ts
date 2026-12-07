@@ -31,7 +31,7 @@ function approval(w: World, key: string): Cell {
 function judge(w: World, bundle: string): Cell {
   const s = w.setting('TOOL_PERMISSION');
   if (!s || s.props.exists === false) return bad('도구 권한 기능 없음');
-  if (s.props.value === 'off') return bad('판정 꺼짐');
+  if (s.props.value === 'off') return bad('판정 사용 안 함');
   const observe = w.ofType('Role').some((r) => r.props.toolMode === 'observe') || w.setting('TOOL_PERMISSION_DEFAULT_MODE')?.props.value === 'observe';
   if (observe) return warn(`${bundle} 묶음 · 기록만인 역할 있음`);
   return ok(`${bundle} 묶음 · 막기`);

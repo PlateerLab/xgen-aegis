@@ -2,7 +2,7 @@
 // 같은 규칙이 실데이터 · dev-Geny 예시 · 은행 사례에서 다른 결과를 내는 것이 곧 사례의 차이다.
 
 import type { Obj } from './world';
-import { fmtMB, fmtSetting, fmtValue, NEAR_PCT, POLICY, placeOfType, usageState, isOffValue } from './schema';
+import { fmtMB, fmtSetting, fmtValue, NEAR_PCT, POLICY, partialLabel, placeOfType, usageState, isOffValue } from './schema';
 import { World } from './world';
 import { runners } from './toolJudge';
 import { coverage, membersOf } from './tokenJudge';
@@ -24,6 +24,8 @@ export interface Finding {
   detail: string;
   fix: string;
   where: string;
+  /** 이 공백을 낸 규칙이 훑은 종류 가운데 원본을 일부만 읽은 종류(읽은 것만으로 낸 공백) */
+  partial?: string[];
 }
 
 export interface Rule {
@@ -212,7 +214,7 @@ const EXPOSURE_CHECKS: { id: string; hit: (e: Obj, auth: string[]) => boolean; s
 export const RULES: Rule[] = [
   {
     id: 'approval-missing', title: '결재 행위가 없는 통로', category: 'approval',
-    when: '결재 대상 행위.제품에 있음 = 아니요 이고 그 행위를 거쳐야 할 대상이 있는 경우',
+    when: '결재 대상 행위.제품 지원 = 아니요 이고 그 행위를 거쳐야 할 대상이 있는 경우',
     run: (w) => w.ofType('ApprovalAction').filter((a) => a.props.exists === false).flatMap((a) => {
       const gated = w.in(a.id, 'gatedBy');
       if (!gated.length) return [];
@@ -446,7 +448,7 @@ export const RULES: Rule[] = [
   },
   {
     id: 'tool-permission', title: '도구 권한 판정', category: 'tool',
-    when: '도구 권한 판정이 없거나(제품에 있음 = 아니요) 꺼진 경우, 또는 켜져 있어도 역할 적용 방식 · 기본 적용 방식에 기록만이 있는 경우',
+    when: '도구 권한 판정이 없거나(제품 지원 = 아니요) 꺼진 경우, 또는 켜져 있어도 역할 적용 방식 · 기본 적용 방식에 기록만이 있는 경우',
     run: (w) => {
       const s = w.setting('TOOL_PERMISSION');
       const all = agents(w);
@@ -984,9 +986,11 @@ export const RULES: Rule[] = [
           return;
         }
         const egressSet = w.setting('SANDBOX_EGRESS_POLICY')?.id;
+        // 대상 목록에 붙이는 DB 연결은 공백이 있는지 가르는 데 쓰지 않는다(그 원본을 일부만 읽어도 이 공백의 판정은 그대로다)
+        const dbs = w.listing(() => here.flatMap((a) => w.out(a.id, 'uses').filter((x) => x.type === 'DbConnection')));
         if (!deny.includes('corp_db')) out.push({
           id: `sandbox-corpdb:${s.id}`, rule: 'sandbox-egress', title: '샌드박스에서 회사 DB 대역 연결 가능', severity: 'high', kind: 'product', category: 'isolation',
-          affected: ids([s, ...here, ...here.flatMap((a) => w.out(a.id, 'uses').filter((x) => x.type === 'DbConnection'))]), anchor: egressSet,
+          affected: ids([s, ...here, ...dbs]), anchor: egressSet,
           detail: `노드는 역할 · 연결 공유로 통제되지만 샌드박스 코드는 네트워크로 막아야 같은 자산에 가는 두 경로의 통제가 일치합니다. 셸 · 파이썬이 회사 DB 에 직접 연결해 역할 통제를 우회합니다.${placeNote(unknown.length)}`,
           fix: '샌드박스 워커 파드에 회사 DB 대역 차단 네트워크 정책을 적용합니다.',
           where: '제품 보강',
@@ -1853,13 +1857,20 @@ export function judge(w: World): { findings: Finding[]; unjudged: Unjudged[] } {
     // 판정하지 못한 것이다(없다고 통과로 보지 않는다)
     if (unread.length) unjudged.push({ rule: r.id, title: r.title, unread, ...(missing.length ? { missing } : {}) });
     else if (!result.length && (missing.length || skipped.length)) unjudged.push({ rule: r.id, title: r.title, unread: skipped, ...(missing.length ? { missing } : {}) });
-    else findings.push(...result);
+    else {
+      // 일부만 읽은 원본의 종류를 훑고 낸 공백은 읽은 것만으로 낸 것이다(그 종류를 적는다)
+      const part = missing.filter((m) => m.startsWith('partial:')).map((m) => m.slice('partial:'.length));
+      findings.push(...(part.length ? result.map((f) => ({ ...f, partial: part })) : result));
+    }
   });
   // 조치 위치를 적지 않은 공백은 기준 항목이 있는 화면(그 항목의 메뉴, 없으면 그 종류의 관리 화면)
   findings.forEach((f) => { if (!f.where && f.anchor) { const a = w.get(f.anchor); f.where = String(a?.props.menu ?? '') || placeOfType(a?.type ?? ''); } });
   findings.sort((a, b) => SEV[a.severity] - SEV[b.severity] || ORDER[a.kind] - ORDER[b.kind]);
   return { findings, unjudged };
 }
+
+/** 공백이 일부만 읽은 원본(항목 종류 · 연결 종류)으로 낸 것이면 그 말 */
+export const partialNoteOf = (f: Finding): string | null => (f.partial?.length ? `일부만 읽음(${f.partial.map(partialLabel).join(', ')})` : null);
 
 export function evaluate(w: World): Finding[] {
   return judge(w).findings;

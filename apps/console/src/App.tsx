@@ -168,7 +168,7 @@ function AppInner() {
       setLiveVersion((v) => v + 1);
       setLive(s);
       const c = s.changes[0];
-      if (c) { const parts = ([['추가', c.added.length], ['삭제', c.removed.length], ['변경', c.changed.length], ['공백 발생', c.opened.length], ['공백 해소', c.closed.length]] as const).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`); if (parts.length) setLiveNote(`새 데이터 · ${parts.join(' · ')}`); const ids = new Set([...c.added.map((x) => x.id), ...c.changed.map((x) => x.id)]); if (ids.size) setFlash({ ids, at: performance.now() }); }
+      if (c) { const parts = ([['추가', c.added.length], ['삭제', c.removed.length], ['변경', c.changed.length], ['보완 항목 추가', c.opened.length], [c.opened.length ? '해소' : '보완 항목 해소', c.closed.length]] as const).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`); if (parts.length) setLiveNote(`새 데이터 · ${parts.join(' · ')}`); const ids = new Set([...c.added.map((x) => x.id), ...c.changed.map((x) => x.id)]); if (ids.size) setFlash({ ids, at: performance.now() }); }
     };
     const t = window.setInterval(tick, 60000);
     const onShow = () => { if (!document.hidden) void tick(); };
@@ -204,7 +204,7 @@ function AppInner() {
     if (!mg.notice) { setToast(null); return; }
     const before = gapCount.current;
     const after = ont.findings.length;
-    setToast(mg.notice.delta ? `${mg.notice.text} · 통제 공백 ${before}건${before === after ? ' 그대로' : ` → ${after}건`}` : mg.notice.text);
+    setToast(mg.notice.delta ? `${mg.notice.text} · 보완 항목 ${before}건${before === after ? ' 그대로' : ` → ${after}건`}` : mg.notice.text);
     const t = window.setTimeout(mg.clearNotice, 6000);
     return () => window.clearTimeout(t);
   }, [mg.notice]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -335,13 +335,13 @@ function AppInner() {
             : liveNote && <button type="button" className="live-toast" role="status" title={`${liveNote} · 변경 이력 보기`} onClick={() => { setLiveOpen(true); setChangesOpen(false); setLiveNote(null); }}>{liveNote}</button>}
           <div className="top-right mg-top">
             {hasRoleView() && (
-              <label className={`role-view ${roleLens ? 'on' : ''}`} title="역할을 고르면 메뉴 · 관제 그래프 · 요소 · 대화가 그 담당자가 맡는 범위로 바뀝니다(맡는 관리설정 화면, 다루는 항목, 그 항목에 걸린 통제 공백)">
+              <label className={`role-view ${roleLens ? 'on' : ''}`} title="역할을 고르면 메뉴 · 관제 그래프 · 요소 · 대화가 그 담당자가 맡는 범위로 바뀝니다(맡는 관리설정 화면, 다루는 항목, 그 항목에 걸린 보완 항목)">
                 <span>보는 역할</span>
                 <select value={roleLens ?? ''} onChange={(e) => { setRoleLens(e.target.value || null); setSelected(null); setMenuFocus(null); }}>
                   <option value="">전체</option>
                   {VIEWPOINTS.map((v) => <option key={v.id} value={v.id} title={v.desc}>{v.label}</option>)}
                 </select>
-                {view.scope && <span className="role-view-n">{view.world.objects.length.toLocaleString()}개 · 공백 {view.findings.length}</span>}
+                {view.scope && <span className="role-view-n">{view.world.objects.length.toLocaleString()}개 · 보완 항목 {view.findings.length}</span>}
               </label>
             )}
             <HelpButton page={page} />
@@ -381,7 +381,7 @@ function AppInner() {
                 if (!l) return;
                 // 제품 역할의 층은 설치 전체 그래프에서 본다
                 setRoleLens(null);
-                setLensReq({ id: Date.now(), label: `역할 「${l.role.title}」 의 층`, ids: [...l.ids], text: `역할 「${l.role.title}」 의 층은 구성원 ${l.members.length}명, 범위 에이전트 ${l.agents.length}개, 바꾸는 통제 ${l.canChange.length}개, 보기만 ${l.viewOnly.length}개, 범위 안 통제 공백 ${l.gaps.length}건입니다.` });
+                setLensReq({ id: Date.now(), label: `역할 「${l.role.title}」 의 층`, ids: [...l.ids], text: `역할 「${l.role.title}」 의 층은 구성원 ${l.members.length}명, 범위 에이전트 ${l.agents.length}개, 바꾸는 통제 ${l.canChange.length}개, 보기만 ${l.viewOnly.length}개, 범위 안 보완 항목 ${l.gaps.length}건입니다.` });
                 setSelected(null);
                 setMapView('universe');
                 setPage('map');

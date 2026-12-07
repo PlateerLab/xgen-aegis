@@ -60,7 +60,7 @@ export function FrameworkView({ ont, onRule }: { ont: Ontology; onRule?: (anchor
                 <span className="muted sm">있음 {all.filter((x) => x.status === 'have').length} · 일부 {all.filter((x) => x.status === 'part').length} · 없음 {all.filter((x) => x.status === 'none').length}</span>
               </div>
               <table className="table fw-table">
-                <thead><tr><th>항목</th><th>판정</th><th>판정 규칙</th><th>통제 공백</th><th>남은 과제</th><th /></tr></thead>
+                <thead><tr><th>항목</th><th>판정</th><th>판정 규칙</th><th>보완 항목</th><th>남은 과제</th><th /></tr></thead>
                 <tbody>
                   {list.flatMap((x) => {
                     const gaps = gapCount(x.rules);
@@ -90,7 +90,7 @@ export function FrameworkView({ ont, onRule }: { ont: Ontology; onRule?: (anchor
                                     const anchor = fs.find((f) => f.anchor)?.anchor;
                                     return (
                                       <button key={r} className={`chip ${fs.length ? 'chip-bad' : 'chip-ok'} fw-rule`} disabled={!anchor || !onRule} onClick={(e) => { e.stopPropagation(); if (anchor && onRule) onRule(anchor); }}>
-                                        {ruleTitle.get(r) ?? r}{fs.length ? ` · 공백 ${fs.length}` : ' · 공백 없음'}
+                                        {ruleTitle.get(r) ?? r}{fs.length ? ` · 보완 항목 ${fs.length}` : ' · 보완 항목 없음'}
                                       </button>
                                     );
                                   })}

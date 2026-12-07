@@ -11,7 +11,7 @@
 공개 사이트에서 부르므로 허용 출처 · 질문 길이 · 요청 수를 제한한다. 읽기 전용이며 아무것도 쓰지 않는다.
     POST /ask      {"q", "selected"?, "history"?, "local"?, "local_ids"?, "scope"?, "general"?} → GPT 도구 호출 답(aegis_agent) · 근거 항목 · 조치 제안.
                    general: 일반 질문(개념 · 인사 · 쓰는 법)을 글로만 받을 수 있다는 화면 표시. 그렇게 답하면 {"general": true}
-    scope(항목 id 목록)가 있으면 그 범위 안 항목 · 공백만으로 찾고 답한다(콘솔에서 역할로 볼 때). /search 도 같다
+    scope(항목 id 목록)가 있으면 그 범위 안 항목 · 보완 항목만으로 찾고 답한다(콘솔에서 역할로 볼 때). /search 도 같다
 GPT 키는 AEGIS_LLM_KEY(없으면 대화만 꺼지고 검색은 된다). GPT 질문은 IP 당 분당 · 하루 전체 상한을 따로 둔다(비용 상한).
 """
 from __future__ import annotations

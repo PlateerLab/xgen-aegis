@@ -30,7 +30,7 @@ type View = {
 };
 type HubFlowNode = Node<View, 'hub'>;
 
-const gapPill = (n: number, prefix = '통제 공백') => `${prefix} ${n}`;
+const gapPill = (n: number, prefix = '보완 항목') => `${prefix} ${n}`;
 const kinds = (fs: Finding[]) => [fs.filter((f) => f.kind === 'setting').length, fs.filter((f) => f.kind === 'product').length, fs.filter((f) => f.kind === 'ops').length] as [number, number, number];
 const VIA: Record<string, string> = { uses: '사용', callsTool: '도구', runsIn: '실행 환경', storesIn: '작업 공간', hasResource: '자원', triggers: '예약', callsAgent: '하위 에이전트' };
 // 타입 이름이 이미 말하는 연결은 붙이지 않는다(결재 대상 행위 · 결재 대상, 도구 묶음 · 도구, 운영 설정 · 설정, 샌드박스 · 자원)
@@ -149,24 +149,24 @@ function Inner({ ont, root, focus, onFocus, selected, onSelect, onRoot }: Props)
         const ag = agentsFor(w, o.id).map((x) => x.id);
         const fs = findings.filter((f) => ag.some((a) => agentGaps(w, [f], a).length));
         v = { ...v, badge: '사용자', typeLabel: '사용자', sub: [o.props.department, w.out(o.id, 'hasRole').map((r) => r.title).join(', ')].filter(Boolean).join(' · ') || '역할 없음',
-          stats: [`Geny ${ag.length}`, `통제 공백 ${fs.length}`, ...(o.props.isSuperuser ? ['슈퍼유저'] : [])] };
+          stats: [`Geny ${ag.length}`, `보완 항목 ${fs.length}`, ...(o.props.isSuperuser ? ['슈퍼유저'] : [])] };
       } else if (o.type === 'Agent') {
         const fs = agentGaps(w, findings, o.id);
         const model = modelOf(w, o.id);
         const modelName = model ? `${model.props.modelId || model.title}${model.props.network === 'external' ? '(외부)' : ''}` : '';
         v = { ...v, typeLabel: 'Geny', sub: [w.in(o.id, 'owns')[0]?.title, fmtValue('Agent', 'stage', o.props.stage), fmtValue('Agent', 'riskGrade', o.props.riskGrade), modelName].filter(Boolean).join(' · '),
-          stats: [`구성 ${hub.compTotal}`, `통제 ${hub.ctrlTotal}`, `통제 공백 ${fs.length}(구성 포함)`] };
+          stats: [`구성 ${hub.compTotal}`, `통제 ${hub.ctrlTotal}`, `보완 항목 ${fs.length}(구성 포함)`] };
       } else {
         const mineAll = findings.filter((f) => f.anchor === o.id);
-        v = { ...v, sub: summaries.get(o.id)?.sub, stats: [`${o.type === 'LlmModel' ? '사용' : '대상'} Geny ${hub.agents.length}`, `통제 공백 ${mineAll.length}`] };
+        v = { ...v, sub: summaries.get(o.id)?.sub, stats: [`${o.type === 'LlmModel' ? '사용' : '대상'} Geny ${hub.agents.length}`, `보완 항목 ${mineAll.length}`] };
       }
     } else if (n.kind === 'agent' && o) {
       const fs = n.gaps ?? [];
       const owner = w.in(o.id, 'owns')[0]?.title;
       const isCtrlRoot = n.scoped !== undefined;
       v = { ...v, typeLabel: n.relation || (owner ? `소유자 ${owner}` : 'Geny'),
-        sub: `${fmtValue('Agent', 'stage', o.props.stage)}${o.props.shared ? ' · 공유' : ''}${isCtrlRoot ? ` · 전체 통제 공백 ${fs.length}` : ''}`,
-        pill: isCtrlRoot ? gapPill(n.scoped ?? 0, '해당 통제 공백') : gapPill(fs.length) };
+        sub: `${fmtValue('Agent', 'stage', o.props.stage)}${o.props.shared ? ' · 공유' : ''}${isCtrlRoot ? ` · 전체 보완 항목 ${fs.length}` : ''}`,
+        pill: isCtrlRoot ? gapPill(n.scoped ?? 0, '해당 보완 항목') : gapPill(fs.length) };
     } else if (n.kind === 'back' && o) {
       v = { ...v, typeLabel: n.relation === '통제' ? '이전 단계 · 통제 대상 Geny' : n.relation === '모델' ? '이전 단계 · 모델 사용 Geny' : n.relation === '소유' ? '이전 단계 · 소유자' : '이전 단계 · 실행 사용자', title: `← ${o.title}` };
     } else if ((n.kind === 'comp' || n.kind === 'ctrl') && o) {
@@ -181,7 +181,7 @@ function Inner({ ont, root, focus, onFocus, selected, onSelect, onRoot }: Props)
     } else if (n.kind === 'gaps') {
       const fs = n.gaps ?? [];
       const hi = fs.filter((f) => f.severity === 'high').length;
-      v = { ...v, title: `통제 공백 ${fs.length}(구성 포함)`, typeLabel: '규칙 점검 결과', badge: '공백',
+      v = { ...v, title: `보완 항목 ${fs.length}(구성 포함)`, typeLabel: '규칙 점검 결과', badge: '보완',
         stats: [`높음 ${hi}`, `설정 ${kinds(fs)[0]}`, `제품 보강 ${kinds(fs)[1]}`, `운영 ${kinds(fs)[2]}`],
         lines: fs.filter((f) => f.severity === 'high').slice(0, 2).map((f) => f.title) };
     } else if (n.kind === 'more') {
@@ -286,12 +286,12 @@ function Inner({ ont, root, focus, onFocus, selected, onSelect, onRoot }: Props)
             {relsUsed.has('소유') && <span><i className="ln own" />소유</span>}
             {relsUsed.has('공유받음') && <span><i className="ln shared" />공유받음</span>}
             {relsUsed.has('예외') && <span><i className="ln exc" />예외</span>}
-            <span>정렬: 통제 공백 많은 순</span>
+            <span>정렬: 보완 항목 많은 순</span>
           </>
         ) : (
           <>
             <b>{w.get(focus ?? root)?.title}</b>
-            <span>왼쪽: 구성 · 오른쪽: 통제 · 아래: 통제 공백</span>
+            <span>왼쪽: 구성 · 오른쪽: 통제 · 아래: 보완 항목</span>
           </>
         )}
         <span className="muted">클릭: 상세 · 더블클릭: 중심 이동</span>

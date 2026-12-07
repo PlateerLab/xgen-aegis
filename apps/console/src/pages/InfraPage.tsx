@@ -150,11 +150,11 @@ function GapTable({ list, selected, onPick }: { list: Finding[]; selected: strin
   };
   return (
     <section className="card">
-      <div className="card-head"><h3>인프라 통제 공백<span className="inf-count">{cnt(list.length)}</span></h3></div>
+      <div className="card-head"><h3>인프라 보완 항목<span className="inf-count">{cnt(list.length)}</span></h3></div>
       {list.length === 0 ? <div className="muted res-empty">해당 항목이 없습니다.</div> : (
         <div className="res-table-wrap">
           <table className="table res-table inf-gaps">
-            <thead><tr>{head('severity', '심각도')}{head('title', '통제 공백')}{head('targets', '대상 수', 'res-num')}</tr></thead>
+            <thead><tr>{head('severity', '심각도')}{head('title', '보완 항목')}{head('targets', '대상 수', 'res-num')}</tr></thead>
             <tbody>
               {rows.map((f) => (
                 <tr key={f.id} data-id={f.id} title={f.fix} className={`${f.anchor ? 'clickable' : ''} ${cur === f.id && f.anchor === selected ? 'row-on' : ''}`}
@@ -181,7 +181,7 @@ function NodeSection({ ont, gaps, selected, onPick }: CardProps) {
   return (
     <>
       <TableCard title="서버" count={nodes.length} note="세로선: 용량 경고 기준" empty="수집된 서버가 없습니다."
-        cols={[['서버'], ...NODE_METRICS.map(([, label]): Col => [label]), ['워크로드', 'num'], ['통제 공백', 'num'], ['', 'ops']]}
+        cols={[['서버'], ...NODE_METRICS.map(([, label]): Col => [label]), ['워크로드', 'num'], ['보완 항목', 'num'], ['', 'ops']]}
         rows={nodes.map((n) => {
           const outside = n.props.scope === 'outside';
           const limit = alertPctOf(n);
@@ -198,7 +198,7 @@ function NodeSection({ ont, gaps, selected, onPick }: CardProps) {
           );
         })} />
       <TableCard title="GPU" count={gpus.length} empty="수집된 GPU가 없습니다."
-        cols={[['GPU'], ['서버'], ['메모리', 'num'], ['메모리 사용'], ['사용 워크로드'], ['통제 공백', 'num']]}
+        cols={[['GPU'], ['서버'], ['메모리', 'num'], ['메모리 사용'], ['사용 워크로드'], ['보완 항목', 'num']]}
         rows={gpus.map((g) => {
           const host = w.in(g.id, 'hasGpu')[0];
           return (
@@ -238,7 +238,7 @@ function ServingSection({ ont, gaps, selected, onPick, onCenter }: CardProps) {
   return (
     <TableCard title="모델 서빙" count={rows.length} empty="조건에 맞는 서빙 주소가 없습니다."
       actions={<div className="seg small res-seg">{SERVING_FILTERS.map(([k, label]) => <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{label}</button>)}</div>}
-      cols={[['서빙 주소'], ['용도'], ['위치'], ['사용 중'], ['모델 적재'], ['실행 위치'], ['사용 Geny', 'num'], ['통제 공백', 'num'], ['', 'ops']]}
+      cols={[['서빙 주소'], ['용도'], ['위치'], ['사용 중'], ['모델 적재'], ['실행 위치'], ['사용 Geny', 'num'], ['보완 항목', 'num'], ['', 'ops']]}
       rows={rows.flatMap(({ o, models, agents, host }) => {
         const v = (key: string) => (o.props[key] === undefined ? '-' : fmtValue(o.type, key, o.props[key]));
         const row = (
@@ -286,7 +286,7 @@ function WorkloadSection({ ont, gaps, selected, onPick, onCenter }: CardProps) {
           {roles.map((r) => <button key={r} className={role === r ? 'on' : ''} onClick={() => setRole(r)}>{fmtValue('Workload', 'role', r)}</button>)}
         </div>
       )}
-      cols={[['워크로드'], ['역할 · 구역'], ['파드', 'num'], ['재시작', 'num'], ['이미지 버전'], ['들어오는 통신'], ['나가는 통신'], ['서버 접근'], ['평문 비밀값', 'num'], ['통제 공백', 'num'], ['', 'ops']]}
+      cols={[['워크로드'], ['역할 · 구역'], ['파드', 'num'], ['재시작', 'num'], ['이미지 버전'], ['들어오는 통신'], ['나가는 통신'], ['서버 접근'], ['평문 비밀값', 'num'], ['보완 항목', 'num'], ['', 'ops']]}
       rows={rows.map((o) => {
         const secrets = Array.isArray(o.props.secretKeys) ? o.props.secretKeys.length : 0;
         const owner = w.out(o.id, 'workerFor')[0];
@@ -318,7 +318,7 @@ function NetworkSection({ ont, gaps, selected, onPick }: CardProps) {
   return (
     <>
       <TableCard title="네트워크 진입점" count={entries.length} empty="수집된 진입점이 없습니다."
-        cols={[['진입점'], ['종류'], ['상태'], ['암호화'], ['진입 대상'], ['통제 공백', 'num'], ['', 'ops']]}
+        cols={[['진입점'], ['종류'], ['상태'], ['암호화'], ['진입 대상'], ['보완 항목', 'num'], ['', 'ops']]}
         rows={entries.map((o) => (
           <Row key={o.id} o={o} selected={selected} onPick={onPick}>
             <td className="res-name"><b>{o.title}</b></td>
@@ -353,7 +353,7 @@ function StorageSection({ ont, gaps, selected, onPick }: CardProps) {
   return (
     <>
       <TableCard title="저장소" count={volumes.length} empty="수집된 저장소가 없습니다."
-        cols={[['저장소'], ['종류'], ['상태'], ['사용 워크로드', 'num'], ['통제 공백', 'num'], ['', 'ops']]}
+        cols={[['저장소'], ['종류'], ['상태'], ['사용 워크로드', 'num'], ['보완 항목', 'num'], ['', 'ops']]}
         rows={volumes.map((o) => (
           <Row key={o.id} o={o} selected={selected} onPick={onPick}>
             <td className="res-name"><b>{o.title}</b></td>
@@ -365,7 +365,7 @@ function StorageSection({ ont, gaps, selected, onPick }: CardProps) {
           </Row>
         ))} />
       <TableCard title="배포 앱" count={apps.length} empty="수집된 배포 앱이 없습니다."
-        cols={[['배포 앱'], ['동기화 상태'], ['자동 동기화'], ['마지막 배포'], ['통제 공백', 'num'], ['', 'ops']]}
+        cols={[['배포 앱'], ['동기화 상태'], ['자동 동기화'], ['마지막 배포'], ['보완 항목', 'num'], ['', 'ops']]}
         rows={apps.map((o) => (
           <Row key={o.id} o={o} selected={selected} onPick={onPick}>
             <td className="res-name"><b>{o.title}</b></td>
@@ -393,7 +393,7 @@ export function InfraPage({ ont, selected, onSelect, onCenter }: Props) {
   const go = (k: Section) => { lastSection = k; setSection(k); };
   const card = { ont, gaps, selected: sel, onPick: pick, onCenter };
   if (!s.nodes && !s.workloads) {
-    return <div className="page"><div className="card muted res-empty">수집된 인프라 데이터가 없습니다. 인프라 동기화를 실행한 뒤 다시 확인해 주세요.</div></div>;
+    return <div className="page"><div className="card muted res-empty">수집된 인프라 데이터가 없습니다. 인프라 동기화를 실행한 뒤 다시 확인하십시오.</div></div>;
   }
   const pct = (v: number | null) => (v === null ? '-' : `${v}%`);
   return (
@@ -412,7 +412,7 @@ export function InfraPage({ ont, selected, onSelect, onCenter }: Props) {
                   <Tile label="워크로드" value={s.workloads} unit="개" sub={s.notReady ? `준비 안 됨 ${cnt(s.notReady)}` : ''} onClick={() => go('workload')} />
                   <Tile label="모델 서빙" pre="사용 중" value={s.serving} unit="개" sub={`클러스터 밖 ${cnt(s.outside)}`} onClick={() => go('serving')} />
                   <Tile label="네트워크 정책" pre="적용" value={s.policed} unit="개" tone={s.policed < s.known ? 'bad' : undefined} sub={`워크로드 ${cnt(s.known)}개 중`} onClick={() => go('network')} />
-                  <Tile label="통제 공백" value={s.gaps} unit="건" tone={s.gaps ? 'bad' : undefined} sub={`높음 ${cnt(s.high)}`} />
+                  <Tile label="보완 항목" value={s.gaps} unit="건" tone={s.gaps ? 'bad' : undefined} sub={`높음 ${cnt(s.high)}`} />
                 </div>
                 <GapTable list={list} selected={sel} onPick={pick} />
               </>

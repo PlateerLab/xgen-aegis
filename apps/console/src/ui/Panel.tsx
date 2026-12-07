@@ -8,7 +8,7 @@ import {
   actionOf, deskHash, gateOf, initialValues, isApplied, opsFor, ownerOf, presetFor, productOnlyFor, requestInfo, shortcutsFor, touched,
   type ChangeSet, type OpCtx,
 } from '../model/manage';
-import { KIND_LABEL, SEVERITY_LABEL, type Finding } from '../model/rules';
+import { KIND_LABEL, SEVERITY_LABEL, partialNoteOf, type Finding } from '../model/rules';
 import type { Ontology } from '../useOntology';
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { RESULT_LABEL, judge, judgeDeploy, runners } from '../model/toolJudge';
@@ -107,7 +107,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
   const o = w.get(id);
   if (!o) return null;
   const t = OT[o.type];
-  // 직접 수정 대상: 통제 · 실행 수단 · 자산과 역할(관리자가 정하는 값). 사용자 · 에이전트 · 기록은 동기화 데이터라 수정하지 않는다
+  // 직접 수정 대상: 통제, 도구 · 자원, 데이터 · 모델 그룹과 역할(관리자가 정하는 값). 사용자 · 에이전트 · 로그는 동기화 데이터라 수정하지 않는다
   const editable = t.group === 'control' || t.group === 'means' || t.group === 'asset' || o.type === 'Role';
   const changes = mg.changes.filter((c) => touches(c, id));
   const local = marks.objects.has(id) || changes.some(isApplied);
@@ -115,7 +115,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
   const toDesk = o.type === 'Person' && actor !== id;
   const SEV = { high: 0, mid: 1, low: 2 } as const;
   const mine: Finding[] = itemGaps(w, findings, id).slice().sort((a, b) => SEV[a.severity] - SEV[b.severity]);
-  const gapHead = o.type === 'Agent' ? '통제 공백(구성 포함)' : o.type === 'Person' ? '관련 통제 공백' : wideGaps(o.type) ? '통제 공백(전체 Geny)' : '통제 공백';
+  const gapHead = o.type === 'Agent' ? '보완 항목(구성 포함)' : o.type === 'Person' ? '관련 보완 항목' : wideGaps(o.type) ? '보완 항목(전체 Geny)' : '보완 항목';
   const outs = w.outLinks(id);
   const ins = w.inLinks(id);
   const groups = new Map<string, { dir: 'out' | 'in'; ids: string[] }>();
@@ -132,7 +132,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
   const steps = data.steps[id];
 
   // 에이전트 · 자산을 다스리는 통제: 결재 대상 행위 → 결재선 → 양식 → 평가지
-  // 구성: 소유자와, 이 항목에서 나가는 연결 중 주체 · 에이전트 · 실행 수단 · 자산(타입별)
+  // 구성: 소유자와, 이 항목에서 나가는 연결 중 사용자 · 조직, 에이전트, 도구 · 자원, 데이터 · 모델 그룹(타입별)
   const partMap = new Map<string, Obj[]>();
   const owner = w.in(id, 'owns');
   if (owner.length) partMap.set('소유자', owner);
@@ -282,6 +282,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
                       <div className="finding-fix"><span className="muted sm">{KIND_LABEL[f.kind]} · </span>{f.fix}</div>
                       <div className="finding-where">{f.where}{key ? <span className="mono"> · {key}</span> : null}</div>
                       {recheck(f).length ? <div className="muted sm">근거 재확인 필요: {recheck(f).join(', ')}(제품 코드의 근거 줄이 사실을 읽은 뒤 바뀜)</div> : null}
+                      {partialNoteOf(f) ? <div className="muted sm">{partialNoteOf(f)}: 읽은 항목만으로 판정</div> : null}
                     </>
                   ) : null}
                 </div>

@@ -6,7 +6,7 @@ import { dbAccess, judge, judgeDeploy, runners, type Judgement } from './toolJud
 import type { Obj, World } from './world';
 
 export type Col = 0 | 1 | 2 | 3;
-export const COL_TITLE = ['사용자', 'Geny', '구성', '통제 · 통제 공백'];
+export const COL_TITLE = ['사용자', 'Geny', '구성', '통제 · 보완 항목'];
 
 export interface LNode {
   key: string;
@@ -100,7 +100,7 @@ export function agentsFor(w: World, rootId: string): { id: string; relation: str
     const a = [...w.in(rootId, 'hasResource'), ...w.in(rootId, 'storesIn')].find((x) => x.type === 'Agent');
     return a ? [{ id: a.id, relation: '' }] : [];
   }
-  // 자산 · 수단 · 통제 · 기록: 그 점에 닿는 Geny(직접, 구성을 거쳐, 통제를 거쳐). 그 점의 이웃은 한 번만 읽는다
+  // 데이터 · 모델, 도구 · 자원, 통제, 로그 그룹: 그 점에 닿는 Geny(직접, 구성을 거쳐, 통제를 거쳐). 그 점의 이웃은 한 번만 읽는다
   const near = new Set([...w.out(rootId), ...w.in(rootId)].map((o) => o.id));
   return agents.filter((a) => {
     if (near.has(a.id)) return true;
@@ -163,7 +163,7 @@ export function buildLineage(w: World, findings: Finding[], rootId: string, expa
     if (mine.length) {
       const k = `F:${band}`;
       nodes.push({ key: k, col: 3, band, gaps: mine, objId: a });
-      edges.push({ key: `e:gap:${a}`, from: `A:${a}`, to: k, label: `공백 ${mine.length}`, kind: 'gap' });
+      edges.push({ key: `e:gap:${a}`, from: `A:${a}`, to: k, label: `보완 항목 ${mine.length}`, kind: 'gap' });
     }
     const gapOf = (cid: string) => mine.filter((f) => f.anchor === cid).length;
     const sorted = [...ctrl.entries()].sort((x, y) => gapOf(y[0]) - gapOf(x[0])

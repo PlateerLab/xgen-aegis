@@ -113,7 +113,7 @@ export function runChecks(w: World): CheckResult[] {
 
   const linked = new Set(w.links.flatMap((l) => [l.from, l.to]));
   add('orphan', '고립 Object 없음', '모든 Object 가 링크 하나 이상으로 그래프에 연결되어 있습니다(제품에 없는 통제, 역할 없는 활성 사용자, 기록형 항목(로그 · 알림 · 화면 목록 줄)은 제외).', 'warn',
-    // 제품에 아직 없는 통제(제품에 있음 = 아니요)는 붙을 링크가 없는 것이 맞다. 역할 없는 활성 사용자는 규칙 role-missing 이 따로 낸다.
+    // 제품에 아직 없는 통제(제품 지원 = 아니요)는 붙을 링크가 없는 것이 맞다. 역할 없는 활성 사용자는 규칙 role-missing 이 따로 낸다.
     // 기록형 항목(standalone)은 짝 id 가 원본에 있을 때만 링크가 생기므로 혼자 있어도 정상이다
     w.objects.filter((o) => !linked.has(o.id) && o.props.exists !== false && !(o.type === 'Person' && o.props.status === 'active') && !OT[o.type]?.standalone).map((o) => ({ obj: o.id, msg: '링크 없음' })));
 

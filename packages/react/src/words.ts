@@ -33,7 +33,7 @@ export const UI: UiWords = {
 
 export const KO_UI: UiWords = {
   close: '닫기', openInHost: '제품에서 열기', findByName: '이름으로 찾기', waiting: '결재 대기', approve: '승인', reject: '반려',
-  name: '이름', gaps: '통제 공백', actions: '조작', none: '해당 항목이 없습니다.', risky: '되돌릴 수 없음', on: '켜기', off: '끄기', reason: '사유(선택)',
+  name: '이름', gaps: '보완 항목', actions: '조작', none: '해당 항목이 없습니다.', risky: '되돌릴 수 없음', on: '켜기', off: '끄기', reason: '사유(선택)',
   propose: '제안', cancel: '취소', ask: '그래프의 무엇이든 물어보세요', send: '보내기', thinking: '찾는 중…', found: '찾은 항목',
   more: (n) => `${n}개 더 보기`, openScreen: '관리 화면', menu: '관리 화면', self: '거버넌스 그래프', applied: '적용했습니다', rejected: '반려했습니다', failed: '실패했습니다',
   simulated: '모의로 적용했습니다(제품에는 보내지 않음)', blocked: '결재 정책상 할 수 없습니다',

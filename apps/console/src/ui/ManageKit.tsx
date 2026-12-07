@@ -512,7 +512,7 @@ export function DecideBar({ ont, request, compact, onDone, allow }: { ont: Ontol
   if (!doc || doc.type !== 'ApprovalRequest' || doc.props.status !== 'pending') return null;
   const done = (d: 'approve' | 'reject' | 'cancel', why?: string) => { mg.decide(w, request, d, why); setAsk(null); setNote(''); onDone?.(); };
   const reject = () => {
-    if (!note.trim()) { setError('반려 사유가 입력되지 않아 반려하지 못했습니다. 사유를 입력해 주세요.'); return; }
+    if (!note.trim()) { setError('반려 사유가 입력되지 않아 반려하지 못했습니다. 사유를 입력하십시오.'); return; }
     done('reject', note.trim());
   };
   const cls = compact ? 'mg-op' : 'btn small mg-op';
@@ -675,7 +675,7 @@ export function ChangesPanel({ ont, onSelect, onClose }: { ont: Ontology; onSele
       setError(null);
       if (n > 0) setAsk(next);
       else mg.load(next);
-    } catch { setError('설정 파일 형식이 올바르지 않아 적용하지 못했습니다. 내보낸 설정 파일을 선택해 주세요.'); }
+    } catch { setError('설정 파일 형식이 올바르지 않아 적용하지 못했습니다. 내보낸 설정 파일을 선택하십시오.'); }
   };
   return (
     <div className="mg-changes" role="dialog" aria-label="로컬 변경">

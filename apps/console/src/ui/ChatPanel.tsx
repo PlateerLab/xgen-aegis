@@ -2,8 +2,8 @@
 // 고른 항목은 입력 창 위 카드에 보이고, 카드의 이어 묻기(통제 공백 · 모델 · 서버 등)로 계속 따라간다. 규칙으로 답하며 언어 모델을 쓰지 않는다.
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { GROUPS, OBJECT_TYPES, OT, TYPE_ALIASES, fmtValue, type Group } from '../model/schema';
-import { CATEGORY_LABEL, RULES, SEVERITY_LABEL, type Category, type Finding } from '../model/rules';
+import { GROUPS, OBJECT_TYPES, OT, fmtValue, type Group } from '../model/schema';
+import { CATEGORY_LABEL, RULES, SEVERITY_LABEL, partialNoteOf, type Category, type Finding } from '../model/rules';
 import { ask, examples, searchObjects, type Answer, type AnswerRow } from '../model/search';
 import { itemGaps } from '../model/lineage';
 import type { Ontology } from '../useOntology';
@@ -123,12 +123,12 @@ const autoUsed = new Set<number>();
 const LIST = 6;
 const HITS = 5;
 const SEV: Record<Finding['severity'], number> = { high: 0, mid: 1, low: 2 };
-const NOT_READ = '질문에서 항목 이름이나 종류를 찾지 못했습니다. 이름이나 종류(에이전트, 사용자, 모델, 서버, 워크로드 등)를 넣어 다시 물어 주세요.';
+const NOT_READ = '질문에서 항목 이름이나 종류를 찾지 못했습니다. 이름이나 종류(에이전트, 사용자, 모델, 서버, 워크로드 등)를 넣어 다시 질문하십시오.';
 // 대화 모델의 답을 받지 못한 경우: 질문을 못 읽은 것이 아니다
-const LATE = '대화 모델의 답을 받지 못했습니다(늦거나 잠깐 끊김). 같은 질문을 다시 보내 주세요. 항목 이름이나 종류를 넣어 물으면 화면에서 바로 계산해 답합니다.';
-// 종류를 부르는 말(스키마의 종류 이름 · 별칭) → 종류 id: 「그 사람」 · 「그 에이전트」는 앞 대화의 그 종류 항목, 종류 말 하나만 물으면 고른 항목에 이어 묻는다
+const LATE = '대화 모델의 답을 받지 못했습니다(늦거나 잠깐 끊김). 같은 질문을 다시 보내십시오. 항목 이름이나 종류를 넣어 물으면 화면에서 바로 계산해 답합니다.';
+// 종류를 부르는 말(스키마의 종류 이름) → 종류 id: 「그 사용자」 · 「그 에이전트」는 앞 대화의 그 종류 항목, 종류 말 하나만 물으면 고른 항목에 이어 묻는다
 const TYPE_WORD = new Map<string, string>();
-OBJECT_TYPES.forEach((t) => [t.label, ...(TYPE_ALIASES[t.id] ?? [])].forEach((x) => { if (x.length >= 2 && !TYPE_WORD.has(x)) TYPE_WORD.set(x, t.id); }));
+OBJECT_TYPES.forEach((t) => [t.label].forEach((x) => { if (x.length >= 2 && !TYPE_WORD.has(x)) TYPE_WORD.set(x, t.id); }));
 const TYPE_WORD_RE = [...TYPE_WORD.keys()].sort((a, b) => b.length - a.length).map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
 // 고른 항목에 이어 물을 종류: 그 항목에 바로 이어진 항목의 종류(많은 순, 답이 있는 것만 카드에 보인다)
 const FOLLOW_MAX = 4;
@@ -142,6 +142,8 @@ const josa = (w: string, a: string, b: string) => {
   return /[013678]/.test(c) ? a : b;
 };
 const plain = (s: string) => s.replace(/[\s?？.!]/g, '');
+/** 고른 항목에 이어 보완 항목을 묻는 말. 예전 말 「통제 공백」 으로 물어도 같은 답을 낸다 */
+const GAP_ASK = ['보완 항목', '통제 공백'];
 // 열린 제안에 대한 짧은 대답(말로 적용 · 취소). 「전부 · 모두」가 앞에 오면 모두
 const YES = /^(전부|모두|다)?(응|네|넵|예|ㅇㅇ|ㅇㅋ|좋아|좋아요|그래|그렇게해|진행|진행해|진행해줘|적용|적용해|적용해줘|해줘|바꿔|바꿔줘|ok|okay|yes|go)(요|주세요)?$/i;
 const NO = /^(아니|아뇨|아니요|취소|취소해|그만|하지마|됐어|no)/i;
@@ -150,7 +152,7 @@ const pkey = (p: { target: string; op: string; values?: Values }) => `${p.target
 const count = (n: number) => n.toLocaleString('ko-KR');
 
 /** 통제 공백 목록 답: 심각도 높은 순, 근거는 대상 · 기준 항목, 강조 연결은 통제 공백 연결.
- *  scope 를 주면(고른 항목과 그 이웃) 그 안의 대상만 강조한다(설치 전체에 걸친 공백이 그래프 전체를 켜지 않게). */
+ *  scope 를 주면(고른 항목과 그 이웃) 그 안의 대상만 강조한다(설치 전체에 걸친 보완 항목이 그래프 전체를 켜지 않게). */
 function gapAnswer(fs: Finding[], head: string, scope?: Set<string>): { answer: Answer; links: string[] } {
   const list = [...fs].sort((a, b) => SEV[a.severity] - SEV[b.severity]);
   const nodes = new Set<string>(scope ? [...scope].slice(0, 1) : []);
@@ -167,14 +169,15 @@ function gapAnswer(fs: Finding[], head: string, scope?: Set<string>): { answer: 
 /** 화면 조작 말(보기 바꾸기 · 그룹만 보기 · 처음으로). 해당 없으면 null. */
 function readCommand(text: string): { cmd: ChatCommand; reply: string } | null {
   const t = plain(text);
-  if (/^(평면|평면으로|평면보기)(로)?(보여줘|바꿔줘|봐)?$/.test(t)) return { cmd: { view: 'flat' }, reply: '평면 보기로 바꿨습니다. 같은 데이터를 그룹별 군집으로 보여 줍니다.' };
-  if (/^(궤도|궤도로|궤도보기)(로)?(보여줘|바꿔줘|봐)?$/.test(t)) return { cmd: { view: 'orbit' }, reply: '궤도 보기로 바꿨습니다.' };
-  if (/^사용자별(탐색|관계도)?(로)?(보여줘|바꿔줘)?$/.test(t)) return { cmd: { view: 'explore' }, reply: '사용자별 탐색으로 바꿨습니다. 왼쪽 목록에서 사용자를 고르면 그 사용자가 실행할 수 있는 Geny 가 보입니다.' };
+  if (/^(평면|평면으로|평면보기|그룹별(그래프)?)(로)?(보여줘|바꿔줘|봐)?$/.test(t)) return { cmd: { view: 'flat' }, reply: '그룹별 그래프로 바꿨습니다. 같은 데이터를 그룹별 군집으로 보여 줍니다.' };
+  if (/^(궤도|궤도로|궤도보기|전체그래프)(로)?(보여줘|바꿔줘|봐)?$/.test(t)) return { cmd: { view: 'orbit' }, reply: '전체 그래프로 바꿨습니다.' };
+  if (/^사용자별(탐색|관계도)?(로)?(보여줘|바꿔줘)?$/.test(t)) return { cmd: { view: 'explore' }, reply: '사용자별 탐색으로 바꿨습니다. 왼쪽 목록에서 사용자를 선택하면 그 사용자가 실행할 수 있는 Geny 가 표시됩니다.' };
   if (/^스키마(그래프)?(로)?(보여줘|바꿔줘)?$/.test(t)) return { cmd: { view: 'schema' }, reply: 'Object Type 과 Link Type 의 스키마 그래프입니다.' };
   if (/^전체화면(닫기|끄기|나가기)$/.test(t)) return { cmd: { full: false }, reply: '전체 화면을 닫았습니다.' };
   if (/^전체화면(으로)?(보여줘|켜줘)?$/.test(t)) return { cmd: { full: true }, reply: '전체 화면입니다. Esc 로 닫습니다.' };
   if (/^(처음으로|초기화|다시시작|강조해제|전체보기|모두보기)$/.test(t)) return { cmd: { reset: true }, reply: '처음 화면으로 돌렸습니다.' };
-  const g = GROUPS.find((x) => new RegExp(`^${plain(x.label)}(그룹)?만(보여줘|봐)?$`).test(t));
+  // 그룹 이름과 예전 이름(GROUPS former) 어느 쪽으로 말해도 그 그룹
+  const g = GROUPS.find((x) => [x.label, ...(x.former ?? [])].some((name) => new RegExp(`^${plain(name).replace(/·/g, '')}(그룹)?만(보여줘|봐)?$`).test(t.replace(/·/g, ''))));
   if (g) return { cmd: { groups: [g.id] }, reply: `${g.label}만 보여 줍니다(${g.desc}). 「전체 보기」로 되돌립니다.` };
   return null;
 }
@@ -270,7 +273,7 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
     const conf = typeof def.confirm === 'function' ? def.confirm(ctx) : def.confirm;
     if (conf === 'danger') {
       onScreen({ focus: pp.target, op: pp.op, preset });
-      setMsgs((m) => [...m, { id: seq++, who: 'bot', text: `「${pp.label}」${josa(pp.label, '은', '는')} 되돌리기 어려운 조작이라 관리 화면의 확인 창에서 마저 확인해 주세요.` }]);
+      setMsgs((m) => [...m, { id: seq++, who: 'bot', text: `「${pp.label}」${josa(pp.label, '은', '는')} 되돌리기 어려운 조작이라 관리 화면의 확인 창에서 마저 확인하십시오.` }]);
       return base;
     }
     const r = mg.run(base, def, initialValues(def, ctx, preset), { target: star ? null : pp.target, actor });
@@ -286,7 +289,7 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       const a = applyOps(base.objects, base.links, r.change.ops);
       return new World(a.objects, a.links);
     }
-    setMsgs((m) => [...m, { id: seq++, who: 'bot', text: `「${pp.label}」${josa(pp.label, '을', '를')} 바로 적용하지 못했습니다. ${r.error} 관리 화면 입력 창에서 마저 채워 주세요.` }]);
+    setMsgs((m) => [...m, { id: seq++, who: 'bot', text: `「${pp.label}」${josa(pp.label, '을', '를')} 바로 적용하지 못했습니다. ${r.error} 관리 화면 입력 창에서 마저 입력하십시오.` }]);
     onScreen({ focus: pp.target, op: pp.op, preset });
     return base;
   };
@@ -382,8 +385,8 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
   };
 
   const selGaps = (): Finding[] => (!sel ? [] : itemGaps(w, findings, sel.id));
-  /** 질문이 부른 통제 공백(제목을 그대로 담은 질문: 대시보드 · 공백 목록에서 누름, 「조치하기」)의 검증된 조치 계획을 제안으로.
-   *  엔진이 조작을 돌려 보고 그 공백이 닫히는 차례만 낸다(model/fixPlan.ts). 주기 작업이 실어 온 계획을 지금 그래프에 다시 돌려 보고, 맞지 않으면 여기서 찾는다.
+  /** 질문이 부른 보완 항목(제목을 그대로 담은 질문: 대시보드 · 보완 항목 목록에서 누름, 「조치하기」)의 검증된 조치 계획을 제안으로.
+   *  조작을 시뮬레이션해 그 보완 항목이 해소되는 차례만 낸다(model/fixPlan.ts). 주기 작업이 실어 온 계획을 지금 그래프에 다시 돌려 보고, 맞지 않으면 여기서 찾는다.
    *  역할로 보는 중이어도 설치 전체 그래프에서 찾고 돌려 본다(범위 밖 항목을 바꾸는 계획은 내지 않는다) */
   const planProposals = (q: string): Proposal[] => {
     const whole = ont.whole ?? w;
@@ -392,31 +395,31 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       const p: Plan | null = (shipped && replayPlan(whole, f, shipped)) || planFor(whole, f, 250);
       if (!p || p.steps.some((s) => !w.has(s.target))) return [];
       const n = p.steps.length;
-      const why = `엔진이 미리 돌려 보니 ${n > 1 ? `이 ${n}걸음을 차례로 하면` : '이대로 하면'} 「${f.title}」${josa(f.title, '이', '가')} 닫힙니다`
-        + (p.steps.some((s) => s.gate === 'pending') ? ' · 결재가 걸린 걸음은 승인되면 적용' : '')
-        + (p.subjectSide ? ' · 사람 · 에이전트 쪽을 바꾸는 조치(통제 설정은 그대로)' : '')
-        + (p.opens.length ? ` · 대신 새로 생기는 공백: ${p.opens.slice(0, 2).join(', ')}` : '');
-      return p.steps.map((s, i) => ({ target: s.target, op: s.op, label: s.label, values: s.values, reason: i === 0 ? why : `${i + 1}/${n}걸음` }));
+      const why = `시뮬레이션 결과, ${n > 1 ? `아래 ${n}단계를 순서대로 처리하면` : '이대로 처리하면'} 「${f.title}」 항목이 해소됩니다`
+        + (p.steps.some((s) => s.gate === 'pending') ? ' · 결재가 필요한 단계는 승인 후 적용' : '')
+        + (p.subjectSide ? ' · 사용자 · 에이전트 쪽을 바꾸는 조치(통제 설정은 그대로)' : '')
+        + (p.opens.length ? ` · 대신 새로 생기는 보완 항목: ${p.opens.slice(0, 2).join(', ')}` : '');
+      return p.steps.map((s, i) => ({ target: s.target, op: s.op, label: s.label, values: s.values, reason: i === 0 ? why : `${i + 1}/${n}단계` }));
     });
   };
   const postGaps = (q: string) => {
     if (!sel) return;
     const scope = new Set([sel.id, ...w.out(sel.id).map((x) => x.id), ...w.in(sel.id).map((x) => x.id)]);
-    const g = gapAnswer(selGaps(), `「${sel.title}」의 통제 공백`, scope);
+    const g = gapAnswer(selGaps(), `「${sel.title}」의 보완 항목`, scope);
     post(q, { text: g.answer.text, answer: g.answer, links: g.links });
   };
 
   // 고른 항목에서 고를 수 있는 통제 · 관리 설정(조작)
   const selOps = useMemo(() => (sel ? opsFor(w, sel.id).map((d) => ({ d, label: opLabel(w, d, sel.id) })) : []), [sel, w]);
   const postOps = (q: string, only?: string) => {
-    if (!sel) { post(q, { text: '먼저 그래프나 답에서 항목을 고르세요. 고른 항목에서 고를 수 있는 통제 · 관리 설정을 보여 드립니다.' }); return; }
-    if (!selOps.length) { post(q, { text: `「${sel.title}」에서 바로 바꿀 수 있는 설정은 없습니다. [상세]에서 연결된 결재 대상 행위와 통제를 확인하세요.` }); return; }
+    if (!sel) { post(q, { text: '먼저 그래프나 답에서 항목을 선택하십시오. 선택한 항목에서 변경할 수 있는 통제 · 관리 설정을 표시합니다.' }); return; }
+    if (!selOps.length) { post(q, { text: `「${sel.title}」에서 바로 바꿀 수 있는 설정은 없습니다. [상세]에서 연결된 결재 대상 행위와 통제를 확인하십시오.` }); return; }
     const one = only ? selOps.find((x) => x.d.id === only) : null;
     post(q, {
       // 입력할 값이 있는 조치는 입력 창을 열고, 켜기 · 끄기처럼 값이 없는 조치는 바로 실행한다(결재 대상이면 결재 요청)
       text: one
         ? (fieldsOf(one.d, { w, target: sel, actor: ownerOf(w, sel.id) }).length ? `「${sel.title}」의 「${one.label}」 입력 창을 엽니다.` : `「${sel.title}」에 「${one.label}」${josa(one.label, '을', '를')} 실행합니다. 결과는 아래와 [로컬 변경]에 나옵니다.`)
-        : `「${sel.title}」에서 고를 수 있는 통제 · 관리 설정 ${selOps.length}가지입니다.`,
+        : `「${sel.title}」에서 변경할 수 있는 통제 · 관리 설정은 ${selOps.length}가지입니다.`,
       ops: { target: sel.id, ids: one ? [one.d.id] : selOps.map((x) => x.d.id), auto: one?.d.id },
     });
   };
@@ -431,7 +434,7 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
     out = out.replace(/^(이것|이거|여기|거기|선택한\s*항목|이\s*항목)(의|에서|이|가|은|는)?\s*/, `${sel.title} `);
     // 고른 항목이 있을 때 종류 말 하나만 물으면 그 항목에 이어 묻는다
     // 「이름 샌드박스」가 다른 항목의 이름과 겹치지 않게 「이름 의 샌드박스」로 묻는다
-    if (out === q && (q === '통제 공백' || TYPE_WORD.has(q))) out = q === '통제 공백' ? `${sel.title} ${q}` : `${sel.title} 의 ${q}`;
+    if (out === q && (GAP_ASK.includes(q) || TYPE_WORD.has(q))) out = GAP_ASK.includes(q) ? `${sel.title} ${q}` : `${sel.title} 의 ${q}`;
     return out;
   };
 
@@ -450,13 +453,13 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
         return;
       }
       setMsgs((ms) => [...ms, { id: seq++, who: 'me', text: q }]);
-      // 여럿이면 차례로: 앞 제안이 바로 적용된 그래프 위에서 다음 제안을 돌린다(조치 계획의 걸음은 앞 걸음을 전제로 한다)
+      // 여럿이면 차례로: 앞 제안이 바로 적용된 그래프 위에서 다음 제안을 돌린다(조치 계획의 단계는 앞 단계를 전제로 한다)
       (/^(전부|모두|다)/.test(plain(q)) ? pend.list : pend.list.slice(0, 1)).reduce((cur, pp) => applyProposal(pend.m.id, pp, cur), w);
       return;
     }
     // 열린 제안이 없는데 「적용해 · 응」만 말하면 질문으로 넘기지 않는다(무엇을 바꿀지 모르는 채 다른 화면이 열리지 않게)
     if (!pend && YES.test(plain(q))) {
-      post(q, { text: '지금 적용할 제안이 없습니다. 무엇을 바꿀지 말해 주세요.', examples: changeSamples.length ? changeSamples : samples });
+      post(q, { text: '지금 적용할 제안이 없습니다. 변경할 내용을 입력하십시오.', examples: changeSamples.length ? changeSamples : samples });
       return;
     }
     const c = readCommand(q);
@@ -500,17 +503,17 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
     const named = selOps.find((x) => plain(x.label) === plain(q));
     if (named) { postOps(q, named.d.id); return; }
     if (/^(도움말|무엇을물을수있어|뭘물어볼수있어|예시|사용법)/.test(plain(q))) {
-      post(q, { text: '이름이나 관리 질문을 입력하면 답을 그래프에서 강조합니다. 항목을 고른 뒤에는 「통제 공백」, 「서버」처럼 짧게 이어 물을 수 있습니다. 「평면으로」, 「인프라만」, 「처음으로」로 보기를 바꿉니다.', examples: samples });
+      post(q, { text: '이름이나 관리 질문을 입력하면 답을 그래프에서 강조합니다. 항목을 선택한 뒤에는 「보완 항목」, 「서버」처럼 짧게 이어 물을 수 있습니다. 「그룹별 그래프로」, 「인프라만」, 「처음으로」로 보기를 바꿉니다.', examples: samples });
       return;
     }
     const resolved = resolve(q);
-    if (sel && plain(resolved) === plain(`${sel.title} 통제 공백`)) { postGaps(q); return; }
+    if (sel && GAP_ASK.some((g) => plain(resolved) === plain(`${sel.title} ${g}`))) { postGaps(q); return; }
     // 통제 공백 전체 · 위험 높음 · 분류별
     const t = plain(resolved);
-    const cat = (Object.keys(CATEGORY_LABEL) as Category[]).find((k) => t === plain(CATEGORY_LABEL[k]) || t === plain(`${CATEGORY_LABEL[k]} 통제 공백`));
-    if (/^(통제공백|공백)(전체|모두|목록)?$/.test(t)) { const g = gapAnswer(findings, '통제 공백'); post(q, { text: g.answer.text, answer: g.answer, links: g.links }); return; }
-    if (/^(위험높음|높음|심각도높음|위험높은)(통제공백)?$/.test(t)) { const g = gapAnswer(findings.filter((f) => f.severity === 'high'), '위험 높음 통제 공백'); post(q, { text: g.answer.text, answer: g.answer, links: g.links }); return; }
-    if (cat) { const g = gapAnswer(findings.filter((f) => f.category === cat), `「${CATEGORY_LABEL[cat]}」 통제 공백`); post(q, { text: g.answer.text, answer: g.answer, links: g.links }); return; }
+    const cat = (Object.keys(CATEGORY_LABEL) as Category[]).find((k) => t === plain(CATEGORY_LABEL[k]) || GAP_ASK.some((g) => t === plain(`${CATEGORY_LABEL[k]} ${g}`)));
+    if (/^(보완항목|보완|통제공백|공백)(전체|모두|목록)?$/.test(t)) { const g = gapAnswer(findings, '보완 항목'); post(q, { text: g.answer.text, answer: g.answer, links: g.links }); return; }
+    if (/^(위험높음|높음|심각도높음|위험높은)(보완항목|통제공백)?$/.test(t)) { const g = gapAnswer(findings.filter((f) => f.severity === 'high'), '위험 높음 보완 항목'); post(q, { text: g.answer.text, answer: g.answer, links: g.links }); return; }
+    if (cat) { const g = gapAnswer(findings.filter((f) => f.category === cat), `「${CATEGORY_LABEL[cat]}」 보완 항목`); post(q, { text: g.answer.text, answer: g.answer, links: g.links }); return; }
     // 최근 대화와 고른 항목은 늘 넘긴다. 쓸지는 서버가 질문이 가리키는 종류로, 모델이 질문의 뜻으로 정한다(낱말 목록 · 글자 수로 가르지 않는다).
     // 답이 낸 제안은 구조 그대로(대상 · 조작 · 이름 · 값 · 처리 여부): 값만 이어 말하면 그 제안을 그 값으로 다시 낸다
     const history = msgs.filter((m) => !m.pending && m.text).slice(-6).map((m) => ({
@@ -527,9 +530,9 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       // 화면 규칙이 셀 수 있는 질문(「네트워크 정책 없는 워크로드」 18개)은 그 계산을 그대로 쓴다. 대화 모델은 그 위에 설명 · 조치만 덧붙인다
       const computed = ask(w, findings, resolved);
       const byRule = computed && !computed.generic ? undefined : RULES.find((r) => plain(r.title).length >= 6 && plain(resolved).includes(plain(r.title)));
-      const a = byRule ? gapAnswer(findings.filter((f) => f.rule === byRule.id), `「${byRule.title}」 통제 공백`).answer : computed;
+      const a = byRule ? gapAnswer(findings.filter((f) => f.rule === byRule.id), `「${byRule.title}」 보완 항목`).answer : computed;
       // 화면 규칙이 이름 · 종류만 읽은 일반 답이면 확정 계산이 아니다: GPT 답 · 목록을 앞세우고 규칙 답은 GPT 가 없을 때만 쓴다
-      // 질문이 통제 공백 제목을 그대로 담으면(「조치하기」 · 공백 이름으로 묻기) 제목 속 낱말을 종류로 읽은 계산은 쓰지 않는다
+      // 질문이 보완 항목 제목을 그대로 담으면(「조치하기」 · 보완 항목 이름으로 묻기) 제목 속 낱말을 종류로 읽은 계산은 쓰지 않는다
       const namesGap = findings.some((f) => f.title.length >= 6 && resolved.includes(f.title));
       const rule = a && !a.generic && !namesGap ? a : null;
       // 역할로 보는 중이면 그 범위를 넘겨 서버도 범위 안 항목 · 공백만 찾는다. general: 일반 질문이면 글로만 받는다(아래)
@@ -566,7 +569,7 @@ ${more}` : rule.text) : g.answer;
       }
       const o = await omnifuse(resolved, ont.scope?.ids);
       const engine = o ? `대화 모델 응답 없음 · 옴니퓨즈 ${o.version} · 근거 ${o.items.length} · ${o.took}ms` : '검색 서버에 닿지 않아 화면 규칙으로 답했습니다';
-      // 대화 모델 없이 답할 때: 통제 공백 제목을 담은 질문(「조치하기」 · 공백 이름으로 묻기)은 제목 속 낱말을 종류로 읽은 화면 규칙 계산을 쓰지 않는다
+      // 대화 모델 없이 답할 때: 보완 항목 제목을 담은 질문(「조치하기」 · 보완 항목 이름으로 묻기)은 제목 속 낱말을 종류로 읽은 화면 규칙 계산을 쓰지 않는다
       // omnifuse 근거 → 답 목록 줄 · 통제 공백(그래프에 있는 항목만)
       const oRows: AnswerRow[] = (o?.items ?? []).filter((it) => !it.gap && w.has(it.id)).map((it) => ({ id: it.id, path: [], facts: it.line ? [{ text: it.line }] : [] }));
       const oGaps = (o?.items ?? []).filter((it) => it.gap).map((it) => findings.find((f) => `gap:${f.id}` === it.id)).filter((f): f is Finding => !!f);
@@ -605,7 +608,7 @@ ${more}` : rule.text) : g.answer;
     const out: { q: string; label: string; n: number }[] = [];
     const own = (a: Answer | null) => !!a && a.text.includes(`「${sel.title}」`);
     const gaps = selGaps().length;
-    if (gaps) out.push({ q: `${sel.title} 통제 공백`, label: '통제 공백', n: gaps });
+    if (gaps) out.push({ q: `${sel.title} 보완 항목`, label: '보완 항목', n: gaps });
     if (selOps.length) out.push({ q: '조치', label: '조치', n: selOps.length });
     const near = new Map<string, number>();
     w.links.forEach((l) => { const o = l.from === sel.id ? w.get(l.to) : l.to === sel.id ? w.get(l.from) : undefined; if (o && o.type !== sel.type) near.set(o.type, (near.get(o.type) ?? 0) + 1); });
@@ -667,6 +670,8 @@ ${more}` : rule.text) : g.answer;
                           <span className={`chat-sev ${f.severity === 'high' ? 'bad-text' : 'muted'}`}>{SEVERITY_LABEL[f.severity]}</span>
                           <span className="chat-name">{f.title}</span>
                         </button>
+                        {/* 일부만 읽은 원본으로 낸 공백 */}
+                        {partialNoteOf(f) ? <div className="muted sm">{partialNoteOf(f)}</div> : null}
                       </li>
                     );
                   })}
@@ -749,7 +754,7 @@ ${more}` : rule.text) : g.answer;
                     );
                   })}
                   {!m.stale && (m.proposals ?? []).some((pp) => w.has(pp.target) && !(m.done ?? []).includes(pkey(pp))) && (
-                    <div className="chat-proposal-hint">[적용]을 누르거나 「적용해」 · 「응」이라고 하면 바로 바뀌고, 「취소」라고 하면 그만둡니다. 다른 값이면 말로 다시 말해 주세요. 이 관제 안의 변경이며 제품에는 보내지 않습니다.</div>
+                    <div className="chat-proposal-hint">[적용]을 누르거나 「적용해」 · 「응」이라고 하면 바로 바뀌고, 「취소」라고 하면 그만둡니다. 다른 값으로 바꾸려면 그 값을 입력하십시오. 이 관제 안의 변경이며 제품에는 보내지 않습니다.</div>
                   )}
                 </div>
               )}
@@ -806,7 +811,7 @@ ${more}` : rule.text) : g.answer;
           {ont.summaries.get(sel.id)?.sub ? <div className="chat-pick-sub">{ont.summaries.get(sel.id)!.sub}</div> : null}
           <div className="chat-pick-acts">
             {follow.map((f) => (
-              <button key={f.q} type="button" className={`chat-follow ${f.label === '통제 공백' ? 'gap' : f.label === '조치' ? 'act' : ''}`} onClick={() => run(f.q)}>{f.label} {count(f.n)}</button>
+              <button key={f.q} type="button" className={`chat-follow ${f.label === '보완 항목' ? 'gap' : f.label === '조치' ? 'act' : ''}`} onClick={() => run(f.q)}>{f.label} {count(f.n)}</button>
             ))}
             <span className="chat-pick-right">
               <button type="button" className="chat-follow chat-detail" onClick={() => onScreen({ focus: sel.id })}>관리 화면</button>
@@ -837,8 +842,8 @@ ${more}` : rule.text) : g.answer;
         ref={input}
         className="chat-input"
         value={text}
-        placeholder={sel ? `「${sel.title}」에 이어 묻기. 예: 통제 공백` : '질문을 입력하세요. 예: 외부 모델을 쓰는 에이전트 중 위험도 평가가 없는 에이전트는?'}
-        aria-label="온톨로지 관제 질문"
+        placeholder={sel ? `「${sel.title}」에 이어 묻기. 예: 보완 항목` : '예: 외부 모델을 쓰는 에이전트 중 위험도 평가가 없는 에이전트는?'}
+        aria-label="관제 질문"
         role="combobox"
         aria-expanded={drop && hits.length > 0}
         aria-controls="chat-drop"
@@ -854,11 +859,11 @@ ${more}` : rule.text) : g.answer;
   return (
     <div className={`chat ${side ? 'side' : 'dock'}`}>
       {showCard && (
-        <div className={side ? 'chat-pane' : 'chat-card'} role="region" aria-label="온톨로지 관제 답">
+        <div className={side ? 'chat-pane' : 'chat-card'} role="region" aria-label="관제 답">
           <div className="chat-head">
-            <b><span className="chat-card-dot" aria-hidden="true" />{!side && focused && active !== null ? '그래프에 표시한 답' : '온톨로지 관제'}</b>
+            <b><span className="chat-card-dot" aria-hidden="true" />{!side && focused && active !== null ? '그래프 표시 결과' : '관제'}</b>
             <span className="chat-head-acts">
-              {msgs.length > 0 && <button type="button" className="btn-text sm" onClick={clearAll}>대화 지우기</button>}
+              {msgs.length > 0 && <button type="button" className="btn-text sm" onClick={clearAll}>대화 초기화</button>}
               {!side && <button type="button" className="icon-btn" aria-label="답 카드 닫기" title="닫기(지난 대화는 아래 「대화」 에서 다시 엽니다)" onClick={() => setCard(false)}>×</button>}
             </span>
           </div>
@@ -869,7 +874,7 @@ ${more}` : rule.text) : g.answer;
       <div className="chat-bar">
         {msgs.length === 0 && !sel && (
           <div className="chat-intro">
-            <p>무엇을 찾을까요? 이름이나 관리 질문을 입력하면 답을 {side ? '여기와 관리 화면 창에서' : '그래프에서'} 보여 드리고, 조치도 바로 할 수 있습니다.</p>
+            <p>이름이나 관리 질문을 입력하면 답을 {side ? '여기와 관리 화면 창에' : '그래프에'} 표시하고, 조치도 바로 할 수 있습니다.</p>
             <div className="chat-chips">
               {samples.map((x) => <button key={x} type="button" className="chat-chip" onClick={() => run(x)}>{x}</button>)}
             </div>

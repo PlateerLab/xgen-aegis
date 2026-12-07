@@ -268,7 +268,7 @@ engine('반려 · 회수', () => {
   return [w.get(sbx.id).props.quotaMB === sbx.props.quotaMB && rejected.props.status === 'rejected' && rejected.props.note === '사유' && canceled.props.status === 'canceled' && !errsOf(w)];
 });
 engine('되돌리기', () => {
-  const size = (o) => `통제 공백 ${o.findings.length} · Object ${o.world.objects.length} · Link ${o.world.links.length}`;
+  const size = (o) => `보완 항목 ${o.findings.length} · Object ${o.world.objects.length} · Link ${o.world.links.length}`;
   const before = size(m.buildOntology(G, null));
   const s = gatedDesk();
   const sbx = pickSandbox(s.ont().world);
@@ -609,8 +609,20 @@ engine('항목 상태를 물으면 지금 값으로 답함', () => {
   const a = SE.ask(w, o.findings, `${set.title} 지금 어떤 상태야?`);
   return [!!a && a.nodes?.[0] === set.id && /지금 「/.test(a.text), a ? a.text : '답 없음'];
 });
+engine('보완 항목 · 통제 공백 어느 말로 물어도 같은 항목을 고르고, 답은 보완 항목으로 말함', () => {
+  // 화면 말 「보완 항목」과 예전 말 「통제 공백」을 같은 질문으로 읽는다. 이름 · 값은 모두 지어낸 것이다
+  const ag = (id, title) => ({ id, type: 'Agent', title, props: {} });
+  const w = new World([ag('ag-1', '보고서 도우미'), ag('ag-2', '일정 비서')], []);
+  const gap = { id: 'g1', rule: 'r', title: '결재 없이 공유된 에이전트', severity: 'high', kind: 'setting', category: 'approval', affected: ['ag-1'], anchor: 'ag-1', detail: '', fix: '', where: '' };
+  const rows = (q) => (SE.ask(w, [gap], q)?.rows ?? []).map((r) => r.id).join(',');
+  const said = (q) => SE.ask(w, [gap], q)?.text ?? '';
+  const one = '「보고서 도우미」의 보완 항목은 1건입니다.';
+  const ok = rows('보완 항목이 있는 에이전트') === 'ag-1' && rows('통제 공백이 있는 에이전트') === 'ag-1' && rows('보완 항목이 없는 에이전트') === 'ag-2'
+    && said('보고서 도우미 보완 항목') === one && said('보고서 도우미의 통제 공백') === one;
+  return [ok, `새 말 ${rows('보완 항목이 있는 에이전트') || '없음'} · 예전 말 ${rows('통제 공백이 있는 에이전트') || '없음'} · 답 ${said('보고서 도우미의 통제 공백') || '없음'}`];
+});
 const VP = await server.ssrLoadModule('/src/model/viewpoint.ts');
-engine('역할(담당자)로 보기: 범위 안 항목 · 맡는 관리설정 화면 · 설치 전체 판정의 공백만', () => {
+engine('역할(담당자)로 보기: 범위 안 항목 · 맡는 관리설정 화면 · 설치 전체 판정의 보완 항목만', () => {
   // 담당자마다 자른 온톨로지가 범위 밖 항목 · 끊긴 연결 · 범위 밖 대상을 가리키는 공백 · 다시 판정한 공백 · 맡지 않는 화면 · 사용자 화면을 갖지 않는다(설치 판 · 예시 판 모두)
   // 그리고 통제 공백은 하나도 빠짐없이 어느 담당자에게든 든다(전체에서만 보이는 공백이 없다)
   const bad = [];
@@ -628,17 +640,17 @@ engine('역할(담당자)로 보기: 범위 안 항목 · 맡는 관리설정 �
       const menus = new Set(VP.viewpointMenus(p, o.data.menus).map((x) => x.menu));
       if (v.scope?.view !== p.id || w.objects.some((x) => !ids.has(x.id))) bad.push(`${p.label}: 범위 밖 항목`);
       if (w.links.some((x) => !w.has(x.from) || !w.has(x.to))) bad.push(`${p.label}: 끊긴 연결`);
-      if (v.findings.some((f) => !full.has(f.id) || (f.anchor && !w.has(f.anchor)) || f.affected.some((a) => !w.has(a)))) bad.push(`${p.label}: 공백이 범위 밖을 가리킴`);
+      if (v.findings.some((f) => !full.has(f.id) || (f.anchor && !w.has(f.anchor)) || f.affected.some((a) => !w.has(a)))) bad.push(`${p.label}: 보완 항목이 범위 밖을 가리킴`);
       if (v.data.menus.some((x) => !menus.has(x.menu) || x.scope === 'main')) bad.push(`${p.label}: 맡지 않는 화면`);
     }
     const miss = o.findings.filter((f) => !seen.has(f.id));
-    if (miss.length) bad.push(`${name}: 어느 담당자에도 없는 공백 ${miss.length}(${miss[0].title})`);
+    if (miss.length) bad.push(`${name}: 어느 담당자에도 없는 보완 항목 ${miss.length}(${miss[0].title})`);
   }
   return [n > 0 && bad.length === 0, `담당자 ${VP.VIEWPOINTS.length} × 판 3${bad.length ? ` · ${bad.slice(0, 3).join(' | ')}` : ''}`];
 });
 const FP = await server.ssrLoadModule('/src/model/fixPlan.ts');
 const R = await server.ssrLoadModule('/src/model/rules.ts');
-engine('조치 계획: 공백을 실제로 닫고 · 지우지 않고 · 같은 규칙의 다른 공백을 키우지 않음', () => {
+engine('조치 계획: 보완 항목을 실제로 해소하고 · 지우지 않고 · 같은 규칙의 다른 보완 항목을 키우지 않음', () => {
   // 판마다 「설정으로 해결」 공백의 조치 계획을 찾아, 실어 보내는 꼴로 바꾼 뒤 처음 그래프에 다시 돌려 본다
   const bad = [];
   const cover = [];
@@ -651,18 +663,18 @@ engine('조치 계획: 공백을 실제로 닫고 · 지우지 않고 · 같은 
       if (!p) continue;
       found++;
       const back = FP.replayPlan(o.world, f, FP.shipPlan(p));
-      if (!back) { bad.push(`${name}: 다시 돌리면 안 닫힘 ${f.title}`); continue; }
+      if (!back) { bad.push(`${name}: 다시 돌리면 해소 안 됨 ${f.title}`); continue; }
       if (p.steps.some((s) => MG.opById(s.op)?.kind === 'delete')) bad.push(`${name}: 지우기 조작 ${f.title}`);
       // 같은 규칙의 다른 공백이 커지지 않는다
       let w = o.world;
       for (const s of p.steps) { const r = MG.runOp(w, MG.opById(s.op), s.values, { target: s.target }, 990000, '2026-01-01T00:00:00Z'); if (r.ok) { const a = applyOps(w.objects, w.links, r.change.ops); w = new World(a.objects, a.links); } }
       const rule = R.RULES.find((x) => x.id === f.rule);
       const before = new Map(rule.run(o.world).map((g) => [g.id, g.affected.length]));
-      rule.run(w).forEach((g) => { if (g.id === f.id || !before.has(g.id) || g.affected.length > before.get(g.id)) bad.push(`${name}: 같은 규칙 공백이 남거나 커짐 ${g.title}`); });
+      rule.run(w).forEach((g) => { if (g.id === f.id || !before.has(g.id) || g.affected.length > before.get(g.id)) bad.push(`${name}: 같은 규칙 보완 항목이 남거나 커짐 ${g.title}`); });
     }
     cover.push(`${name} ${found}/${fs.length}`);
   }
-  return [bad.length === 0, `설정으로 해결 공백의 계획 ${cover.join(' · ')}${bad.length ? ` · ${bad.slice(0, 3).join(' | ')}` : ''}`];
+  return [bad.length === 0, `설정으로 해결 보완 항목의 계획 ${cover.join(' · ')}${bad.length ? ` · ${bad.slice(0, 3).join(' | ')}` : ''}`];
 });
 engine('설정 카탈로그 저장 조작은 그 설정을 보이는 화면 것만', () => {
   // 원본의 줄 전부를 쓰는 저장 조작(by pool)이 다른 화면의 설정에 붙으면, 그 화면 이름으로 결재 · 대응 메뉴가 잘못 남는다
@@ -673,7 +685,7 @@ engine('설정 카탈로그 저장 조작은 그 설정을 보이는 화면 것�
   return [bad.length === 0, `줄 전부 저장 조작 ${pooled}개${bad.length ? ` · 다른 화면 설정에 붙음 ${bad.length}(${bad.slice(0, 2).join(' | ')})` : ''}`];
 });
 const propsOf = (w, change) => new World(w.objects.map((x) => (change[x.id] ? { ...x, props: { ...x.props, ...change[x.id] } } : x)), w.links);
-engine('못 읽은 항목은 그 항목만 모름: 항목마다 판정하는 규칙이 읽은 항목의 공백을 숨기지 않음', () => {
+engine('못 읽은 항목은 그 항목만 모름: 항목마다 판정하는 규칙이 읽은 항목의 보완 항목을 숨기지 않음', () => {
   // 상관없는 설정 하나를 못 읽어도 실패한 경우 통과 공백은 그대로, 공백을 낼 설정을 모두 못 읽으면 그 규칙은 판정 못 함(없다고 통과로 보지 않는다)
   const o = m.buildOntology(G, null);
   const hits = o.findings.filter((f) => f.rule === 'fail-open');
@@ -682,7 +694,7 @@ engine('못 읽은 항목은 그 항목만 모름: 항목마다 판정하는 규
   const b = R.judge(propsOf(o.world, Object.fromEntries(hits.map((f) => [f.anchor, { unread: true }]))));
   const kept = hits.length > 0 && hits.every((f) => a.findings.some((g) => g.id === f.id)) && !a.unjudged.some((u) => u.rule === 'fail-open');
   const held = !b.findings.some((f) => f.rule === 'fail-open') && b.unjudged.some((u) => u.rule === 'fail-open');
-  return [kept && held, `실패한 경우 통과 공백 ${hits.length}개 · 다른 설정을 못 읽어도 ${kept ? '그대로' : '숨음'} · 공백 낼 설정을 모두 못 읽으면 ${held ? '판정 못 함' : '잘못 판정'}`];
+  return [kept && held, `실패한 경우 통과 보완 항목 ${hits.length}개 · 다른 설정을 못 읽어도 ${kept ? '그대로' : '숨음'} · 보완 항목 낼 설정을 모두 못 읽으면 ${held ? '판정 못 함' : '잘못 판정'}`];
 });
 engine('일하는 곳을 못 읽은 에이전트는 없는 값으로 보지 않고, 에이전트 컴퓨터 에이전트는 기존 샌드박스에 닿는 길과 정책 값으로 판정', () => {
   const o = m.buildOntology(G, null);
@@ -704,7 +716,7 @@ engine('일하는 곳을 못 읽은 에이전트는 없는 값으로 보지 않�
   // 모두 에이전트 컴퓨터 · 부분 허용 · 배포 안 됨: 기존 샌드박스에 닿는 길이 없어 세 규칙 모두 닫힘(판정 불가도 아님)
   const shut = all({ workPlace: 'vm', egressMode: 'allowlist', egressPublic: false, stage: 'idle' });
   const closed = hits(shut).length === 0 && !shut.unjudged.some((u) => rules.includes(u.rule));
-  return [unread && kept && held && closed, `못 읽음 ${unread ? 'partial 로 판정 불가' : `잘못(${un.map((u) => `${u.rule}:${(u.missing ?? []).join('|')}`).join(', ')})`} · 전체 허용 ${kept ? '샌드박스 공백 유지 + 전체 허용 공백' : `잘못(${open.join(', ')})`} · 정책 못 읽음 ${held ? 'partial 로 판정 불가' : '잘못'} · 부분 허용 ${closed ? '닫힘' : `잘못(${hits(shut).join(', ')})`}`];
+  return [unread && kept && held && closed, `못 읽음 ${unread ? 'partial 로 판정 불가' : `잘못(${un.map((u) => `${u.rule}:${(u.missing ?? []).join('|')}`).join(', ')})`} · 전체 허용 ${kept ? '샌드박스 보완 항목 유지 + 전체 허용 보완 항목' : `잘못(${open.join(', ')})`} · 정책 못 읽음 ${held ? 'partial 로 판정 불가' : '잘못'} · 부분 허용 ${closed ? '해소' : `잘못(${hits(shut).join(', ')})`}`];
 });
 engine('한도 0 인 정책의 설명은 그 판의 제품 동작(사용량 한도 자원의 사실)을 따름', () => {
   const o = m.buildOntology(G, null);
@@ -712,7 +724,102 @@ engine('한도 0 인 정책의 설명은 그 판의 제품 동작(사용량 한�
   const quota = o.world.objects.find((x) => x.type === 'ResourceKind' && x.props.key === 'quota');
   const zero = (fact) => R.judge(propsOf(o.world, { [p.id]: { tokenLimit: 0 }, [quota.id]: { zeroLimit: fact } })).findings.find((f) => f.id === `token-zero-limit:${p.id}`);
   const stop = zero('unavailable'), skip = zero('skip');
-  return [!!stop && !!skip && /판정 불가/.test(stop.detail) && /건너뜁니다/.test(skip.detail), `판정 불가 판: ${stop?.detail.slice(0, 24) ?? '공백 없음'} · 건너뛰는 판: ${skip?.detail.slice(0, 24) ?? '공백 없음'}`];
+  return [!!stop && !!skip && /판정 불가/.test(stop.detail) && /건너뜁니다/.test(skip.detail), `판정 불가 판: ${stop?.detail.slice(0, 24) ?? '보완 항목 없음'} · 건너뛰는 판: ${skip?.detail.slice(0, 24) ?? '보완 항목 없음'}`];
+});
+engine('일부만 읽은 원본: 그 종류 · 연결을 골라 읽은 규칙만 「일부만 읽음」을 달고, 보완 항목이 없으면 판정 불가', () => {
+  const o = m.buildOntology(G, null);
+  const marked = (type) => new World(o.world.objects.map((x) => (x.type === type ? { ...x, props: { ...x.props, partialRead: true } } : x)), o.world.links);
+  // 사용자 원본을 일부만 읽었다고 둔다: 사용자를 훑는 규칙은 공백에 그 종류를 적거나(읽은 것만으로 판정) 공백이 없으면 판정 불가
+  const j = R.judge(marked('Person'));
+  const noted = j.findings.filter((f) => f.partial?.includes('Person')).length;
+  const held = j.unjudged.filter((u) => u.missing?.includes('partial:Person')).length;
+  // 표시가 없으면 같은 그래프에서 아무 공백도 일부만 읽었다고 적지 않는다
+  const clean = !R.judge(o.world).findings.some((f) => f.partial?.length);
+  // 연결: 그 연결 종류를 골라 읽은 경우만 남기고, 연결 전부를 훑는 것(종류 없이)은 남기지 않는다
+  const l0 = o.world.links[0];
+  const lw = new World(o.world.objects, o.world.links.map((x) => (x === l0 ? { ...x, partial: true } : x)));
+  const picked = lw.track(() => lw.out(l0.from, l0.type)).missing.includes(`partial:${l0.type}`);
+  const swept = !lw.track(() => lw.out(l0.from)).missing.some((k) => k.startsWith('partial:'));
+  // 대상 목록만 모으는 읽기(DB 연결을 공백 대상에 붙이기)는 판정에 쓰지 않아 남기지 않는다
+  const corp = R.judge(marked('DbConnection')).findings.find((f) => f.id === 'sandbox-corpdb:sbx');
+  const listed = !!corp && corp.affected.some((id) => o.world.get(id)?.type === 'DbConnection') && !(corp.partial ?? []).includes('DbConnection');
+  // 화면 말: 항목 종류 · 연결 종류 이름으로 적는다(규칙이 남긴 원본 이름은 그대로)
+  const note = R.partialNoteOf({ partial: ['logs', 'ToolDecision', '네트워크 정책'] });
+  const named = note === `일부만 읽음(${SC.LT.logs.label}, ${SC.OT.ToolDecision.label}, 네트워크 정책)`;
+  return [noted + held > 0 && clean && picked && swept && listed && named,
+    `사용자 일부만 읽음: 보완 항목에 적음 ${noted} · 판정 불가 ${held} · 표시 없으면 ${clean ? '없음' : '잘못 적음'} · 연결 ${picked && swept ? '고른 종류만' : '잘못'} · DB 연결 대상 목록 ${listed ? '판정에 안 씀' : '잘못'} · ${note}`];
+});
+engine('일부만 읽은 원본은 그 원본이 만드는 항목 · 연결 종류에만 달고, 값만 보태는 원본(에이전트 컴퓨터 목록)은 달지 않음', () => {
+  // 도구 권한 기록(판정 기록 · 그 연결을 만드는 원본)과 에이전트 컴퓨터 목록(에이전트에 일하는 곳 값만 보탬)을 일부만 읽은 설치. 이름 · 값은 지어낸 것이다
+  const def = () => ({ content: { nodes: [{ id: 'n1', data: { id: 'agents/geny', nodeName: 'Geny', parameters: [{ id: 'provider', value: 'demo' }] } }], edges: [] } });
+  const raw = {
+    readAt: '2026-01-15T10:30:00+09:00', base: '',
+    data: {
+      agents: { workflows: [{ workflow_id: 'a1', workflow_name: '데모 일', user_id: 1, deployment_stage: 'deployed' }, { workflow_id: 'a2', workflow_name: '데모 둘', user_id: 1, deployment_stage: 'deployed' }] },
+      users: { users: [{ id: 1, username: 'demo', status: '1', roles: [] }] },
+      definitions: { a1: def(), a2: def() },
+      toolPermOverview: { kinds: [{ id: 'web', name: '웹 검색' }], roles: [] },
+      toolPermLogs: { logs: [{ id: 1, workflow_id: 'a1', kind: 'web', decision: 'pass' }], total: 5 },
+      genyVmAgents: { items: [{ workflow_id: 'a1', use: 'sandbox', network: { mode: 'legacy' } }, { workflow_id: 'a2', use: 'vm', network: { mode: 'allowlist' } }], total: 9 },
+    },
+    status: { agents: 200, users: 200, definitions: 200, toolPermOverview: 200, toolPermLogs: 200, genyVmAgents: 200 },
+    partial: { toolPermLogs: { kept: 1, total: 5 }, genyVmAgents: { kept: 2, total: 9 } },
+  };
+  const opt = { mask: false };
+  const c = A.fromAdminApis(raw, opt);
+  const pm = A.partialMarks(c, Object.keys(raw.partial), (k) => A.fromAdminApis({ ...raw, data: { ...raw.data, [k]: undefined } }, opt));
+  pm.mark();
+  const of = (t) => c.objects.filter((x) => x.type === t);
+  const td = of('ToolDecision').length > 0 && of('ToolDecision').every((x) => x.props.partialRead === true);
+  const agents = of('Agent').length === 2 && of('Agent').every((x) => x.props.partialRead === undefined);
+  // 그 원본에서만 생기는 연결(도구 권한 설정 → 판정 기록)에 달고, 그 원본이 만들지 않는 연결에는 달지 않는다
+  const logs = c.links.some((x) => x.type === 'logs' && x.partial) && c.links.some((x) => !x.partial);
+  const madeBy = pm.madeBy.get('toolPermLogs')?.[0] === 'ToolDecision' && pm.madeBy.get('genyVmAgents')?.length === 0;
+  const j = R.judge(new World(c.objects, c.links));
+  const noAgent = ![...j.findings.flatMap((f) => f.partial ?? []), ...j.unjudged.flatMap((u) => u.missing ?? [])].includes('partial:Agent') && !j.findings.some((f) => f.partial?.includes('Agent'));
+  // 일부만 읽음은 관측값이다(물려받은 속성): 전체 수가 늘거나 풀려도 통제 변경 이력에 세지 않는다(build-live 의 observed)
+  const observed = SC.inheritedProps('ToolDecision').some((x) => x.prop.key === 'partialRead' && x.prop.observed === true);
+  return [td && agents && logs && madeBy && noAgent && observed,
+    `판정 기록 ${td ? '표시' : '잘못'} · 에이전트 ${agents ? '그대로' : '잘못 표시'} · 연결 ${logs ? '그 원본 것만' : '잘못'} · 원본 종류 ${madeBy ? 'toolPermLogs → 판정 기록, 에이전트 컴퓨터 목록 → 없음' : '잘못'} · 에이전트 일부만 읽음 ${noAgent ? '없음' : '잘못'} · 관측값 ${observed ? '예' : '아니요'}`];
+});
+engine('종류를 가리키는 말은 스키마의 이름과 id 뿐: 손으로 만든 별칭 표가 없고 종류 찾기는 그대로', () => {
+  const o = m.buildOntology(G, null);
+  const n = o.world.ofType('DbConnection').length;
+  const all = (q) => { const a = SE.ask(o.world, o.findings, q); return !!a && a.rows.length === n && a.rows.every((r) => o.world.get(r.id)?.type === 'DbConnection'); };
+  // 별칭으로만 부르던 말(「디비」)은 종류로 읽지 않는다(그 말로 찾을 종류는 대화 모델이 종류 이름 · 설명을 보고 정한다)
+  const alias = SE.ask(o.world, o.findings, '디비 목록');
+  const gone = SC.TYPE_ALIASES === undefined && !(alias?.rows.length && alias.rows.every((r) => o.world.get(r.id)?.type === 'DbConnection'));
+  return [n > 0 && all('DB 연결') && all('dbconnection') && gone, `DB 연결 ${n}개 · 이름 ${all('DB 연결') ? '찾음' : '못 찾음'} · id ${all('dbconnection') ? '찾음' : '못 찾음'} · 별칭 표 ${gone ? '없음' : '남음'}`];
+});
+engine('「제품에 없는 · 기능이 없는」 조건은 제품 지원 속성(키 exists)으로 읽음: 속성 이름표가 바뀌어도 빠지지 않음', () => {
+  // 그 속성이 있는 종류마다(스키마에서 고른다) 두 말로 물어, 조건을 빼지 않고 제품 지원이 아니요인 항목만 고르는지 본다
+  const o = m.buildOntology(G, null);
+  const w = o.world;
+  const types = SC.OBJECT_TYPES.filter((t) => t.props.some((p) => p.key === 'exists' && p.type === 'bool') && w.ofType(t.id).some((x) => x.props.exists === false));
+  const bad = [];
+  types.forEach((t) => ['제품에 없는', '기능이 없는'].forEach((say) => {
+    const q = `${say} ${t.label}`;
+    const a = SE.ask(w, o.findings, q);
+    const want = w.ofType(t.id).filter((x) => x.props.exists === false).map((x) => x.id).sort().join(',');
+    if (!a || a.generic || a.rows.map((r) => r.id).sort().join(',') !== want) bad.push(`${q}: ${a ? a.text : '답 없음'}`);
+  }));
+  return [types.length > 0 && bad.length === 0, `종류 ${types.map((t) => t.label).join(' · ')}${bad.length ? ` · ${bad.slice(0, 2).join(' | ')}` : ''}`];
+});
+engine('종류 이름 안의 항목 이름 · 종류 이름의 한 낱말은 항목으로 읽지 않음: 틀린 확정 답 대신 대화 모델에 넘김', () => {
+  // 「MCP 서버」 안의 「mcp」(도구 묶음 키 · 자원 종류 이름)는 이름이 아니라 종류 이름의 일부다. 「mcp」만 말하면 어느 종류인지 몰라 확정 답을 내지 않는다
+  // 종류도 이름도 없이 선택지 이름만 말한 질문(활동 기록 사건 「결재 요청」)도 확정 답을 내지 않는다
+  const o = m.buildOntology(G, null);
+  const w = o.world;
+  const mcp = SC.OBJECT_TYPES.find((t) => t.id === 'McpServer');
+  const users = w.ofType('Agent').filter((a) => w.out(a.id, 'uses').some((x) => x.type === 'McpServer')).map((a) => a.id).sort().join(',');
+  const full = SE.ask(w, o.findings, `${mcp.label}를 쓰는 에이전트`);
+  const fullOk = !!full && !full.generic && full.rows.map((r) => r.id).sort().join(',') === users;
+  const part = SE.ask(w, o.findings, `${mcp.label.split(' ')[0]} 를 쓰는 에이전트`);
+  const option = Object.values(SC.OT.Activity?.props.find((p) => p.key === 'event')?.options ?? {}).find((l) => /\s/.test(l));
+  const opt = option ? SE.ask(w, o.findings, `${option.replace(/\s+/g, '')} 목록`) : null;
+  const partOk = !part || !!part.generic;
+  const optOk = !option || !opt || !!opt.generic;
+  return [fullOk && partOk && optOk, `「${mcp.label}」 ${fullOk ? '종류로 읽음' : `잘못(${full?.text ?? '답 없음'})`} · 「${mcp.label.split(' ')[0]}」만 ${partOk ? '넘김' : `확정 답(${part.text})`} · 선택지 「${option ?? '없음'}」만 ${optOk ? '넘김' : `확정 답(${opt.text})`}`];
 });
 console.log(`엔진 시험 ${enginePassed}/${engineTotal}${engineSkipped ? ` · 건너뜀 ${engineSkipped}(화면 계약이 없거나 그 종류의 조작이 없는 판: 그 기능이 있는 설치 데이터로 돌리면 함께 돈다, AEGIS_HOME=<설치 폴더>)` : ''}`);
 await server.close();

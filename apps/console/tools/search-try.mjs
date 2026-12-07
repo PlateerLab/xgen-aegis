@@ -134,7 +134,7 @@ const CASES = [
   { q: '공유된 에이전트 중 외부 모델을 쓰는 에이전트 몇 개', want: agents.filter((a) => a.props.shared === true && extAgent(a)), base: agents.filter((a) => a.props.shared === true).length },
   { q: '평문 비밀값이 있는 에이전트', want: agents.filter((a) => Array.isArray(a.props.plainSecrets) && a.props.plainSecrets.length) },
   { q: '실패가 있는 에이전트', want: agents.filter((a) => a.props.failures90d > 0) },
-  { q: '통제 공백 높음 에이전트', want: agents.filter((a) => gaps(a.id).some((f) => f.severity === 'high')) },
+  { q: '보완 항목 높음 에이전트', want: agents.filter((a) => gaps(a.id).some((f) => f.severity === 'high')) },
   { q: '샌드박스 한도 초과 에이전트', want: agents.filter((a) => overOf(a.id, 'AgentSandbox')) },
   { q: '한도 초과 작업 공간', want: ofType('Workspace').filter((x) => (pct(x) ?? 0) >= 100) },
   { q: '토큰 한도 정책 밖 사용자', want: T.coverage(w).uncovered },
@@ -142,28 +142,38 @@ const CASES = [
   { q: '비활성 사용자', want: ofType('Person').filter((p) => p.props.status === 'inactive') },
   // 결재 필수 스위치가 있는(제품에 있는) 행위 가운데 꺼진 것. 제품에 없는 행위는 스위치가 없어 어느 쪽에도 넣지 않는다
   { q: '결재 필수 아닌 결재 대상 행위', want: ofType('ApprovalAction').filter((x) => x.props.exists !== false && x.props.required === false) },
+  // 속성 이름 없이 쓴 「제품에 없는 · 기능이 없는」: 제품 지원 속성(키 exists)이 아니요인 것(값을 모르는 항목은 빼고)
+  { q: '제품에 없는 결재 대상 행위', want: ofType('ApprovalAction').filter((x) => x.props.exists === false) },
+  { q: '기능이 없는 운영 설정', want: ofType('Setting').filter((x) => x.props.exists === false) },
   { q: '결재 필수가 꺼진 결재 대상 행위 결재 필수로 바꿔줘', want: ofType('ApprovalAction').filter((x) => x.props.exists !== false && x.props.required === false) },
   { q: '네트워크 정책 없는 워크로드', want: ofType('Workload').filter((x) => inn(x.id, 'protects').length === 0) },
   { q: '클러스터 밖 서빙', want: ofType('ModelServing').filter((x) => ['third-party', 'company-public'].includes(x.props.location)) },
   // 집계
   { q: '토큰을 가장 많이 쓰는 에이전트 5개', want: rank(agents, (a) => a.props.tokens90d, 5), ordered: true },
-  { q: '통제 공백이 가장 많은 에이전트', want: rank(agents, (a) => gaps(a.id).length, 1, true), ordered: true },
+  { q: '보완 항목이 가장 많은 에이전트', want: rank(agents, (a) => gaps(a.id).length, 1, true), ordered: true },
   { q: '실행이 가장 많은 사용자 3명', want: rank(ofType('Person'), (p) => p.props.runs90d, 3), ordered: true },
   { q: '실패가 가장 많은 에이전트', want: rank(agents, (a) => a.props.failures90d, 1, true), ordered: true },
   { q: '자산이 가장 많은 에이전트', want: rank(agents, (a) => uniq([...out(a.id), ...inn(a.id)].filter((x) => ['asset'].includes(groupOf(typeOf(x))))).length, 1, true), ordered: true },
-  { q: '가장 많이 쓰는 모델', want: rank(ofType('LlmModel'), (m) => uniq([...out(m.id), ...inn(m.id)].filter((x) => typeOf(x) === 'Agent')).length, 1, true), ordered: true },
+  { q: '가장 많이 쓰는 LLM 모델', want: rank(ofType('LlmModel'), (m) => uniq([...out(m.id), ...inn(m.id)].filter((x) => typeOf(x) === 'Agent')).length, 1, true), ordered: true },
   { q: '외부 모델을 쓰는 에이전트 중 토큰을 가장 많이 쓰는 에이전트', want: rank(agents.filter(extAgent), (a) => a.props.tokens90d, 1, true), ordered: true, base: agents.filter(extAgent).length },
   // 인프라 사슬
   when(modelWl, '모델 서빙 워크로드', (x) => ({ q: `${x.title} 을 쓰는 에이전트`, want: agentsOnWl(x.id) })),
   { q: 'GPU 를 쓰는 워크로드', want: ofType('Workload').filter((x) => out(x.id, 'usesGpu').length > 0) },
   when(serverAgent, '에이전트의 서버', (a) => ({ q: `${a.title} 의 서버`, want: serversOfAgent(a.id) })),
-  when(outsideNode, '클러스터 밖 서버의 서빙', (n) => ({ q: `${n.title} 의 서빙`, want: inn(n.id, 'hostedBy').filter((x) => typeOf(x) === 'ModelServing') })),
+  when(outsideNode, '클러스터 밖 서버의 서빙', (n) => ({ q: `${n.title} 의 모델 서빙`, want: inn(n.id, 'hostedBy').filter((x) => typeOf(x) === 'ModelServing') })),
   when(storageWl, '워크로드의 저장소', (x) => ({ q: `${x.title} 가 쓰는 저장소`, want: volumesOf(x.id) })),
-  // 「서비스」는 워크로드 · 플랫폼 서비스가 같이 쓰는 말이라 종류를 정하지 않고, 다른 이름에 붙지도 않는다
-  when(storageWl, '서비스라 부른 워크로드의 저장소', (x) => ({ q: `${x.title} 서비스가 쓰는 저장소`, want: volumesOf(x.id) })),
+  // 「서비스」는 종류 이름(플랫폼 서비스)의 한 낱말이라 다른 항목 이름(「서비스계정 키」)에 붙지 않는다. 읽지 못한 말로 남아 계산은 그대로 하되 대화 모델에 넘긴다
+  when(storageWl, '서비스라 부른 워크로드의 저장소', (x) => ({ q: `${x.title} 서비스가 쓰는 저장소`, want: volumesOf(x.id), generic: true })),
   when(errGroup, '오류 낸 워크로드', (e) => ({ q: `${e.props.func} 오류가 난 워크로드`, want: out(e.id, 'raisedBy') })),
   // 통제 공백 묻기
-  when(someAgent, '에이전트의 통제 공백', (a) => ({ q: `${a.title} 의 통제 공백`, wantFindings: L.agentGaps(w, findings, a.id).map((f) => f.id) })),
+  when(someAgent, '에이전트의 보완 항목', (a) => ({ q: `${a.title} 의 보완 항목`, wantFindings: L.agentGaps(w, findings, a.id).map((f) => f.id) })),
+  // 스키마 종류 이름이 아닌 말(종류 이름의 한 낱말 · 예전 별칭 · 설치 화면 이름)로 종류를 부르거나, 종류 없이 선택지 이름만 말한 질문:
+  // 화면 규칙은 확정 답을 내지 않고 대화 모델에 넘긴다(일반 답이거나 답 없음). 그 말을 항목 이름 · 속성 키로 읽어 틀린 확정 답을 내지 않는다
+  { q: '가장 많이 쓰는 모델', generic: true },
+  { q: 'MCP 를 쓰는 에이전트', generic: true },
+  { q: '데이터베이스를 쓰는 에이전트', generic: true },
+  { q: '결재요청 목록', generic: true },
+  when(outsideNode, '종류 이름의 한 낱말로 부른 서빙', (n) => ({ q: `${n.title} 의 서빙`, generic: true })),
 ].filter(Boolean);
 
 function groupOf(type) {
@@ -192,11 +202,14 @@ let fail = 0;
 for (const c of CASES) {
   const a = S.ask(w, findings, c.q);
   const errs = [];
-  if (!a) errs.push('답 없음');
+  // 대화 모델에 넘길 질문: 확정 답(generic 이 아닌 답)을 내면 틀림. 기대 목록이 없으면 답이 없어도 맞음
+  if (c.generic && a && !a.generic) errs.push(`확정 답으로 냄(대화 모델에 넘겨야 함): ${a.text}`);
+  if (!a) { if (!(c.generic && !c.want)) errs.push('답 없음'); }
+  else if (c.generic && !c.want) { /* 넘긴 것만 본다 */ }
   else if (c.wantFindings) {
     const got = (a.findings ?? []).map((f) => f.id).sort();
     const want = [...c.wantFindings].sort();
-    if (JSON.stringify(got) !== JSON.stringify(want)) errs.push(`통제 공백 ${got.length}건, 기대 ${want.length}건`);
+    if (JSON.stringify(got) !== JSON.stringify(want)) errs.push(`보완 항목 ${got.length}건, 기대 ${want.length}건`);
     if (!a.text.includes(`${want.length.toLocaleString('ko-KR')}건`) && want.length) errs.push(`문장에 건수 없음: ${a.text}`);
   } else {
     const want = ids(c.want);

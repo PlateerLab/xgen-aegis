@@ -89,7 +89,7 @@ SOURCES = {
     "evaluationActive": (None, "/api/admin/approval/evaluation-forms/active", ""),
     "toolPermOverview": ("getToolPermissionOverview", "/api/node/tool-permission/overview", ""),
     "toolPermExceptions": ("listToolPermissionExceptions", "/api/node/tool-permission/exceptions", ""),
-    "toolPermLogs": ("listToolPermissionLogs", "/api/node/tool-permission/logs", "limit=200"),
+    "toolPermLogs": ("listToolPermissionLogs", "/api/node/tool-permission/logs", ""),
     "agents": ("getAllAgentflowMetaAdmin", "/api/admin/agentflow/all-list", "page_size=500&node_type=geny"),
     "config": ("fetchAllConfigs", "/api/config/persistent", ""),
     "users": ("getAllUsers", "/api/admin/user/all-users", "page_size=500"),
@@ -108,7 +108,7 @@ SOURCES = {
     "genyWorkspaces": ("fetchWorkspaceUsage", "/api/agentflow/geny-resources/workspaces", "limit=1000"),
     "genyAgents": ("fetchActiveAgents", "/api/agentflow/geny-resources/agents", ""),
     # 에이전트마다 일하는 곳(기존 샌드박스 · 에이전트 컴퓨터)과 나가는 통신 정책, 에이전트 컴퓨터의 기본 통신 정책(쪽은 아래 OFFSET 으로 끝까지)
-    "genyVmAgents": ("fetchVmAgentReview", "/api/agentflow/geny-resources/vm/agents", "limit=200"),
+    "genyVmAgents": ("fetchVmAgentReview", "/api/agentflow/geny-resources/vm/agents", ""),
     "genyVmNetwork": ("fetchVmNetworkDefaults", "/api/agentflow/geny-resources/vm/network", ""),
     # 토큰 사용량(한도 정책과 구성원 사용량은 아래에서 쪽 · 정책 단위로 읽는다)
     "tokenSummary": ("getUserTokenUsageSummary", "/api/admin/user-token/summary", ""),
@@ -120,7 +120,7 @@ SOURCES = {
     "llmCredentials": (None, "/api/agentflow/llm-credentials", ""),
     # 다른 자원의 주인 · 공유 · 건수
     "mcpSessions": ("listMCPSessions", "/api/mcp/sessions", ""),
-    "dbConnections": ("listDBConnections", "/api/admin/database-connection/list", "limit=500"),
+    "dbConnections": ("listDBConnections", "/api/admin/database-connection/list", ""),
     "knowledgeCollections": ("fetchAdminCollections", "/api/retrieval/admin/knowledge/collections", "status=all"),
     "filestoreStorages": ("listAdminFilestoreStorages", "/api/filestore/admin/storages", "limit=500"),
     "devstudioApps": ("listAdminServerApps", "/api/agentflow/devstudio/admin/apps", ""),
@@ -167,8 +167,10 @@ def src(k, *ids, query=""):
     return path + (f"?{query}" if query else "")
 # 쪽 단위로 끝까지 읽는 목록: 원본 키 → 줄이 든 칸
 PAGED = {"agents": "workflows", "users": "users"}
-# offset 으로 끝까지 읽는 목록(전체 수 total 을 주는 원본): 원본 키 → 줄이 든 칸
-OFFSET = {"genyVmAgents": "items"}
+# 건 단위(limit · offset)로 끝까지 읽는 목록: 원본 키 → (줄이 든 칸, 한 번에 읽는 수(서버 상한)). 서버가 주는 전체 수(total) 또는 더 있음(has_more)까지
+OFFSET = {"toolPermLogs": ("logs", 200), "dbConnections": ("data", 500), "genyVmAgents": ("items", 200)}
+# 건 단위로 읽는 횟수 상한. 넘으면 읽은 만큼만 두고 「일부만 읽음」으로 남긴다
+OFFSET_PAGES = 50
 data, status, urls, reads = {}, {}, {}, []
 # 일부만 읽은 원본(원본 키 → 읽은 수 · 전체 수). 조용히 자르지 않고 화면 · 판정이 「일부」임을 알게 남긴다
 partial = {}
@@ -572,21 +574,13 @@ with sync_playwright() as p:
             body = {**body, rows_key: got}
         return st, body
 
-    def offset_paged(url, rows_key):
-        """offset 으로 끝까지(서버가 주는 전체 수 total 까지, 50쪽까지). 첫 쪽의 응답 코드 · 나머지 칸을 쓴다.
-        다음 쪽을 못 읽었거나 서버가 offset 을 받지 않으면 거기서 멈추고, 모자란 수는 cut 이 남긴다."""
-        st, body = fetch(url)
-        if not isinstance(body, dict):
-            return st, body
-        got = list(body.get(rows_key) or [])
-        for _ in range(49):
-            if not isinstance(body.get("total"), int) or len(got) >= body["total"]:
-                break
-            _st, one = fetch(f"{url}&offset={len(got)}")
-            if not isinstance(one, dict) or one.get("offset") != len(got) or not one.get(rows_key):
-                break
-            got += one[rows_key]
-        return st, {**body, rows_key: got}
+    def offset_paged(url, k):
+        """건 단위(limit · offset)로 끝까지(install.offset_read, OFFSET_PAGES 쪽까지). 다 읽지 못하면 읽은 만큼 두고 읽은 수 · 전체 수를 partial 에 남긴다"""
+        rows_key, size = OFFSET[k]
+        st, body, left = install.offset_read(fetch, url, rows_key, size, OFFSET_PAGES)
+        if left:
+            partial[k] = left
+        return st, body
 
     # 첫 호출: 인증을 가르는 원본. 앞 판에서 읽힌(200) 원본을 먼저, 이 설치에 있는 원본 가운데 몇 개
     try:
@@ -619,7 +613,7 @@ with sync_playwright() as p:
         print(f"{FIRST:20s} {st0}")
         print({"browser-form": "로그인 뒤 첫 호출이 거부되어 멈춥니다. 다시 시도하지 않았고 raw.json 은 그대로입니다.",
                "token": "액세스 토큰(AEGIS_TOKEN)이 거부되어 멈춥니다. raw.json 은 그대로입니다.",
-               "session": "저장한 세션(login.session)이 거부되어 멈춥니다. 브라우저로 다시 로그인해 세션을 저장하세요. raw.json 은 그대로입니다."}[KIND])
+               "session": "저장한 세션(login.session)이 거부되어 멈춥니다. 브라우저로 다시 로그인해 세션을 저장하십시오. raw.json 은 그대로입니다."}[KIND])
         b.close()
         sys.exit(1)
 
@@ -675,14 +669,14 @@ with sync_playwright() as p:
             status[k], body = paged(u, PAGED[k])
         elif k in OFFSET:
             urls.setdefault(k, urlparse(u).path)
-            status[k], body = offset_paged(u, OFFSET[k])
+            status[k], body = offset_paged(u, k)
             bad(u, status[k])
         else:
             status[k], body = fetch(u, k)
             bad(u, status[k])
         data[k] = trimmed(k, body) if body is not None and k in TRIM else body
-    # 한 쪽만 읽는 목록(최근 몇 건)은 전체 수와 대 본다
-    for k, rows in (("errorLogs", "logs"), ("warnLogs", "logs"), ("toolPermLogs", "logs"), ("genyVmAgents", "items")):
+    # 한 쪽만 읽는 목록(최근 몇 건)은 전체 수와 대 본다(건 단위로 끝까지 읽는 목록은 offset_paged 가 남긴다)
+    for k, rows in (("errorLogs", "logs"), ("warnLogs", "logs")):
         if isinstance(data.get(k), dict):
             cut(k, len(data[k].get(rows) or []), data[k].get("total"))
     # 비밀값은 값을 버리고 있는지만 남긴다: 설정, 배포 키
@@ -729,10 +723,12 @@ with sync_playwright() as p:
             except Exception as exc:  # 모양이 예상과 다르면 그 화면만 버린다
                 status[k] = f"shape:{type(exc).__name__}"
     # 시스템 알람 이력(14일, 20건씩 5쪽까지): 규칙 · 심각도 · 발생 · 확인 여부 · 대상 종류와 id 만(제목 · 이름 · 증거는 버린다)
-    alerts, st = [], "absent"
+    alerts, st, total = [], "absent", 0
     for page in range(1, 6) if src("alertHistory") else ():
         st, body = fetch(src("alertHistory", query=f"status=all&days=14&page={page}"), "alertHistory")
         got = (body or {}).get("items") or []
+        # 뒤 쪽을 못 읽어도 앞 쪽이 알려 준 전체 수로 모자란 수를 남긴다
+        total = int((body or {}).get("total") or 0) or total
         alerts += [{"id": x.get("id"), "rule_id": x.get("rule_id"), "severity": x.get("severity"), "occurred_at": x.get("occurred_at"),
                     "ack": bool(x.get("acknowledged_at")),
                     "target": {"kind": (x.get("target_display") or {}).get("kind"), "ref": (x.get("target_display") or {}).get("reference")},
@@ -740,7 +736,7 @@ with sync_playwright() as p:
         if not got or len(alerts) >= int((body or {}).get("total") or 0):
             break
     if src("alertHistory"):
-        cut("alertHistory", len(alerts), int((body or {}).get("total") or 0))
+        cut("alertHistory", len(alerts), total)
     status["alertHistory"], data["alertHistory"] = st, {"items": alerts}
     # 목록을 읽지 못했으면 앞 판 목록으로 상세를 잇는다(상세는 목록 줄의 변경 표시를 본다)
     carry()

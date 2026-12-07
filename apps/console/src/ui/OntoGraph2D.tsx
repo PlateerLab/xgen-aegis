@@ -1,4 +1,4 @@
-// 온톨로지 그래프 2D: 캔버스 + d3 힘 배치. 그룹(주체 · 에이전트 · 자산 · 실행 수단 · 통제 · 기록)마다 군집으로 모이고,
+// 온톨로지 그래프 2D: 캔버스 + d3 힘 배치. 그룹(사용자 · 조직, 에이전트, 데이터 · 모델, 도구 · 자원, 통제, 로그)마다 군집으로 모이고,
 // 군집은 옅은 외곽과 이름으로 묶인다. 자리를 잡으면 멈추고, 큰 타입은 묶음으로 접혔다가 누르면 펼쳐진다.
 // 고르면 그 항목과 1홉만 남고 나머지는 흐려진다. 통제 공백은 빨간 점선, 공백이 걸린 항목은 빨간 고리.
 
@@ -157,7 +157,7 @@ export default function OntoGraph2D({ nodes, links, selected, focus, focusLinks,
     g.linkDirectionalArrowColor((l) => linkColor(l));
     g.linkCanvasObjectMode(() => 'after');
     g.linkCanvasObject((l, ctx, scale) => drawLinkLabel(l, ctx, scale));
-    g.nodeLabel((n) => `<div class="fg-tip"><b>${esc(n.label)}</b><div>${esc(n.bundle ? `${n.bundle.count}개 · 클릭: 펼치기` : `${n.typeLabel}${n.sub ? ' · ' + n.sub : ''}`)}</div>${n.flagged ? `<div class="fg-tip-bad">통제 공백 ${n.flagged}</div>` : ''}</div>`);
+    g.nodeLabel((n) => `<div class="fg-tip"><b>${esc(n.label)}</b><div>${esc(n.bundle ? `${n.bundle.count}개 · 클릭: 펼치기` : `${n.typeLabel}${n.sub ? ' · ' + n.sub : ''}`)}</div>${n.flagged ? `<div class="fg-tip-bad">보완 항목 ${n.flagged}</div>` : ''}</div>`);
     fg.current = g;
 
     const ro = new ResizeObserver(() => { if (el.current) g.width(el.current.clientWidth).height(el.current.clientHeight); });
@@ -224,7 +224,7 @@ export default function OntoGraph2D({ nodes, links, selected, focus, focusLinks,
   // 연결 이름: 여러 건이 합쳐진 연결은 건수로(통제 공백은 「통제 공백 n건」), 긴 이름은 줄인다
   function linkText(l: L) {
     const first = l.label.split(' · ')[0];
-    const text = l.weight > 1 ? (l.group === 'gap' ? `통제 공백 ${l.weight}건` : `${first} 외 ${l.weight - 1}건`) : first;
+    const text = l.weight > 1 ? (l.group === 'gap' ? `보완 항목 ${l.weight}건` : `${first} 외 ${l.weight - 1}건`) : first;
     return text.length > 20 ? text.slice(0, 19) + '…' : text;
   }
   function drawLinkLabel(l: L, ctx: CanvasRenderingContext2D, scale: number) {

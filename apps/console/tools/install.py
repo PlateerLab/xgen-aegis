@@ -83,6 +83,34 @@ def pacer(inst):
     return wait
 
 
+def offset_read(fetch, url, rows_key, size, pages=50):
+    """건 단위(limit · offset)로 끝까지 읽는다. 전체 수(total)가 있으면 그 수까지, 없으면 더 있음(has_more)이 꺼질 때까지(서버가 offset 을 돌려줄 때만 넘긴다).
+    fetch(url) → (응답 코드, 본문). 돌려주는 것: (첫 쪽 응답 코드, 첫 쪽의 나머지 칸 + 모은 줄, 다 읽지 못했으면 {kept, total} 아니면 None).
+    다 읽지 못한 것(쪽 상한 · 뒤 쪽 실패 · 넘기지 못하는 서버)은 읽은 만큼 두고 읽은 수 · 전체 수(모르면 None)를 남긴다.
+    첫 쪽이 dict 가 아니면(맨 목록을 주는 서버 · 실패) 그대로 돌려준다. 서버가 돌려준 offset 이 부른 것과 다르면 넘겨 읽지 못하는 서버로 보고 멈춘다"""
+    st, body, got, total, left = None, None, [], None, False
+    for _ in range(pages):
+        s, one = fetch(f"{url}{'&' if '?' in url else '?'}limit={size}&offset={len(got)}")
+        if not isinstance(one, dict):
+            if body is None:
+                return s, one, None
+            left = True
+            break
+        if body is None:
+            st, body = s, one
+        if "offset" in one and one.get("offset") != len(got):
+            left = True
+            break
+        rows = one.get(rows_key) or []
+        got += rows
+        t = one.get("total")
+        total = t if isinstance(t, int) and not isinstance(t, bool) else None
+        left = len(got) < total if total is not None else bool(one.get("has_more"))
+        if not rows or not left or (total is None and "offset" not in one):
+            break
+    return st, {**body, rows_key: got}, ({"kept": len(got), "total": total} if left else None)
+
+
 # ---------------------------------------------------------------- 코드 · 번들 속 API 경로(서빙 번들 지문 · 가지 확인)
 
 _API_LIT = re.compile(r"""["'`](/api/[A-Za-z0-9_\-./${}:]+)""")

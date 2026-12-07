@@ -192,7 +192,7 @@ export function ManageScreen({ ont, req, onClose, onSelect, onDetail, onDone }: 
         )}
         <div className="ms-body" ref={body}>
           <table className="table ms-table">
-            <thead><tr><th>이름</th>{cols.map((p) => <th key={p.key}>{p.label}</th>)}<th className="num">통제 공백</th><th className="ms-act">조작</th></tr></thead>
+            <thead><tr><th>이름</th>{cols.map((p) => <th key={p.key}>{p.label}</th>)}<th className="num">보완 항목</th><th className="ms-act">조작</th></tr></thead>
             <tbody>
               {rows.slice(0, ROWS).map((o) => {
                 const on = o.id === req.focus;

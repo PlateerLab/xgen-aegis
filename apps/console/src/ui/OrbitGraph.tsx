@@ -1,5 +1,5 @@
-// 궤도 보기: 전체 그래프를 우주 공간의 궤도로 그린다(캔버스 2D + 직접 계산한 원근 투영, 추가 라이브러리 없음).
-// 가운데는 통제(결재 · 정책 · 설정) 핵이고, 그 둘레를 에이전트 · 실행 수단 · 자산 · 주체 · 기록이 기울기가 다른 궤도로 돈다.
+// 전체 그래프: 설치 전체를 우주 공간의 궤도로 그린다(캔버스 2D + 직접 계산한 원근 투영, 추가 라이브러리 없음).
+// 가운데는 통제(결재 · 정책 · 설정) 핵이고, 그 둘레를 에이전트, 도구 · 자원, 데이터 · 모델, 사용자 · 조직, 로그 그룹이 기울기가 다른 궤도로 돈다.
 // 항목의 궤도 위 자리는 데이터로 정해진 고정 값이다(물리 시뮬레이션 없음). 움직이는 것은 궤도의 공전, 연결선을 따라
 // 이동하는 빛, 시점이다. 항목에 올리면 공전이 느려지고, 고르면 그 항목이 앞 가운데로 오도록 시점이 이동한다.
 
@@ -564,11 +564,11 @@ export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, 
 
   return (
     <div className="orbit" ref={wrap} data-flash={flash ? flash.ids.size : 0} data-zoom={view.current.userZoom}>
-      <canvas ref={canvas} aria-label="궤도 그래프" />
+      <canvas ref={canvas} aria-label="전체 그래프" />
       <div className="orbit-legend">
-        <b>궤도</b>
+        <b>전체 그래프</b>
         {(['control', ...RINGS.map((r) => r.g)] as Group[]).map((g) => <span key={g}><i style={{ background: COLOR[g] }} />{GROUP_LABEL[g]}</span>)}
-        <span><i className="orbit-gap" />통제 공백</span>
+        <span><i className="orbit-gap" />보완 항목</span>
       </div>
       {trail.length > 1 && (
         <div className="orbit-trail">

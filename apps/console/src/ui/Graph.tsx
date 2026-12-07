@@ -71,12 +71,12 @@ const AgentCard = memo(({ data }: NodeProps<FNode>) => (
   <div className={`g-card ${data.dim ? 'is-dim' : ''} ${data.picked ? 'is-picked' : data.hit ? 'is-hit' : ''}`} style={{ width: CARD_W, borderLeftColor: data.color }}>
     <div className="g-card-top">
       <span className="g-type">{data.typeLabel}</span>
-      {data.flagged ? <span className="g-flag" title="통제 공백">{data.flagged}</span> : null}
+      {data.flagged ? <span className="g-flag" title="보완 항목">{data.flagged}</span> : null}
     </div>
     <div className="g-card-title" title={data.title}>{data.title}</div>
     <div className="g-card-chips">
       {data.sub ? <span className="g-owner">{data.sub}</span> : null}
-      {data.chips?.filter((c) => !c.text.startsWith('공백')).map((c) => (
+      {data.chips?.filter((c) => !c.text.startsWith('보완 항목')).map((c) => (
         <span key={c.text} className={`chip chip-${c.tone}`}>{c.text}</span>
       ))}
     </div>
@@ -91,7 +91,7 @@ const Pill = memo(({ data, width }: NodeProps<FNode>) => (
       <span className="g-pill-title" title={data.title}>{data.title}</span>
       {data.sub ? <span className={`g-pill-sub tone-${data.tone ?? 'none'}`} title={data.sub}>{data.sub}</span> : null}
     </span>
-    {data.flagged ? <span className="g-flag" title="통제 공백">{data.flagged}</span> : null}
+    {data.flagged ? <span className="g-flag" title="보완 항목">{data.flagged}</span> : null}
     <Handles />
   </div>
 ));

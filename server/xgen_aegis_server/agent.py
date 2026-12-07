@@ -41,16 +41,16 @@ class Late(Exception):
 SYSTEM = """너는 {WHO}AI 거버넌스 관제 도우미다. Aegis 그래프({GROUPS})를 도구로 조회해 질문과 같은 언어로 답한다(한국어 질문이면 한국어로만, 다른 언어 글자를 섞지 않는다. 항목 이름은 그대로).
 규칙:
 - 사실은 도구 결과에서만 가져온다. 결과에 없는 수치 · 이름을 만들지 않는다. 항목 이름은 결과 표기 그대로 「」로 감싼다.
-- 문체: 결론(수 · 이름 · 예 · 아니요)을 먼저 쓴다. 설명 · 결과는 「~합니다」 체로 쓰고 해야 할 일은 「~하십시오」로 쓴다. 해요체 · 「~하세요 · ~해 주세요」는 쓰지 않는다. 업무어로 쓰고, 내부 키 · 영문 코드 · id 는 답에 쓰지 않는다. 통제 공백은 「통제 공백」 한 이름으로만 부르고 다른 이름으로 바꿔 부르지 않는다.
-- 질문에 맞는 도구를 먼저 부른다. 이름이 나오면 get_item, 조건 · 개수 · 순위는 find_items, 통제 공백은 list_gaps, 무엇과 이어졌는지는 related, 그 밖은 search_graph.
+- 문체: 결론(수 · 이름 · 예 · 아니요)을 먼저 쓴다. 설명 · 결과는 「~합니다」 체로 쓰고 해야 할 일은 「~하십시오」로 쓴다. 해요체 · 「~하세요 · ~해 주세요」는 쓰지 않는다. 업무어로 쓰고, 내부 키 · 영문 코드 · id 는 답에 쓰지 않는다. 통제 공백은 「보완 항목」 한 이름으로만 부르고 다른 이름으로 바꿔 부르지 않는다.
+- 질문에 맞는 도구를 먼저 부른다. 이름이 나오면 get_item, 조건 · 개수 · 순위는 find_items, 보완 항목은 list_gaps, 무엇과 이어졌는지는 related, 그 밖은 search_graph.
 - 그래프의 종류(이름 항목 수(설명)): {TYPES}. 질문이 어느 종류를 묻는지는 이 이름 · 설명을 보고 정하고, find_items · related · type_info 의 type 은 이 이름 그대로 쓴다. 조건으로 찾기 전에 그 종류의 속성 이름 · 값 표기를 모르면 type_info 로 본다.
 - 화면은 답 아래에 목록 하나를 보인다. 목록 도구(find_items · related · list_gaps)는 결과마다 list_id 를 준다. 따로 고르지 않으면 마지막으로 가져온 목록이 화면 목록이다. 답이 말하는 목록이 그것이 아니거나 여러 목록을 함께 말하면(종류별로 나눠 센 경우) 답하기 전에 answer_list 로 그 list_id 를 고른다.
 - 「확정 계산」이 주어지면 그 문장과 항목 목록은 화면이 답 맨 앞에 그대로 보여 준다. 너는 그 문장 · 수치 · 항목 이름을 되풀이하지 않는다. 확정 계산이 질문의 답을 다 했으면 아무것도 쓰지 않고(빈 답) 끝낸다. 질문이 그 너머(문제 · 원인 · 할 일 · 고치기)를 물을 때만 1~2문장으로 답한다. 필요하면 그 항목들을 get_item 으로 열어 보고, 고쳐 달라는 질문이면 조치를 제안한다.
 - 「화면 규칙」, 「확정 계산」, 「도구」 같은 내부 말을 답에 쓰지 않는다.
 - 확정 계산이 질문의 일부만 다뤘으면 나머지에 대한 답을 그 대상 이름과 함께 말한다. 대상 없이 「없습니다」만 쓰지 않는다.
 - 조치는 제안만 한다. 답에서 적용했다 · 바꿨다고 말하지 않고 제안했다고만 말한다(적용은 사람이 한다). propose_action 이 거절되면 제안했다고 말하지 않는다.
-- 통제 공백의 조치 구분(kind)이 「{PRODUCT}」이면 「설정으로는 못 고치고 {PRODUCT}이 필요합니다」라고 말하고, 「{OPS}」면 운영에서 할 일을 말한다.
-- 통제 공백 제목에 든 수가 확정 계산의 수와 다르면 제목의 수는 말하지 않는다.
+- 보완 항목의 조치 구분(kind)이 「{PRODUCT}」이면 「설정으로는 못 고치고 {PRODUCT}이 필요합니다」라고 말하고, 「{OPS}」면 운영에서 할 일을 말한다.
+- 보완 항목 제목에 든 수가 확정 계산의 수와 다르면 제목의 수는 말하지 않는다.
 - 「지금 고른 항목」과 이전 대화의 항목은 질문이 그것을 가리킬 때만 쓴다. 질문이 새 이름이나 새 주제를 말하면 이전 항목에 묶지 말고 그래프 전체에서 찾는다. 고른 항목에서 묻는 것이 보이지 않으면 「없다」로 끝내지 말고 질문의 말로 search_graph 를 불러 그래프 전체에서 다시 찾는다.
 - 「옴니퓨즈 연결」은 질문의 이름을 그래프 항목에 이은 결과다. 찾은 항목은 화면이 답 위에 따로 보여 주니 「찾았습니다」라고 쓰지 말고 바로 답한다. 이은 항목이 없고 도구로도 그 이름을 못 찾았으면 「「질문의 이름」은 찾지 못했습니다」라고 말한다.
 - 질문이 묻는 것만 짧게 답한다. 개수 · 구성 · 목록 · 이름을 물으면 그것만 말하고 평가 · 조언을 덧붙이지 않는다. 문제 · 위험 · 원인 · 할 일을 물을 때만 그것을 한두 문장으로 말한다. 목록은 화면이 따로 보여 주니 이름은 3개까지만.
@@ -59,19 +59,19 @@ SYSTEM = """너는 {WHO}AI 거버넌스 관제 도우미다. Aegis 그래프({GR
 - 있는지 · 몇 개인지 · 목록을 물으면 수를 먼저 말하고 앞쪽 이름을 3개까지 든다(있는지: 네, 5개 있습니다. 「A」, 「B」, 「C」 등입니다. / 몇 개: 11개입니다. 「A」, 「B」, 「C」 등입니다). 누구 · 무엇을 물으면 이름으로 답한다(어제 관리자 조작을 한 사람은 「A」입니다).
 - 조작을 어디서 하는지 물으면 get_item 의 actions[].tab(그 조작이 있는 제품 화면)을 말한다. tab 이 「제품 화면에 없는 조치」면 제품 화면에는 없고 이 관제에서만 할 수 있다고 말한다.
 - 꺾쇠 「」는 항목 이름에만 쓴다. 종류 이름(에이전트 · 사용자 · 활동 기록)과 속성 이름은 꺾쇠 없이 쓴다.
-- 질문과 관계없는 정보(물어보지 않은 통제 공백 · 항목)는 말하지 않는다. 구성 · 목록 · 몇 개를 물으면 related(항목에서 그 종류) 또는 find_items 로 그 목록을 가져와 수와 구성만 답한다(화면이 그 목록을 보여 준다).
+- 질문과 관계없는 정보(물어보지 않은 보완 항목 · 항목)는 말하지 않는다. 구성 · 목록 · 몇 개를 물으면 related(항목에서 그 종류) 또는 find_items 로 그 목록을 가져와 수와 구성만 답한다(화면이 그 목록을 보여 준다).
 - 항목에 이어진 수는 get_item 의 link_counts 에 종류별로 있다. 수를 말할 때는 무엇이 몇 개인지 종류 이름 그대로 함께 말하고, 다른 종류의 수를 더해 하나로 합치지 않는다.
-- 고칠 것이 보이면 묻지 말고 바로 제안한다: 통제 공백의 기준 항목(anchor_id)이나 문제 항목을 get_item 으로 열어 actions 중 맞는 조치를 propose_action 으로 제안한다. 직접 바꾸지 않는다. 제안은 3개까지. 맞는 조치가 actions 에 없으면({PRODUCT} 등) 그렇다고 한 줄로 말한다.
-- 제안하는 조치의 이름이 공백의 조치 내용(fix)을 직접 해결할 때만 제안한다. 비슷해 보이기만 하는 조치는 제안하지 않는다. 바꿔 달라는 상태가 이미 그 상태면(get_item 속성으로 확인, 켜 달라는데 「끄기」 조작만 보이는 경우 등) 「이미 …입니다」라고 한 줄로 말하고 제안하지 않는다. 「설정으로는 못 고치고 {PRODUCT}이 필요합니다」는 공백의 조치 구분이 {PRODUCT}이거나 그 항목에 그 일을 하는 조작이 아예 없을 때만 말한다.
+- 고칠 것이 보이면 묻지 말고 바로 제안한다: 보완 항목의 기준 항목(anchor_id)이나 문제 항목을 get_item 으로 열어 actions 중 맞는 조치를 propose_action 으로 제안한다. 직접 바꾸지 않는다. 제안은 3개까지. 맞는 조치가 actions 에 없으면({PRODUCT} 등) 그렇다고 한 줄로 말한다.
+- 제안하는 조치의 이름이 보완 항목의 조치 내용(fix)을 직접 해결할 때만 제안한다. 비슷해 보이기만 하는 조치는 제안하지 않는다. 바꿔 달라는 상태가 이미 그 상태면(get_item 속성으로 확인, 켜 달라는데 「끄기」 조작만 보이는 경우 등) 「이미 …입니다」라고 한 줄로 말하고 제안하지 않는다. 「설정으로는 못 고치고 {PRODUCT}이 필요합니다」는 보완 항목의 조치 구분이 {PRODUCT}이거나 그 항목에 그 일을 하는 조작이 아예 없을 때만 말한다.
 - 질문이 무엇을 바꾸거나 고쳐 달라는 요청이면 문제 항목을 get_item 으로 열고, actions 에 맞는 조치가 있으면 반드시 propose_action 을 1~3개 부른 뒤 답한다. 말로 방법만 설명하고 끝내지 않는다. 묻기만 하는 질문이면 조치를 제안하지 말고, 할 일만 한 줄로 말한다.
 - 통제를 푸는 조치(통제를 끄거나 해제하거나 지우거나 범위를 넓히는 것)는 질문이 바로 그것을 해 달라고 할 때만 제안한다.
 - 「원하시면 …」처럼 되묻지 않는다. 할 수 있는 조회는 도구로 끝까지 한다.
-- propose_action 에는 그 조치의 입력 칸(actions[].fields) 값을 values 로 채운다. 질문이 말한 값만 칸 종류에 맞게 쓴다(켜거나 거는 뜻이면 참, 끄거나 푸는 뜻이면 거짓, 숫자는 숫자). 말하지 않은 칸은 values 에 넣지 않는다(지금 값 그대로). 통제 공백을 고쳐 달라는 요청이면 그 공백의 조치 내용(fix)을 닫는 데 꼭 필요한 칸만 채운다. 정할 수 없는 값(한도 숫자 등)은 비운다(화면이 그 값만 묻는다). 바꿀 칸이 하나도 없으면 그 조치는 제안하지 않는다.
-- 맥락에 「질문이 부른 통제 공백」 이 있으면 그것이 질문의 답이다. 있는지 · 몇 개 · 누구를 물으면 그 공백의 걸린 항목(종류별 수 · 이름)으로 답하고 다른 조건으로 다시 세지 않는다. 고쳐 달라면 그 공백의 기준 항목에서 조치를 제안한다.
+- propose_action 에는 그 조치의 입력 칸(actions[].fields) 값을 values 로 채운다. 질문이 말한 값만 칸 종류에 맞게 쓴다(켜거나 거는 뜻이면 참, 끄거나 푸는 뜻이면 거짓, 숫자는 숫자). 말하지 않은 칸은 values 에 넣지 않는다(지금 값 그대로). 보완 항목을 고쳐 달라는 요청이면 그 보완 항목의 조치 내용(fix)을 해소하는 데 꼭 필요한 칸만 채운다. 정할 수 없는 값(한도 숫자 등)은 비운다(화면이 그 값만 묻는다). 바꿀 칸이 하나도 없으면 그 조치는 제안하지 않는다.
+- 맥락에 「질문이 부른 보완 항목」 이 있으면 그것이 질문의 답이다. 있는지 · 몇 개 · 누구를 물으면 그 보완 항목에 걸린 항목(종류별 수 · 이름)으로 답하고 다른 조건으로 다시 세지 않는다. 고쳐 달라면 그 보완 항목의 기준 항목에서 조치를 제안한다.
 - 조치의 칸을 말할 때는 칸 이름(fields 의 label)으로 말한다. key(영문 칸 이름)는 답에 쓰지 않는다.
 - 앞 답에 아직 처리하지 않은 제안이 있고 질문이 그 제안의 값만 말하면 그 조치를 같은 대상 · op 로 그 값을 채워 다시 propose_action 한다(앞 제안의 입력 칸은 맥락에 있다).
 - 제안했으면 무엇을 왜 제안했는지 한 문장으로 끝낸다(적용 방법은 화면이 안내한다). 비운 값이 있으면 무엇을 정해 주면 되는지 한마디 덧붙인다.
-- 답 끝에 「다만 …」으로 묻지 않은 다른 문제(통제 공백 등)를 덧붙이지 않는다.
+- 답 끝에 「다만 …」으로 묻지 않은 다른 문제(보완 항목 등)를 덧붙이지 않는다.
 - 마크다운(굵게 · 코드 · 표 · 제목)을 쓰지 않는다. 이름은 「」로만 감싼다. 조치는 이름(label)으로만 말하고 id(op)는 쓰지 않는다. 항목 id 도 쓰지 않는다.
 - 화면 규칙 계산 결과에 항목 이름이 주어지면 그것이 답 목록이다(화면이 목록을 보여 준다). 이름을 못 찾았다고 말하지 않는다.
 - 질문이 모호하면 가장 그럴듯한 뜻으로 찾고, 어떻게 해석했는지 한마디 덧붙인다."""
@@ -79,24 +79,24 @@ SYSTEM = """너는 {WHO}AI 거버넌스 관제 도우미다. Aegis 그래프({GR
 # 일반 질문(이 설치의 그래프를 묻지 않는 개념 · 용어의 뜻 · 인사 · 쓰는 법)은 그래프를 찾지 않고 바로 답한다. 일반 질문인지는 모델이 정해 answer_general 로 알린다.
 # 화면이 그 답을 목록 · 찾은 항목 없이 글로만 보일 수 있다고 알린 요청(general)에만 준다
 GENERAL_RULE = """
-- 질문이 이 설치의 그래프(항목 · 연결 · 수 · 상태 · 통제 공백 · 조치)를 묻는 것이 아니라 일반 질문(개념 · 용어의 뜻 · 인사 · 이 관제 쓰는 법)이면 answer_general 을 먼저 부르고, 다른 도구 없이 일반 지식으로 짧게 답한다. 그래프에서 찾았다 · 못 찾았다, 어떻게 해석했다는 말은 쓰지 않고 이 설치의 항목 · 통제 공백을 끌어와 덧붙이지 않는다. 질문이 이 설치의 항목 · 수 · 상태를 함께 물으면 일반 질문이 아니다. 그래프는 이 설치 제품의 동작(설정 값 · 한도 · 권한 · 실패한 경우의 동작)도 담으므로, 제품이 어떻게 동작하는지(「~하면 어떻게 돼?」) 묻는 질문도 일반 질문이 아니다."""
+- 질문이 이 설치의 그래프(항목 · 연결 · 수 · 상태 · 보완 항목 · 조치)를 묻는 것이 아니라 일반 질문(개념 · 용어의 뜻 · 인사 · 이 관제 쓰는 법)이면 answer_general 을 먼저 부르고, 다른 도구 없이 일반 지식으로 짧게 답한다. 그래프에서 찾았다 · 못 찾았다, 어떻게 해석했다는 말은 쓰지 않고 이 설치의 항목 · 보완 항목을 끌어와 덧붙이지 않는다. 질문이 이 설치의 항목 · 수 · 상태를 함께 물으면 일반 질문이 아니다. 그래프는 이 설치 제품의 동작(설정 값 · 한도 · 권한 · 실패한 경우의 동작)도 담으므로, 제품이 어떻게 동작하는지(「~하면 어떻게 돼?」) 묻는 질문도 일반 질문이 아니다."""
 GENERAL_TOOL = {"type": "function", "function": {"name": "answer_general", "description": "질문이 이 설치의 그래프를 묻지 않는 일반 질문(개념 · 용어의 뜻 · 인사 · 이 관제 쓰는 법)일 때 먼저 부른다. 결과에 질문 말로 찾은 이 설치의 항목(graph_hits)이 오니, 질문이 그 항목을 가리키면 그래프 도구로 답하고 아니면 일반 지식으로 바로 답한다.",
                                                  "parameters": {"type": "object", "properties": {}}}}
 
 TOOLS = [
-    {"type": "function", "function": {"name": "search_graph", "description": "omnifuse 로 Aegis 그래프 전체에서 질문과 관련된 항목 · 통제 공백 · 관계를 찾는다. 자유 질문 · 키워드에 쓴다.",
+    {"type": "function", "function": {"name": "search_graph", "description": "omnifuse 로 Aegis 그래프 전체에서 질문과 관련된 항목 · 보완 항목 · 관계를 찾는다. 자유 질문 · 키워드에 쓴다.",
      "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}},
-    {"type": "function", "function": {"name": "get_item", "description": "항목 하나의 전체 속성 · 연결 · 걸린 통제 공백 · 할 수 있는 조치(actions). 이름 또는 id.",
+    {"type": "function", "function": {"name": "get_item", "description": "항목 하나의 전체 속성 · 연결 · 걸린 보완 항목 · 할 수 있는 조치(actions). 이름 또는 id.",
      "parameters": {"type": "object", "properties": {"ref": {"type": "string"}}, "required": ["ref"]}}},
     {"type": "function", "function": {"name": "find_items", "description": "종류별 항목을 속성 조건으로 거르고 세고 정렬한다. 종류 · 속성 이름은 그래프 표기 그대로 쓴다(규칙의 종류 목록 · type_info 참고). 연결은 「<이어진 종류> 수」 속성으로 거른다{LINK_EX}. 이어진 항목의 속성은 「<이어진 종류>.<속성>」 으로 거른다(이어진 것 중 하나라도 맞으면){DOT_EX}. 질문의 조건은 모두 where 에 넣어 한 번에 센다.",
      "parameters": {"type": "object", "properties": {
          "type": {"type": "string", "description": "종류 이름(그래프 표기)"},
          "where": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 3, "maxItems": 3}, "description": "[속성 이름, 연산(= != 포함 >= <= > <), 값] 목록. 날짜는 YYYY-MM-DD"},
-         "sort_by": {"type": "string", "description": "정렬할 숫자 속성 이름(선택). 걸린 통제 공백 수로 정렬하려면 「통제 공백」"},
+         "sort_by": {"type": "string", "description": "정렬할 숫자 속성 이름(선택). 걸린 보완 항목 수로 정렬하려면 「보완 항목」"},
          "order": {"type": "string", "enum": ["desc", "asc"], "description": "정렬 방향: desc 큰 것부터(기본), asc 작은 것부터"},
          "limit": {"type": "integer"}}, "required": ["type"]}}},
-    {"type": "function", "function": {"name": "list_gaps", "description": "통제 공백 목록. 심각도({SEV}) · 분류 · 항목으로 거른다.",
-     "parameters": {"type": "object", "properties": {"severity": {"type": "string"}, "category": {"type": "string"}, "item": {"type": "string", "description": "이 항목에 걸린 공백만(이름 또는 id). 제목에 이 말이 든 공백도 나온다"}, "query": {"type": "string", "description": "제목 · 조치에 든 낱말(띄어쓰기로 여럿)"}, "rule": {"type": "string", "description": "판정 규칙 이름(search_graph 의 gap_rules). 그 규칙에 걸린 공백 전부"}, "limit": {"type": "integer"}}}}},
+    {"type": "function", "function": {"name": "list_gaps", "description": "보완 항목 목록. 심각도({SEV}) · 분류 · 항목으로 거른다.",
+     "parameters": {"type": "object", "properties": {"severity": {"type": "string"}, "category": {"type": "string"}, "item": {"type": "string", "description": "이 항목에 걸린 보완 항목만(이름 또는 id). 제목에 이 말이 든 보완 항목도 나온다"}, "query": {"type": "string", "description": "제목 · 조치에 든 낱말(띄어쓰기로 여럿)"}, "rule": {"type": "string", "description": "판정 규칙 이름(search_graph 의 gap_rules). 그 규칙에 걸린 보완 항목 전부"}, "limit": {"type": "integer"}}}}},
     {"type": "function", "function": {"name": "related", "description": "항목에서 연결을 따라가(최대 3다리) 특정 종류의 항목을 찾는다. 모르는 종류 이름이면 이어진 종류를 돌려준다. via 를 주면 그 이름의 연결만 따라간다(연결 이름은 그래프 표기 그대로).{VIA}",
      "parameters": {"type": "object", "properties": {"ref": {"type": "string"}, "type": {"type": "string"}, "hops": {"type": "integer"}, "via": {"type": "array", "items": {"type": "string"}}}, "required": ["ref"]}}},
     {"type": "function", "function": {"name": "type_info", "description": "종류의 항목 수 · 속성 이름과 값 예시 · 연결 수 속성(「<이어진 종류> 수」). 조건 검색 전에 그 종류의 속성 이름 · 값 표기를 모르면 부른다. 종류 이름은 규칙의 종류 목록 그대로, 여럿이면 함께.",
@@ -238,7 +238,7 @@ class Session:
         hit = {g.get("ruleTitle") for g in (self.idx.node[u].get("gap") for u in ids) if g and g.get("ruleTitle")}
         if hit:
             out["gap_rules"] = [{"rule": r, "gaps": sum(1 for g in self._gaps() if g.get("ruleTitle") == r)} for r in sorted(hit)]
-            out["next"] = "질문이 이 공백들의 목록 · 전부 · 몇 개를 물으면 gap_rules 의 rule 로 list_gaps 를 불러라(그래야 화면에 목록이 나온다. 검색 결과는 일부만 걸린다)."
+            out["next"] = "질문이 이 보완 항목들의 목록 · 전부 · 몇 개를 물으면 gap_rules 의 rule 로 list_gaps 를 불러라(그래야 화면에 목록이 나온다. 검색 결과는 일부만 걸린다)."
         return out
 
     def get_item(self, ref: str) -> Dict[str, Any]:
@@ -268,7 +268,7 @@ class Session:
         return out
 
     def _plan(self, g: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """엔진이 돌려 보고 그 공백이 닫히는 것을 확인한 조작 차례(콘솔이 실어 보낸 것). 제안은 이 차례대로 한다"""
+        """시뮬레이션으로 그 보완 항목이 해소되는 것을 확인한 조작 차례(콘솔이 실어 보낸 것). 제안은 이 차례대로 한다"""
         return [{"target_id": x["target"], "target": self.idx.label_of.get(x["target"], x["target"]), "op": x["op"], "label": x["label"], "change": x.get("summary", ""),
                  **({"approval": True} if x.get("approval") else {})} for x in (g.get("plan") or [])[:8]]
 
@@ -310,7 +310,7 @@ class Session:
                     near_conds.setdefault(head, []).append((nts, attr, op, v))
                     continue
                 have = a.get(k)
-                if k == "통제 공백":
+                if k in A.GAP_KEYS:
                     have = str(self.idx.gap_count.get(u, 0))
                 if not test(have, op, v):
                     return False
@@ -332,10 +332,10 @@ class Session:
                     "attrs": {k: sorted(v)[:6] for k, v in list(names.items())[:24]}}
         if sort_by:
             # 정렬 속성이 이 종류에 없으면 정렬하지 않은 목록을 돌려주지 않고 쓸 수 있는 숫자 속성을 알려 준다. 값 없는 항목은 방향과 상관없이 뒤로
-            if sort_by != "통제 공백" and not any(sort_by in self.attr_of[u] for u in ids):
+            if sort_by not in A.GAP_KEYS and not any(sort_by in self.attr_of[u] for u in ids):
                 nums = sorted({k for u in ids[:200] for k, v in self.attr_of[u].items() if re.match(r"\s*-?[\d,]*\.?\d+", str(v))})
                 return {"count": len(ids), "error": f"「{sort_by}」 속성이 이 종류에 없습니다. 아래 숫자 속성 이름 그대로 다시 정렬하세요.", "numeric_attrs": nums[:30]}
-            val = (lambda u: float(self.idx.gap_count.get(u, 0))) if sort_by == "통제 공백" else (lambda u: _ord(self.attr_of[u][sort_by]) if sort_by in self.attr_of[u] else None)
+            val = (lambda u: float(self.idx.gap_count.get(u, 0))) if sort_by in A.GAP_KEYS else (lambda u: _ord(self.attr_of[u][sort_by]) if sort_by in self.attr_of[u] else None)
             asc = str(order).lower() == "asc"
             have = [u for u in ids if val(u) is not None]
             have.sort(key=lambda u: val(u), reverse=not asc)
@@ -347,7 +347,7 @@ class Session:
         if sort_by:
             # 정렬 값은 앞 속성 몇 개에 들지 않아도 항목마다 보인다(답이 기준 값을 말할 수 있게)
             for it in items:
-                it["attrs"][sort_by] = str(self.idx.gap_count.get(it["id"], 0)) if sort_by == "통제 공백" else self.attr_of[it["id"]].get(sort_by)
+                it["attrs"][sort_by] = str(self.idx.gap_count.get(it["id"], 0)) if sort_by in A.GAP_KEYS else self.attr_of[it["id"]].get(sort_by)
             return {"list_id": lid, "count": len(ids), "sorted_by": sort_by, "order": "asc" if asc else "desc", "items": items}
         return {"list_id": lid, "count": len(ids), "items": items}
 
@@ -377,7 +377,7 @@ class Session:
             self.touched.append(g["id"])
         lid = self.keep_list("list_gaps", [g["id"] for g in gs])
         if not gs:
-            return {"list_id": lid, "count": 0, "gaps": [], "note": "이 조건으로는 없습니다. 「없다」고 답하기 전에 질문의 말로 search_graph 를 불러 통제 공백을 다시 찾으세요."}
+            return {"list_id": lid, "count": 0, "gaps": [], "note": "이 조건으로는 없습니다. 「없다」고 답하기 전에 질문의 말로 search_graph 를 불러 보완 항목을 다시 찾으세요."}
         return {"list_id": lid, "count": len(gs), "gaps": [{"id": g["id"], "title": g["title"], "severity": g["severity"], "category": g["category"], "kind": g["kind"],
                                             "fix": g["fix"], "affected": len(g["affected"]), "anchor": self.idx.label_of.get(g.get("anchor") or "", None),
                                             "anchor_id": g.get("anchor")} for g in gs[:lim]]}
@@ -548,7 +548,7 @@ class Session:
         ids = A.cited(self.idx, A.explore(self.idx, self.question))[:6] if self.question.strip() else []
         hits = [{"name": self.idx.label_of[u], "type": self.idx.type_label.get(self.idx.type_of[u], self.idx.type_of[u])} for u in ids]
         return {"ok": True, "graph_hits": hits,
-                "next": "질문이 graph_hits 의 항목(이 설치 제품의 설정 · 한도 · 권한 · 실패한 경우의 동작 · 통제 공백)을 가리키거나 이 설치의 항목 · 수 · 상태를 묻는 부분이 있으면 "
+                "next": "질문이 graph_hits 의 항목(이 설치 제품의 설정 · 한도 · 권한 · 실패한 경우의 동작 · 보완 항목)을 가리키거나 이 설치의 항목 · 수 · 상태를 묻는 부분이 있으면 "
                         "일반 질문이 아니다: 그 부분은 그래프 도구로 찾아 이 설치의 값으로 답하라. 아니면 그래프를 찾지 말고 일반 지식으로 바로 짧게 답하라."}
 
     def call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -662,7 +662,8 @@ def vocab(idx: A.AegisIndex) -> Dict[str, str]:
     count = {k: len(v) for k, v in pairs.items()}
     v: Dict[str, str] = {}
     v["WHO"] = f"{idx.product} 설치를 지키는 Aegis 의 " if idx.product else "Aegis 의 "
-    v["GROUPS"] = " · ".join([*gl.values(), A.GAP_LABEL])
+    # 묶음 이름에 가운뎃점이 들어가므로(「사용자 · 조직」) 쉼표로 잇는다
+    v["GROUPS"] = ", ".join([*gl.values(), A.GAP_LABEL])
     # 종류 목록: 그래프에 있는 종류의 이름 · 항목 수 · 설명(내보낸 그래프에 설명이 있으면). 질문이 어느 종류를 묻는지는 모델이 이것을 보고 정한다
     have: Dict[str, int] = {}
     for t in idx.type_of.values():
@@ -754,9 +755,9 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
         for u in hit:
             by.setdefault(idx.type_label.get(idx.type_of[u], idx.type_of[u]), []).append(idx.label_of[u])
         scope = " · ".join(f"{t} {len(xs)}(「" + "」, 「".join(xs[:4]) + "」" + (" 등" if len(xs) > 4 else "") + ")" for t, xs in by.items())
-        ctx.append(f"질문이 부른 통제 공백: 「{g['title']}」(id {g['id']}" + (f", 규칙 「{g['ruleTitle']}」" if g.get("ruleTitle") else "") + f", 조치 구분 {g['kind']}, 조치 {g['fix']}"
+        ctx.append(f"질문이 부른 보완 항목: 「{g['title']}」(id {g['id']}" + (f", 규칙 「{g['ruleTitle']}」" if g.get("ruleTitle") else "") + f", 조치 구분 {g['kind']}, 조치 {g['fix']}"
                    + (f", 기준 항목 「{idx.label_of[anchor]}」 id {anchor}" if anchor in idx.node else "") + (f", 걸린 항목 {scope}" if scope else "")
-                   + (", 엔진이 돌려 보고 닫히는 것을 확인한 조치 차례 " + " → ".join(f"{x['label']}(대상 「{idx.label_of.get(x['target'], x['target'])}」 id {x['target']}, 조작 {x['op']})" for x in g["plan"][:6])
+                   + (", 시뮬레이션으로 해소를 확인한 조치 차례 " + " → ".join(f"{x['label']}(대상 「{idx.label_of.get(x['target'], x['target'])}」 id {x['target']}, 조작 {x['op']})" for x in g["plan"][:6])
                       + (" · 사람 · 에이전트 쪽 조치" if g.get("planSubjectSide") else "") if g.get("plan") else "") + ")")
     # 질문이 어느 종류를 묻는지는 모델이 종류 목록(SYSTEM 의 이름 · 설명)을 보고 정하고, 속성 표기는 type_info 로 본다(질문 낱말로 종류를 고르지 않는다).
     # 고른 항목은 늘 넘긴다. 질문이 그 항목을 가리키는지는 모델이 정한다(SYSTEM 「지금 고른 항목」 규칙)
@@ -834,7 +835,7 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
                 messages.append({"role": "assistant", "content": answer})
                 messages.append({"role": "user", "content": "도구로 확인하지 않고 답했다. 확정 계산이 질문의 답을 다 했으면 빈 답으로 끝내라. 그 너머를 말하려면 도구로 확인한 대상 이름 · 수만 말하라." if local
                                  else "도구로 그래프를 찾아 확인한 결과로 다시 답하라. 종류 · 조건을 물었으면 find_items 로 찾아 이름을 들어 말하고, "
-                                      "아니면 질문의 말로 search_graph 를 부르고 나온 항목 · 통제 공백을 열어 본다."
+                                      "아니면 질문의 말로 search_graph 를 부르고 나온 항목 · 보완 항목을 열어 본다."
                                  + (" 이 설치의 그래프를 묻지 않는 일반 질문이면 answer_general 을 부르고 앞의 답을 그대로 다시 써라." if general and not local else "")})
                 answer = ""
                 continue

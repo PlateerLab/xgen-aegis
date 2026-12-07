@@ -4,13 +4,14 @@
 
 export type Group = 'subject' | 'agent' | 'means' | 'asset' | 'control' | 'evidence' | 'infra';
 
-export const GROUPS: { id: Group; label: string; col: number; desc: string }[] = [
-  { id: 'subject', label: '주체', col: 0, desc: '부서 · 역할 · 사용자' },
+/** 그룹. former 는 예전 이름으로, 대화에서 예전 이름으로 말해도 같은 그룹으로 읽는다(화면에는 label 만 쓴다) */
+export const GROUPS: { id: Group; label: string; col: number; desc: string; former?: string[] }[] = [
+  { id: 'subject', label: '사용자 · 조직', col: 0, desc: '부서 · 역할 · 사용자', former: ['주체'] },
   { id: 'agent', label: '에이전트', col: 1, desc: '에이전트 · 앱 · 배포 단계 · 위험 등급' },
-  { id: 'means', label: '실행 수단', col: 2, desc: '도구 묶음 · 샌드박스 · 작업 공간 · 보관본 · 기억 · 예약 · 외부 노출 경로 · 자원 종류' },
-  { id: 'asset', label: '자산', col: 2, desc: 'DB · 컬렉션 · API · MCP · SSH · 모델 · 데이터 분류' },
+  { id: 'means', label: '도구 · 자원', col: 2, desc: '도구 묶음 · 샌드박스 · 작업 공간 · 보관본 · 기억 · 예약 · 외부 노출 경로 · 자원 종류', former: ['실행 수단'] },
+  { id: 'asset', label: '데이터 · 모델', col: 2, desc: 'DB · 컬렉션 · API · MCP · SSH · 모델 · 데이터 분류', former: ['자산'] },
   { id: 'control', label: '통제', col: 3, desc: '결재 · 정책 · 설정 · 토큰 한도 · 인증 키' },
-  { id: 'evidence', label: '기록', col: 4, desc: '결재 문서 · 평가 · 점검 · 이벤트 · 사본 기록 · 토큰 사용량 · 한도 변경 · 활동 기록' },
+  { id: 'evidence', label: '로그', col: 4, desc: '결재 문서 · 평가 · 점검 · 이벤트 · 사본 기록 · 토큰 사용량 · 한도 변경 · 활동 기록', former: ['기록'] },
   { id: 'infra', label: '인프라', col: 5, desc: '서버 · GPU · 워크로드 · 모델 서빙 · 네트워크 · 저장소 · 배포 앱' },
 ];
 
@@ -53,64 +54,6 @@ const GRADE = { none: '평가 전', low: '저위험', medium: '중위험', high:
 const UNIT = { install: '설치 전체', user: '사용자', agent: '에이전트', agent_user: '에이전트 × 사용자', conversation: '대화', app: '앱', call: '호출 · 턴' };
 // 토큰 한도 정책의 대상 유형(token_quota_policies.target_type)
 const TARGET = { all_users: '모든 사용자', non_superusers: '모든 비 관리자', role_total: '역할(전체)', role: '역할(개별)', user: '사용자' };
-
-/** 종류 별칭: 종류 이름 말고 화면 · 대화에서 그 종류를 부르는 말(띄어쓰기 없이). 화면 규칙과 검색 서버가 같은 표를 쓴다(검색 그래프 types[].aliases). */
-export const TYPE_ALIASES: Record<string, string[]> = {
-  Agent: ['에이전트', 'geny', '제니', '지니', 'agent', '워크플로'],
-  Person: ['사용자', '사람', '누가', '누구', '실행자', '유저'],
-  Role: ['역할'],
-  Department: ['부서'],
-  LlmModel: ['llm모델', '모델', 'llm'],
-  ApiTool: ['api도구', 'api'],
-  McpServer: ['mcp서버', 'mcp'],
-  DbConnection: ['db연결', 'db', '디비', '데이터베이스'],
-  Collection: ['지식컬렉션', '컬렉션', '지식'],
-  FileStore: ['파일저장소', '파일'],
-  SshServer: ['ssh서버', 'ssh'],
-  ToolBundle: ['도구묶음', '묶음', '도구', '툴'],
-  AgentTool: ['에이전트도구', '실행도구'],
-  Sandbox: ['샌드박스러너', '러너'],
-  AgentSandbox: ['샌드박스'],
-  Workspace: ['작업공간', '워크스페이스'],
-  Snapshot: ['보관본', '스냅숏', '스냅샷'],
-  AgentMemory: ['기억', '메모리'],
-  Schedule: ['예약작업', '예약', '스케줄'],
-  Exposure: ['외부노출경로', '외부노출', '노출경로', '노출'],
-  ResourceKind: ['자원종류', '자원'],
-  AgentApp: ['에이전트앱'],
-  DataCategory: ['데이터분류', '분류'],
-  ApprovalAction: ['결재대상행위', '결재행위', '결재'],
-  ApprovalLine: ['결재선'],
-  ApprovalForm: ['결재양식', '양식'],
-  EvaluationForm: ['평가지'],
-  ControlPolicy: ['통제정책', '정책'],
-  ToolException: ['워크플로예외', '예외'],
-  Setting: ['운영설정', '설정'],
-  SettingGroup: ['설정분류', '설정묶음'],
-  ManageRight: ['관리권한', '권한', '관리자권한'],
-  TokenDepth: ['토큰관리뎁스', '뎁스'],
-  TokenQuotaPolicy: ['토큰한도정책', '토큰한도', '한도정책'],
-  AuthKey: ['인증토큰·키', '인증토큰', '인증키'],
-  ApprovalRequest: ['결재문서', '결재요청'],
-  RiskAssessment: ['위험도평가', '위험평가'],
-  Inspection: ['점검'],
-  ToolDecision: ['도구판정기록', '판정기록'],
-  PolicyEvent: ['정책이벤트'],
-  ReleaseRecord: ['사본기록'],
-  QuotaUsage: ['토큰사용량'],
-  ResourceChange: ['한도변경기록', '한도변경'],
-  Activity: ['활동기록', '활동이력', '감사로그', '감사기록', '관리자조작', '로그인기록', '로그인실패', '접속기록', '활동'],
-  InfraNode: ['서버', '노드', '인프라'],
-  Gpu: ['gpu', '지피유'],
-  // 「서비스」는 두 종류를 같이 가리킨다: 제품이 워크로드를 역할로 「제품 서비스」라 부르고, 플랫폼 서비스도 서비스다
-  Workload: ['워크로드', '파드', '워커', '서비스'],
-  PlatformService: ['서비스'],
-  ModelServing: ['모델서빙', '서빙주소', '서빙'],
-  NetPolicy: ['네트워크정책', '망정책'],
-  NetEntry: ['네트워크진입점', '진입점', '게이트웨이'],
-  Volume: ['저장소', '볼륨', '스토리지'],
-  DeployApp: ['배포앱'],
-};
 
 /** 꺼짐을 뜻하는 설정 값(빈 값 · false · off · Disable …). 켜고 끄는 값 대신 방식을 고르는 설정(Disable · AES-256 · 다른 방식)도 이것으로 가른다 */
 export const isOffValue = (v: unknown) => /^(|0|false|no|off|none|disable|disabled)$/i.test(String(v ?? '').trim());
@@ -394,11 +337,11 @@ export const OBJECT_TYPES: ObjectType[] = [
     source: 'approval_action_policies · DEPLOYMENT_MODE', desc: '결재가 끝나야 효력이 생기는 행위',
     props: [
       { key: 'key', label: '행위 키', type: 'string', required: true },
-      { key: 'exists', label: '제품에 있음', type: 'bool' },
+      { key: 'exists', label: '제품 지원', type: 'bool' },
       { key: 'required', label: '결재 필수', type: 'bool', source: 'approval_action_policies.required' },
       { key: 'alwaysRequired', label: '요청 자체가 결재', type: 'bool', readonly: true, source: 'approval_action_policies.always_required', desc: '주인이 올리는 요청이라 켜고 끔과 상관없이 결재를 받습니다(제품도 결재 필수 칸을 잠급니다)' },
       { key: 'lineLocked', label: '결재선 고정', type: 'bool', source: 'approval_action_policies.line_locked' },
-      { key: 'severity', label: '없을 때 심각도', type: 'enum', readonly: true, options: { high: '높음', mid: '보통', low: '낮음' }, desc: '제품에 없는 행위의 공백 심각도(제품 사실)' },
+      { key: 'severity', label: '없을 때 심각도', type: 'enum', readonly: true, options: { high: '높음', mid: '보통', low: '낮음' }, desc: '제품에 없는 행위의 보완 항목 심각도(제품 사실)' },
       { key: 'domain', label: '분야', type: 'string', readonly: true, source: 'approval/policies domain' },
       { key: 'approverRule', label: '결재자 지정', type: 'enum', options: { line: '결재선', owner: '대상 자원 주인', permission: '권한 보유자' }, desc: '대상 자원 주인인 경우 요청자를 제외하고, 남는 결재자가 없으면 운영 관리자가 결재합니다' },
       { key: 'targetFrom', label: '대상 판단', type: 'string', readonly: true, desc: '제품 결재 목록에 새로 생겨 행위 표에 없는 행위는 같은 접두의 아는 행위들이 가장 많이 대상으로 삼는 종류에 잇습니다' },
@@ -439,7 +382,7 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'points', label: '적용 지점', type: 'list', options: { chat_input: '채팅 입력', model_input: '모델 입력', upload: '업로드', output: '답변 출력', sandbox: '샌드박스 결과', device: '사용자 PC 결과', memory: '기억 쓰기' } },
       { key: 'failOpen', label: '실패한 경우 통과', type: 'bool' },
       { key: 'onGeny', label: 'Geny 실행에 적용', type: 'bool' },
-      { key: 'exists', label: '제품에 있음', type: 'bool' },
+      { key: 'exists', label: '제품 지원', type: 'bool' },
     ],
   },
   {
@@ -459,7 +402,7 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'key', label: '설정 키', type: 'string', required: true },
       { key: 'value', label: '값', type: 'string' },
       { key: 'menu', label: '화면', type: 'string' },
-      { key: 'exists', label: '제품에 있음', type: 'bool' },
+      { key: 'exists', label: '제품 지원', type: 'bool' },
       { key: 'failOpen', label: '실패한 경우 통과', type: 'bool', desc: '통제가 판단하지 못한 경우 막지 않고 진행하는가' },
       { key: 'behavior', label: '동작', type: 'string' },
       { key: 'area', label: '분야', type: 'enum', options: { approval: '결재', tool: '도구 권한', content: '내용 통제', isolation: '격리 · 전송', evidence: '기록', budget: '사용량 · 한도' } },
@@ -807,7 +750,7 @@ export const OT =Object.fromEntries(OBJECT_TYPES.map((t) => [t.id, t])) as Recor
 
 /**
  * 타입 계층(상위 분류). 실제 오브젝트는 맨 아래 타입에만 있고, 위 분류는 공통 속성 · 공통 링크를 물려준다.
- * 거버넌스 오브젝트 → 그룹(주체 · 에이전트 · 실행 수단 · 자산 · 통제 · 기록) → 하위 분류 → 오브젝트 타입
+ * 거버넌스 오브젝트 → 그룹(사용자 · 조직, 에이전트, 도구 · 자원, 데이터 · 모델, 통제, 로그) → 하위 분류 → 오브젝트 타입
  */
 export interface AbstractType {
   id: string;
@@ -822,26 +765,27 @@ export interface AbstractType {
 
 export const ABSTRACT_TYPES: AbstractType[] = [
   {
-    id: 'GovObject', label: '거버넌스 Object', desc: '모든 Object 의 최상위 분류로, 식별자와 이름을 가지며 통제 공백의 한쪽 끝이 됩니다',
+    id: 'GovObject', label: '거버넌스 Object', desc: '모든 Object 의 최상위 분류로, 식별자와 이름을 가지며 보완 항목의 한쪽 끝이 됩니다',
     props: [
       { key: 'id', label: '식별자', type: 'string', required: true, desc: '데이터 안에서 유일' },
       { key: 'title', label: '이름', type: 'string', required: true },
-      { key: 'unread', label: '미연결', type: 'bool', desc: '이 항목의 원본을 이번 판에 읽지 못해(또는 읽으면 제품에 기록이 남아 읽지 않아) 값을 모릅니다. 규칙은 이 항목으로 공백을 열거나 닫지 않습니다' },
+      { key: 'unread', label: '미연결', type: 'bool', desc: '이 항목의 원본을 이번 판에 읽지 못해(또는 읽으면 제품에 기록이 남아 읽지 않아) 값을 모릅니다. 규칙은 이 항목을 근거로 보완 항목을 새로 내거나 해소하지 않습니다' },
       { key: 'basis', label: '근거 판', type: 'string', readonly: true, desc: '제품 코드에서 확인한 사실이면 그 코드의 판(가지 · 커밋)' },
       { key: 'evidence', label: '근거', type: 'string', readonly: true, desc: '제품 코드 사실의 근거(저장소 · 파일 · 줄)' },
       { key: 'staleRefs', label: '바뀐 근거', type: 'list', readonly: true, desc: '근거 줄 가운데 이 설치가 돌리는 가지에서 사실을 읽은 뒤 바뀌었거나 없어진 것(근거 재확인 필요. 판정은 그대로 한다)' },
-      { key: 'unverified', label: '판 확인 안 됨', type: 'bool', readonly: true, desc: '제품 코드에서 확인한 사실인데 이 설치가 돌리는 제품 판이 그 근거 판과 다르거나 알 수 없습니다. 규칙은 이 항목으로 공백을 열거나 닫지 않습니다' },
+      { key: 'partialRead', label: '일부만 읽음', type: 'bool', readonly: true, observed: true, desc: '이 항목을 만든 원본을 끝까지 읽지 못했습니다(읽은 수 · 전체 수는 변경 이력의 일부 수집 원본). 이 종류를 훑은 규칙은 읽은 것만으로 판정합니다' },
+      { key: 'unverified', label: '판 확인 안 됨', type: 'bool', readonly: true, desc: '제품 코드에서 확인한 사실인데 이 설치가 돌리는 제품 판이 그 근거 판과 다르거나 알 수 없습니다. 규칙은 이 항목을 근거로 보완 항목을 새로 내거나 해소하지 않습니다' },
     ],
     links: ['gap'],
   },
-  { id: 'Subject', label: '주체', parent: 'GovObject', desc: '권한 · 책임 · 결재를 맡는 단위' },
+  { id: 'Subject', label: '사용자 · 조직', parent: 'GovObject', desc: '권한 · 책임 · 결재를 맡는 단위' },
   { id: 'AgentGroup', label: '에이전트', parent: 'GovObject', desc: '사용자가 만들어 쓰고, 결재를 거쳐 배포되는 실행 단위' },
-  { id: 'Means', label: '실행 수단', parent: 'GovObject', desc: '에이전트가 일을 하는 수단과 그 환경' },
+  { id: 'Means', label: '도구 · 자원', parent: 'GovObject', desc: '에이전트가 일을 하는 수단과 그 환경' },
   { id: 'Tool', label: '도구', parent: 'Means', desc: '에이전트가 호출하는 도구와 도구 묶음으로, 도구 권한 판정의 단위', links: ['callsTool'] },
   { id: 'Runtime', label: '실행 환경', parent: 'Means', desc: '격리 실행 · 작업 파일 · 보관본 · 기억이 놓이는 곳' },
   { id: 'Trigger', label: '실행 계기', parent: 'Means', desc: '사용자 없이 또는 바깥에서 에이전트 · 앱을 실행하는 계기' },
   { id: 'ResourceCatalog', label: '자원 분류', parent: 'Means', desc: 'Geny 가 쓰는 자원의 종류와 그 통제 수단', links: ['gatedBy', 'handles'] },
-  { id: 'Asset', label: '자산', parent: 'GovObject', desc: '에이전트가 읽고 호출하는 자원으로, 소유자나 관리자가 공유해야 쓰이며 등록 · 공유가 결재 대상', links: ['uses', 'gatedBy', 'classifiedAs', 'recordedAs'] },
+  { id: 'Asset', label: '데이터 · 모델', parent: 'GovObject', desc: '에이전트가 읽고 호출하는 자원으로, 소유자나 관리자가 공유해야 쓰이며 등록 · 공유가 결재 대상', links: ['uses', 'gatedBy', 'classifiedAs', 'recordedAs'] },
   { id: 'DataAsset', label: '데이터 자산', parent: 'Asset', desc: 'DB · 문서 · 파일처럼 내용을 담은 자산' },
   { id: 'Integration', label: '연동 자산', parent: 'Asset', desc: '사내 시스템 · 외부로 나가는 API · MCP · SSH' },
   { id: 'ModelAsset', label: '모델', parent: 'Asset', desc: '역할별로 허용되는 LLM' },
@@ -853,7 +797,7 @@ export const ABSTRACT_TYPES: AbstractType[] = [
   { id: 'UsageControl', label: '사용량 통제', parent: 'Control', desc: '토큰 사용량을 뎁스별 한도로 통제', links: ['atDepth', 'limits', 'forModel'] },
   { id: 'Credential', label: '자격 · 키', parent: 'Control', desc: '호출자를 증명하는 토큰과 키', links: ['authenticates'] },
   { id: 'Authority', label: '관리 권한', parent: 'Control', desc: '누가 어느 관리 화면을 보고 바꾸는가(설치가 정의한 권한과 역할 부여)', links: ['mayView', 'mayChange', 'governs'] },
-  { id: 'Evidence', label: '기록', parent: 'GovObject', desc: '통제가 실제로 적용된 증거' },
+  { id: 'Evidence', label: '로그', parent: 'GovObject', desc: '통제가 실제로 적용된 증거' },
   { id: 'ApprovalRecord', label: '결재 기록', parent: 'Evidence', desc: '결재 문서와 그때 확정된 위험 등급' },
   { id: 'OpsRecord', label: '운영 기록', parent: 'Evidence', desc: '점검 · 정책 이벤트 · 도구 판정 · 사본 · 토큰 사용량 · 한도 변경 · 활동 기록' },
   { id: 'Infra', label: '인프라', parent: 'GovObject', desc: '에이전트 · 모델 · 샌드박스가 실제로 실행되는 서버 · 네트워크 · 저장소' },
@@ -891,6 +835,9 @@ export function ancestors(typeId: string): AbstractType[] {
   }
   return out;
 }
+
+/** 일부만 읽은 원본이 만든 종류의 이름: 항목 종류면 그 이름, 연결 종류면 연결 이름(World partial:<종류>). 그 밖의 말(규칙이 남긴 원본 이름)은 그대로 */
+export const partialLabel = (t: string): string => OT[t]?.label ?? LT[t]?.label ?? t;
 
 /** 상위 분류에서 물려받은 속성. */
 export function inheritedProps(typeId: string): { from: AbstractType; prop: PropDef }[] {
@@ -985,7 +932,7 @@ export const LINK_TYPES: LinkType[] = [
   { id: 'actedBy', label: '한 사람', group: 'evidence', from: ['Activity'], to: ['Person'], card: 'N:1', source: '전체 로그의 행위자(사용자 아이디 · 이름)' },
   { id: 'actedOn', label: '활동 대상', group: 'evidence', from: ['Activity'], to: ['Agent', 'Person', 'Role', 'Setting', 'ApprovalRequest'], card: 'N:M', source: '전체 로그의 대상(경보 대상 · 워크플로 · 감사 대상 · 결재 문서)' },
   { id: 'refersTo', label: '가리키는 항목', group: 'uses', from: [], to: ['Agent', 'Person'], card: 'N:M', source: '제품 화면 목록 줄의 에이전트 · 사용자 id', quiet: true },
-  { id: 'gap', label: '통제 공백', group: 'gap', from: ['*'], to: ['*'], card: '규칙이 만듦', source: '규칙 판정' },
+  { id: 'gap', label: '보완 항목', group: 'gap', from: ['*'], to: ['*'], card: '규칙이 만듦', source: '규칙 판정' },
 ];
 
 export const LT = Object.fromEntries(LINK_TYPES.map((l) => [l.id, l])) as Record<string, LinkType>;

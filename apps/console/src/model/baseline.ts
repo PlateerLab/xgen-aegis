@@ -169,7 +169,7 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
     const s = setting(key);
     if (s && s.props.exists !== false) set(s, 'value', value, where, 'setting');
   };
-  /** 제품에 없는 결재 행위 추가: 제품에 있음 · 결재 필수 · 결재선 고정 · 결재선을 함께 낸다.
+  /** 제품에 없는 결재 행위 추가: 제품 지원 · 결재 필수 · 결재선 고정 · 결재선을 함께 낸다.
    *  워크플로 예외는 대상 자원 주인이 결재한다(문서 n24: 워크플로 주인, DB 항목이면 DB 연결 주인도, 요청자 제외) */
   const addAction = (a: Obj) => {
     set(a, 'exists', true, AP, 'product');
@@ -179,7 +179,7 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
     else if (deployLine && !w.out(a.id, 'routesTo').length) add('routesTo', a.id, deployLine.id, `${a.title} → ${deployLine.title}`, AP, 'product');
   };
   const missingActions = actions.filter((a) => a.props.exists === false);
-  /** 제품에 없는 설정 추가: 값 → 닫힌 값, 제품에 있음 → 예, 실패한 경우 통과 → 아니요. 닿는 대상이 없는 설정(이 데이터에 대상 에이전트가 없는 경우)은 추가하지 않는다. */
+  /** 제품에 없는 설정 추가: 값 → 닫힌 값, 제품 지원 → 예, 실패한 경우 통과 → 아니요. 닿는 대상이 없는 설정(이 데이터에 대상 에이전트가 없는 경우)은 추가하지 않는다. */
   const closeSettings = (closed: Record<string, string>) => w.ofType('Setting').filter((s) => s.props.exists === false && String(s.props.key) in closed && w.out(s.id, 'configures').length > 0).forEach((s) => {
     set(s, 'value', closed[String(s.props.key)], PR, 'product');
     set(s, 'exists', true, PR, 'product');

@@ -1,6 +1,6 @@
-# 대화 답 목록 · 답 글 시험(agent.ask). 답 목록은 모델이 도구로 실제로 찾은 목록이다. 질문 속 종류 낱말(항목 이름 속 「업무」, 꾸밈말 「모델」)로 목록을 바꾸지 않는다.
+# 대화 답 목록 · 답 글 시험(agent.ask). 답 목록은 모델이 도구로 실제로 찾은 목록이다. 질문 속 낱말(항목 이름 속 「업무」, 꾸밈말 「모델」)로 목록을 바꾸지 않는다.
 # 코드는 답 글을 덧붙이거나 고치지 않는다(제안은 proposals 구조로만 간다). 어긋나 보이면 그 사실을 주고 모델이 다시 쓴다.
-# 그래프는 별칭 「업무」 가 결재 대상 행위를 가리키는 합성 그래프, 모델은 차례로 답하는 가짜 모델이다
+# 그래프는 합성 그래프(종류는 이름만 싣고 별칭은 없다), 모델은 차례로 답하는 가짜 모델이다
 import copy
 import json
 
@@ -8,11 +8,10 @@ from xgen_aegis_server import agent as G
 from xgen_aegis_server import index as A
 
 LABEL = {"Agent": "에이전트", "Person": "사용자", "LlmModel": "LLM 모델", "ApprovalAction": "결재 대상 행위"}
-ALIASES = {"Agent": ["에이전트", "agent"], "Person": ["사용자", "누가"], "LlmModel": ["llm모델", "모델"], "ApprovalAction": ["결재대상행위", "결재", "업무"]}
 GROUP = {"Agent": "agent", "Person": "subject", "LlmModel": "asset", "ApprovalAction": "control"}
 GRAPH = {
     "readAt": "2026-12-07T00:00:00Z",
-    "types": {t: {"label": LABEL[t], "group": GROUP[t], "aliases": ALIASES[t]} for t in LABEL},
+    "types": {t: {"label": LABEL[t], "group": GROUP[t]} for t in LABEL},
     "groups": {"subject": "사용자 · 조직", "agent": "에이전트", "asset": "데이터 · 모델", "control": "통제"},
     "labels": {"severity": ["높음", "보통", "낮음"], "kind": {"setting": "설정으로 해결", "product": "제품 보강", "ops": "운영 조치"}},
     "nodes": [
@@ -49,7 +48,7 @@ def run(monkeypatch, question: str, steps: list, graph: dict = GRAPH, **kw) -> t
 
 
 def test_item_name_word_is_not_read_as_a_type(monkeypatch):
-    # 「업무 보고 봇」 의 「업무」 는 결재 대상 행위의 별칭이지만 항목 이름 안의 낱말이다. 모델이 그 결재 대상 행위를 열어 봤어도
+    # 「업무 보고 봇」 의 「업무」 는 항목 이름 안의 낱말이다. 모델이 결재 대상 행위를 열어 봤어도
     # 답 목록은 모델이 related 로 가져온 에이전트 목록이다
     r, seen = run(monkeypatch, "사용자 갑이 만든 업무 보고 봇 알려줘", [
         ("get_item", {"ref": "에이전트 배포"}),

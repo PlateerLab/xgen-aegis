@@ -59,7 +59,7 @@ export function DataPage({ ont, selected, onSelect }: { ont: Ontology; selected:
                   <th>이름<div className="mono muted sm">title · id</div></th>
                   {t.props.map((p) => <th key={p.key}>{p.label}<div className="mono muted sm">{p.key}</div></th>)}
                   <th className="num">Link</th>
-                  <th className="num">통제 공백</th>
+                  <th className="num">보완 항목</th>
                 </tr>
               </thead>
               <tbody>

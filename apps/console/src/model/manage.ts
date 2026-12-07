@@ -163,19 +163,19 @@ const josa = (word: string, a: string, b: string) => {
 };
 
 const ERR = {
-  empty: (label: string) => `${label}${josa(label, '이', '가')} 입력되지 않아 적용하지 못했습니다. 값을 입력해 주세요.`,
-  number: (label: string, int = true) => `${label} 값이 올바르지 않아 적용하지 못했습니다. 0 이상의 ${int ? '정수' : '숫자'}를 입력해 주세요.`,
-  same: '변경된 값이 없어 적용하지 못했습니다. 값을 변경해 주세요.',
-  target: '대상 항목이 없어 적용하지 못했습니다. 대상을 다시 선택해 주세요.',
-  state: '대상의 상태가 조건에 맞지 않아 적용하지 못했습니다. 대상의 상태를 확인해 주세요.',
-  quotaMB: '한도 값이 올바르지 않아 변경하지 못했습니다. 0 이상의 정수를 입력해 주세요.',
-  quotaOrder: '기본 한도가 사용자 최대보다 커서 변경하지 못했습니다. 사용자 최대 이하의 값을 입력해 주세요.',
-  frozen: '고정본의 자원이어서 용량을 변경하지 못했습니다. 원본 에이전트에서 변경해 주세요.',
-  tokenLimit: '한도가 1 미만이어서 정책을 저장하지 못했습니다. 1 이상의 정수를 입력해 주세요.',
-  tokenTarget: '대상이 선택되지 않아 정책을 저장하지 못했습니다. 대상을 선택해 주세요.',
-  noLine: '결재선이 지정되지 않아 요청하지 못했습니다. 기본 결재선을 지정해 주세요.',
-  fixedBundle: '코드에서 고정한 묶음이어서 잠금을 해제하지 못했습니다. 다른 묶음을 선택해 주세요.',
-  unknown: '값을 확인하지 못한 항목이어서 적용하지 못했습니다. 다시 동기화한 뒤 시도해 주세요.',
+  empty: (label: string) => `${label}${josa(label, '이', '가')} 입력되지 않아 적용하지 못했습니다. 값을 입력하십시오.`,
+  number: (label: string, int = true) => `${label} 값이 올바르지 않아 적용하지 못했습니다. 0 이상의 ${int ? '정수' : '숫자'}를 입력하십시오.`,
+  same: '변경된 값이 없어 적용하지 못했습니다. 값을 변경하십시오.',
+  target: '대상 항목이 없어 적용하지 못했습니다. 대상을 다시 선택하십시오.',
+  state: '대상의 상태가 조건에 맞지 않아 적용하지 못했습니다. 대상의 상태를 확인하십시오.',
+  quotaMB: '한도 값이 올바르지 않아 변경하지 못했습니다. 0 이상의 정수를 입력하십시오.',
+  quotaOrder: '기본 한도가 사용자 최대보다 커서 변경하지 못했습니다. 사용자 최대 이하의 값을 입력하십시오.',
+  frozen: '고정본의 자원이어서 용량을 변경하지 못했습니다. 원본 에이전트에서 변경하십시오.',
+  tokenLimit: '한도가 1 미만이어서 정책을 저장하지 못했습니다. 1 이상의 정수를 입력하십시오.',
+  tokenTarget: '대상이 선택되지 않아 정책을 저장하지 못했습니다. 대상을 선택하십시오.',
+  noLine: '결재선이 지정되지 않아 요청하지 못했습니다. 기본 결재선을 지정하십시오.',
+  fixedBundle: '코드에서 고정한 묶음이어서 잠금을 해제하지 못했습니다. 다른 묶음을 선택하십시오.',
+  unknown: '값을 확인하지 못한 항목이어서 적용하지 못했습니다. 다시 동기화한 뒤 시도하십시오.',
 };
 
 // ── 결재 판정 ──
@@ -514,7 +514,7 @@ function checkFields(fields: Field[], v: Values, ctx: OpCtx): string | null {
         const o = ctx.w.get(id);
         if (!o || (f.pickTypes && !f.pickTypes.includes(o.type))) return ERR.empty(f.label);
         const why = f.pickDisabled?.(o, ctx);
-        if (why) return `${why}${josa(why, '이어서', '여서')} 적용하지 못했습니다. 다른 ${f.label}${josa(f.label, '을', '를')} 선택해 주세요.`;
+        if (why) return `${why}${josa(why, '이어서', '여서')} 적용하지 못했습니다. 다른 ${f.label}${josa(f.label, '을', '를')} 선택하십시오.`;
       }
     }
   }
@@ -583,7 +583,7 @@ export function propChange(w: World, obj: string, prop: string, value: Val, seq:
   if (!o) return { ok: false, error: ERR.target };
   const def = OT[o.type]?.props.find((p) => p.key === prop);
   const label = def?.label ?? prop;
-  if (def?.type === 'int' && !(typeof value === 'number' && Number.isFinite(value))) return { ok: false, error: `${label} 값이 올바르지 않아 변경하지 못했습니다. 숫자를 입력해 주세요.` };
+  if (def?.type === 'int' && !(typeof value === 'number' && Number.isFinite(value))) return { ok: false, error: `${label} 값이 올바르지 않아 변경하지 못했습니다. 숫자를 입력하십시오.` };
   if (o.type === 'TokenQuotaPolicy' && prop === 'tokenLimit' && !(Number.isInteger(value) && Number(value) >= 1)) return { ok: false, error: ERR.tokenLimit };
   if (same(o.props[prop], value)) return { ok: false, error: ERR.same };
   if (unknownValue(o)) return { ok: false, error: ERR.unknown };
@@ -1047,7 +1047,7 @@ export const OPS: OpDef[] = [
     id: 'approval.line.clear', area: 'approval', types: ['ApprovalAction'], label: '기본 결재선 해제', confirm: 'plain',
     when: (c) => c.w.out(tgt(c).id, 'routesTo').length > 0,
     confirmText: (c) => `${tgt(c).title}의 기본 결재선 지정을 해제합니다.`,
-    validate: (_v, c) => (tgt(c).props.lineLocked === true ? '결재선 고정이 켜져 있어 결재선을 해제하지 못했습니다. 결재선 고정을 먼저 해제해 주세요.' : null),
+    validate: (_v, c) => (tgt(c).props.lineLocked === true ? '결재선 고정이 켜져 있어 결재선을 해제하지 못했습니다. 결재선 고정을 먼저 해제하십시오.' : null),
     build: (_v, c) => ({ ops: [del('routesTo', tgt(c).id)], summary: `기본 결재선 ${c.w.out(tgt(c).id, 'routesTo')[0]?.title ?? ''} → 지정 안 함` }),
     api: AP_API, via: 'admin',
   },
@@ -1097,7 +1097,7 @@ export const OPS: OpDef[] = [
       const ids = stepsOf(c.w, tgt(c).id).map((s) => s.who.id);
       const i = ids.indexOf(str(v.step));
       if (i < 0 || !str(v.dir)) return null;
-      return (v.dir === 'up' ? i === 0 : i === ids.length - 1) ? '옮길 자리가 없어 순서를 변경하지 못했습니다. 다른 단계 또는 방향을 선택해 주세요.' : null;
+      return (v.dir === 'up' ? i === 0 : i === ids.length - 1) ? '옮길 자리가 없어 순서를 변경하지 못했습니다. 다른 단계 또는 방향을 선택하십시오.' : null;
     },
     build: (v, c) => {
       const who = stepsOf(c.w, tgt(c).id).map((s) => s.who);
@@ -1194,7 +1194,7 @@ export const OPS: OpDef[] = [
       { key: 'until', label: '만료일', kind: 'date', required: true },
       { key: 'reason', label: '사유', kind: 'text', required: true },
     ],
-    validate: (v) => (str(v.until) && str(v.until) < today() ? '만료일이 지난 날짜여서 예외를 등록하지 못했습니다. 오늘 이후의 날짜를 선택해 주세요.' : null),
+    validate: (v) => (str(v.until) && str(v.until) < today() ? '만료일이 지난 날짜여서 예외를 등록하지 못했습니다. 오늘 이후의 날짜를 선택하십시오.' : null),
     build: (v, c, newId) => {
       const id = newId('tx');
       const [person, agent, bundle] = [str(v.person), str(v.agent), str(v.bundle)];
@@ -1320,7 +1320,7 @@ export const OPS: OpDef[] = [
   {
     id: 'res.quota.reset', area: 'resource', types: ['AgentSandbox', 'Workspace'], label: '기본값 복원', confirm: 'plain', when: (c) => c.target?.props.custom === true,
     confirmText: (c) => `${tgt(c).title}의 한도를 기본 한도 ${fmtSetting(settingValue(c.w, defaultKeyOf(tgt(c))), defaultKeyOf(tgt(c)))}(으)로 복원합니다.`,
-    validate: (_v, c) => (isFrozen(c) ? ERR.frozen : settingNumber(c.w, defaultKeyOf(tgt(c))) === null ? '기본 한도 설정을 읽지 못해 복원하지 못했습니다. 기본 한도 설정을 확인해 주세요.' : null),
+    validate: (_v, c) => (isFrozen(c) ? ERR.frozen : settingNumber(c.w, defaultKeyOf(tgt(c))) === null ? '기본 한도 설정을 읽지 못해 복원하지 못했습니다. 기본 한도 설정을 확인하십시오.' : null),
     build: (_v, c, newId) => {
       const base = settingNumber(c.w, defaultKeyOf(tgt(c))) ?? 0;
       return { ops: quotaOps(tgt(c), base, false, newId), summary: `한도 ${fmtValue(tgt(c).type, 'quotaMB', tgt(c).props.quotaMB)} → 기본 한도 ${fmtValue(tgt(c).type, 'quotaMB', base)}` };
@@ -1517,8 +1517,8 @@ export const OPS: OpDef[] = [
     validate: (v, c) => {
       const s = c.w.setting(PUBLIC_SHARE_KEY);
       if (v.audience !== 'public' || !s || s.props.exists === false) return null;
-      if (unknownValue(s)) return '누구나 범위 차단 여부를 확인하지 못해 공유 범위를 변경하지 못했습니다. 다시 동기화한 뒤 시도해 주세요.';
-      return s.props.value === 'blocked' ? '누구나 범위가 차단되어 있어 공유 범위를 변경하지 못했습니다. XGEN 사용자 범위를 선택해 주세요.' : null;
+      if (unknownValue(s)) return '누구나 범위 차단 여부를 확인하지 못해 공유 범위를 변경하지 못했습니다. 다시 동기화한 뒤 시도하십시오.';
+      return s.props.value === 'blocked' ? '누구나 범위가 차단되어 있어 공유 범위를 변경하지 못했습니다. XGEN 사용자 범위를 선택하십시오.' : null;
     },
   }),
   {
@@ -1583,7 +1583,7 @@ export const OPS: OpDef[] = [
   {
     id: 'asset.delete', area: 'asset', types: [...ASSET_TYPES, 'LlmModel'], label: '삭제', confirm: 'danger',
     confirmText: (c) => `${OT[tgt(c).type].label} ${tgt(c).title}을(를) 삭제합니다.`,
-    validate: (_v, c) => (usersOf(c).length ? `사용 중인 에이전트가 ${usersOf(c).length}개 있어 삭제하지 못했습니다. 사용 중지 후 다시 시도해 주세요.` : null),
+    validate: (_v, c) => (usersOf(c).length ? `사용 중인 에이전트가 ${usersOf(c).length}개 있어 삭제하지 못했습니다. 사용 중지 후 다시 시도하십시오.` : null),
     build: (_v, c) => ({ ops: [drop(tgt(c).id)], summary: `${OT[tgt(c).type].label} ${tgt(c).title} 삭제` }),
     kind: 'delete', gate: false, api: (c) => DELETE_API[tgt(c).type] ?? '대응 API 확인 안 됨', via: 'admin',
   },
@@ -1762,7 +1762,7 @@ export const OPS: OpDef[] = [
   {
     id: 'infra.node.alert', area: 'infra', types: ['InfraNode'], label: '용량 경고 기준 변경',
     fields: [{ key: 'alertPct', label: '용량 경고 기준', kind: 'number', unit: '%', required: true, initial: (c) => (typeof c.target?.props.alertPct === 'number' ? c.target.props.alertPct : NEAR_PCT), hint: '요청률 · 사용률이 이 값 이상인 경우 임박으로 판정합니다.' }],
-    validate: (v) => (Number.isInteger(num(v.alertPct)) && num(v.alertPct) >= 1 && num(v.alertPct) <= 100 ? null : '기준 값이 올바르지 않아 변경하지 못했습니다. 1 이상 100 이하의 정수를 입력해 주세요.'),
+    validate: (v) => (Number.isInteger(num(v.alertPct)) && num(v.alertPct) >= 1 && num(v.alertPct) <= 100 ? null : '기준 값이 올바르지 않아 변경하지 못했습니다. 1 이상 100 이하의 정수를 입력하십시오.'),
     build: (v, c) => ({ ops: [set(tgt(c).id, 'alertPct', num(v.alertPct))], summary: `용량 경고 기준 ${tgt(c).props.alertPct ?? NEAR_PCT}% → ${num(v.alertPct)}%` }),
     api: '알림 규칙 값', via: 'deploy',
   },
@@ -1890,7 +1890,7 @@ function contractOp(m: LiveMenu, a: ContractAction): OpDef {
     return {
       ...base, confirm: 'danger', when: inRows,
       confirmText: (c) => `${tgt(c).title}을(를) 지웁니다. 제품에는 보내지 않고 이 화면에만 모의로 남깁니다.`,
-      validate: (_v, c) => { const n = blockersOf(c.w, tgt(c)).length; return n ? `이 항목을 기준으로 쓰는 항목이 ${n}개 있어 삭제하지 못했습니다. 연결을 먼저 해제해 주세요.` : null; },
+      validate: (_v, c) => { const n = blockersOf(c.w, tgt(c)).length; return n ? `이 항목을 기준으로 쓰는 항목이 ${n}개 있어 삭제하지 못했습니다. 연결을 먼저 해제하십시오.` : null; },
       build: (_v, c) => { const o = tgt(c); const parts = partsOf(c.w, o); return { ops: [...parts.map(drop), drop(o.id)], summary: mock(`${OT[o.type]?.label ?? o.type} ${o.title} 삭제${parts.length ? ` · 딸린 항목 ${parts.length}개` : ''}`, o) }; },
     };
   }

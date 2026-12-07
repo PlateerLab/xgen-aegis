@@ -38,6 +38,8 @@ try {
       if (s.length > VALUE_MAX) s = s.slice(0, VALUE_MAX - 1) + '…';
       attrs.push([p.label, s]);
     }
+    // 물려받은 표시: 끝까지 읽지 못한 원본에서 만든 항목
+    if (o.props.partialRead === true) attrs.push(['일부만 읽음', '이 종류의 원본을 끝까지 읽지 못했습니다']);
     const sum = D.summarize(o, w, findings);
     // 이 항목에 할 수 있는 조작(관제 대화창의 GPT 가 조치를 제안할 때 고르는 목록). 이름은 대상 상태에 따라 바뀐다
     const ctx = { w, target: o, actor: M.ownerOf(w, o.id) };
@@ -77,14 +79,16 @@ try {
     kind: R.KIND_LABEL[f.kind] ?? f.kind, fix: f.fix ?? '', where: f.where ?? '', anchor: f.anchor ?? null, affected: f.affected ?? [],
     // 규칙 이름과 설명: 공백 제목(「… 9명」)과 다른 말로 물어도(「권한을 나눠 줄 수 있는 일반 사용자 있어?」) 검색이 그 공백을 찾게
     ruleTitle: ruleTitle.get(f.rule) ?? '', detail: f.detail ?? '',
+    // 일부만 읽은 원본으로 낸 공백: 모델이 단정하지 않고 그대로 들어 말하게 한다
+    ...(R.partialNoteOf(f) ? { partial: R.partialNoteOf(f) } : {}),
     // 이 공백을 닫는 검증된 조치 차례(주기 작업이 찾아 데이터에 실은 계획을 이 그래프에 다시 돌려 본 것): 대화 모델이 이 차례로 제안한다
     ...(() => {
       const p = snap.plans?.[f.id] ? P.replayPlan(w, f, snap.plans[f.id]) : null;
       return p ? { plan: p.steps.map((s) => ({ target: s.target, op: s.op, label: s.label, summary: s.summary, ...(s.gate === 'pending' ? { approval: true } : {}) })), ...(p.subjectSide ? { planSubjectSide: true } : {}) } : {};
     })(),
   }));
-  // 종류 설명(desc)은 대화 모델이 질문이 어느 종류를 묻는지 고를 때 본다(검색 서버 종류 목록)
-  const types = Object.fromEntries(S.OBJECT_TYPES.map((t) => [t.id, { label: t.label, group: t.group, ...(t.desc ? { desc: t.desc } : {}), ...(S.TYPE_ALIASES[t.id]?.length ? { aliases: S.TYPE_ALIASES[t.id] } : {}), ...(S.BASE_TYPE_IDS.has(t.id) ? {} : { screenList: true }) }]));
+  // 종류 이름 · 설명(desc)은 대화 모델이 질문이 어느 종류를 묻는지 고를 때 본다(검색 서버 종류 목록). 손으로 만든 별칭 표는 넘기지 않는다
+  const types = Object.fromEntries(S.OBJECT_TYPES.map((t) => [t.id, { label: t.label, group: t.group, ...(t.desc ? { desc: t.desc } : {}), ...(S.BASE_TYPE_IDS.has(t.id) ? {} : { screenList: true }) }]));
   // 심각도(높은 것부터) · 조치 구분 표기: 검색 서버가 정렬 · 말에 같은 표기를 쓴다
   const labels = { severity: Object.values(R.SEVERITY_LABEL), kind: R.KIND_LABEL };
   // product: 이 그래프가 지키는 설치 이름(동기화 주소의 첫 마디, 공개 파일의 source 와 같다). 대화 서버가 「<설치>를 지키는 Aegis」로 소개한다

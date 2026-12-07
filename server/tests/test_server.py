@@ -54,6 +54,34 @@ def test_find_items_counts_by_attribute_like_the_graph():
     assert s.find_items(label, [[attr, "=", "값이 없는 값"]])["count"] == 0
 
 
+def test_types_are_found_by_their_names_without_an_alias_table():
+    # 종류를 가리키는 말은 그래프의 종류 이름이다(손으로 만든 별칭 표 없음). 예전 그래프의 types[].aliases 는 읽지 않는다
+    s = G.Session(idx())
+    present = {n["type"] for n in RAW["nodes"]}
+    assert present and all(t in s.types(RAW["types"][t]["label"]) for t in present)
+    old = json.loads(GRAPH.read_text(encoding="utf-8"))
+    old["types"]["DbConnection"]["aliases"] = ["디비"]
+    i = A.AegisIndex(old)
+    assert "디비" not in {w for w, _ in i.class_words} and G.Session(i).types("디비") == []
+
+
+def test_multi_word_type_names_are_found_without_spaces():
+    # 여러 낱말 종류 이름을 붙여 써도 그 종류로 읽는다(「MCP서버」 · 「SSH서버」: 「서버」는 여러 종류가 같이 쓰는 낱말이라 낱말만으로는 못 찾는다)
+    i = idx()
+    for q, t in (("MCP서버 목록", "McpServer"), ("SSH서버 목록", "SshServer"), ("결재대상행위 몇 개", "ApprovalAction")):
+        assert A.explore(i, q)["classes"][:1] == [t], q
+        assert A.explore(i, q.replace("서버", " 서버").replace("결재대상행위", "결재 대상 행위"))["classes"][:1] == [t], q
+
+
+def test_a_gap_from_a_partly_read_source_says_so():
+    # 일부만 읽은 원본으로 낸 공백(검색 그래프 gaps[].partial)은 항목 속성에 그 말을 싣는다(모델이 읽은 것만으로 낸 판정임을 알게)
+    raw = json.loads(GRAPH.read_text(encoding="utf-8"))
+    g = raw["gaps"][0]
+    g["partial"] = "일부만 읽음(사용자)"
+    assert G.Session(A.AegisIndex(raw)).get_item(g["id"])["attrs"]["원본 읽기"] == "일부만 읽음(사용자)"
+    assert "원본 읽기" not in G.Session(idx()).get_item(g["id"])["attrs"]
+
+
 def test_list_gaps_and_get_item():
     s = G.Session(idx())
     assert s.list_gaps(limit=3)["count"] == len(RAW["gaps"])

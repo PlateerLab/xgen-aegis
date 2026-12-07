@@ -44,7 +44,7 @@ export function TreeView({ ont, def, selected, onSelect }: Props) {
             <span className="tree-title">{n.obj.title}</span>
             <span className="tree-type">{t.label}</span>
             {sm?.sub ? <span className={`tree-sub tone-${sm.tone ?? 'none'}`}>{sm.sub}</span> : null}
-            {f ? <span className="tree-sub">통제 공백 {f.toLocaleString('ko-KR')}</span> : null}
+            {f ? <span className="tree-sub">보완 항목 {f.toLocaleString('ko-KR')}</span> : null}
           </button>
         </div>
         {hasKids && isOpen && n.groups.map((g) => (

@@ -33,7 +33,11 @@ PASSAGE_MAX = 420
 NEIGHBORS_EXACT_CAP = 400
 PPR_WEIGHT = 0.3
 GAP = "ControlGap"
-GAP_LABEL = "통제 공백"
+GAP_LABEL = "보완 항목"
+#: 보완 항목 수 속성 · 정렬 기준으로 받는 이름(예전 표기 「통제 공백」도 받는다)
+GAP_KEYS = (GAP_LABEL, "통제 공백")
+#: 보완 항목 종류를 부르는 다른 말(예전 표기와 줄인 말). 종류 이름의 끝 낱말 「항목」은 「이 항목」처럼 어디에나 쓰여 잇지 않는다
+GAP_WORDS = ("통제 공백", "공백", "보완")
 # 집계 · 순위 말
 AGG_HINT = ("가장", "많이", "몇 ", "몇개", "상위", "순위", "개수", "제일", "최다", "top", "가장 적", "얼마나")
 # 어휘 검색에서 빼는 조작어(이름에 이 말이 든 항목이 근거를 차지하지 않게)
@@ -124,8 +128,6 @@ class AegisIndex:
         self.type_label[GAP] = GAP_LABEL
         # 종류 설명(검색 그래프 types[].desc, 스키마 종류의 desc). 대화 모델이 질문이 어느 종류를 묻는지 고를 때 본다(없으면 비움)
         self.type_desc: Dict[str, str] = {k: str(v.get("desc") or "") for k, v in types.items()}
-        # 종류 별칭(검색 그래프 types[].aliases, 스키마 TYPE_ALIASES)
-        self.type_alias: Dict[str, List[str]] = {k: list(v.get("aliases") or []) for k, v in types.items()}
         # 화면 목록 종류(화면 제목이 이름이라 낱말이 일반적이다): 앞/뒤 낱말 잇기에서 뺀다
         self.screen_list = {k for k, v in types.items() if v.get("screenList")}
         self.node: Dict[str, Dict[str, Any]] = {}
@@ -135,8 +137,8 @@ class AegisIndex:
             self.node[g["id"]] = {
                 "id": g["id"], "type": GAP, "typeLabel": GAP_LABEL, "title": g["title"], "sub": g["severity"],
                 "attrs": [["심각도", g["severity"]], ["분류", g["category"]], ["조치 구분", g["kind"]], ["조치", g["fix"]], ["위치", g["where"]]]
-                # 규칙 이름 · 설명도 색인한다(제목과 다른 말로 물어도 찾게)
-                + [[k, g[f]] for k, f in (("규칙", "ruleTitle"), ("설명", "detail")) if g.get(f)],
+                # 규칙 이름 · 설명도 색인한다(제목과 다른 말로 물어도 찾게). 일부만 읽은 원본으로 낸 공백이면 그 종류(「일부만 읽음(사용자)」, 모델이 단정하지 않게)
+                + [[k, g[f]] for k, f in (("규칙", "ruleTitle"), ("설명", "detail"), ("원본 읽기", "partial")) if g.get(f)],
                 "gap": g,
             }
         self.label_of = {u: str(n["title"]) for u, n in self.node.items()}
@@ -190,25 +192,19 @@ class AegisIndex:
             self.id_of_text[text] = u
         self.chunk_of = {c.id: c for c in self.chunks}
         self.vector = InMemoryVector(self.chunks)
-        # 종류 말 → 종류 id(긴 말 먼저)
+        # 종류 말 → 종류 id(긴 말 먼저). 종류를 가리키는 말은 그래프의 종류 이름이다(손으로 만든 별칭 표를 두지 않는다.
+        # 그 밖의 말로 찾을 종류는 대화 모델이 종류 목록의 이름 · 설명을 보고 정한다)
         words: Dict[str, Set[str]] = defaultdict(set)
         for t in present:
             lab = self.type_label.get(t, t).lower()
             words[lab].add(t)
-        # 그래프에 실린 종류 별칭(스키마 TYPE_ALIASES). 별칭은 띄어쓰기 없이 적으므로 질문의 띄어쓰기를 빼고도 맞춘다(_class_hits)
-        self.alias_words: Set[str] = set()
-        for t in present:
-            for w in self.type_alias.get(t, ()):
-                if len(w) >= 2:
-                    words[w.lower()].add(t)
-                    self.alias_words.add(w.lower())
-        # 여러 낱말 종류 이름의 첫 낱말 · 끝 낱말이 그 종류에만 있으면 그 낱말로도 잇는다(「오류」 → 오류 묶음, 「공백」 → 통제 공백, 「서빙」 → 모델 서빙).
+        # 여러 낱말 종류 이름의 첫 낱말 · 끝 낱말이 그 종류에만 있으면 그 낱말로도 잇는다(「오류」 → 오류 묶음, 「서빙」 → 모델 서빙).
         # 그 낱말을 함께 쓰는 종류가 둘 이상이면(「결재 문서」 · 「결재 대상 행위」) 잇지 않는다
         self.part_words: Set[str] = set()
         for pick in (0, -1):
             part: Dict[str, Set[str]] = defaultdict(set)
             for t in present:
-                if t in self.screen_list:
+                if t in self.screen_list or t == GAP:
                     continue
                 parts = self.type_label.get(t, t).lower().split()
                 if len(parts) >= 2 and len(parts[pick]) >= 2:
@@ -217,6 +213,13 @@ class AegisIndex:
                 if len(ts) == 1 and h not in words:
                     words[h] |= ts
                     self.part_words.add(h)
+        # 보완 항목은 이름 그대로와 정한 말(GAP_WORDS)로만 잇는다. 한 낱말은 다른 종류의 앞/뒤 낱말처럼 명사로 쓰인 경우만
+        if GAP in present:
+            for h in GAP_WORDS:
+                if h not in words:
+                    words[h].add(GAP)
+                    if " " not in h:
+                        self.part_words.add(h)
         self.class_words = sorted(words.items(), key=lambda kv: -len(kv[0]))
         # 화면 목록 줄 종류의 이름이 실제 항목 이름과 같으면(「가드레일」 목록 화면 · 가드레일 통제 정책) 그 말은 항목 이름으로 읽는다
         item_labels = {self.label_of[u].lower() for u in self.node if self.type_of[u] not in self.screen_list}
@@ -228,7 +231,7 @@ class AegisIndex:
         n = self.node[u]
         attrs = [(k, v) for k, v in n.get("attrs", [])]
         if self.gap_count.get(u) and self.type_of[u] != GAP:
-            attrs.append(("통제 공백", f"{self.gap_count[u]}건"))
+            attrs.append((GAP_LABEL, f"{self.gap_count[u]}건"))
         links: List[str] = []
         for rel in (self.rel_out.get(u, {}), self.rel_in.get(u, {})):
             for phrase, ids in rel.items():
@@ -262,7 +265,7 @@ class AegisIndex:
         attrs = dict(self.node[u].get("attrs", []))
         bits: List[str] = [f"{k} {attrs[k]}" for k in self.metric_keys(u, ql)[:2]]
         if self.gap_count.get(u):
-            bits.append(f"통제 공백 {self.gap_count[u]}")
+            bits.append(f"{GAP_LABEL} {self.gap_count[u]}")
         return self.label_of[u] + (f"({', '.join(bits)})" if bits else "")
 
 
@@ -297,18 +300,18 @@ class AegisGraph:
         taken: List[Tuple[int, int]] = []
         part = getattr(self.idx, "part_words", set())
         shadow = getattr(self.idx, "shadow_words", set())
-        aliases = getattr(self.idx, "alias_words", set())
-        # 띄어쓰기를 뺀 질문과 그 글자의 원문 위치(별칭 「로그인실패」 를 「로그인 실패」 에서도 찾는다)
+        # 띄어쓰기를 뺀 질문과 그 글자의 원문 위치: 여러 낱말 종류 이름을 붙여 써도(「MCP서버」 · 「보완항목」) 찾는다
         at = [i for i, ch in enumerate(self.ql) if not ch.isspace()]
         flat = "".join(self.ql[i] for i in at)
         for w, ts in self.idx.class_words:
             if w in shadow:
                 continue
             pos, end = self.ql.rfind(w), -1
-            if pos < 0 and w in aliases and " " not in w:
-                j = flat.rfind(w)
+            if pos < 0 and " " in w:
+                fw = "".join(w.split())
+                j = flat.rfind(fw)
                 if j >= 0:
-                    pos, end = at[j], at[j + len(w) - 1] + 1
+                    pos, end = at[j], at[j + len(fw) - 1] + 1
             # 종류 이름의 한 낱말(「오류」 · 「배포」)은 명사로 쓰인 경우만: 뒤가 끝 · 띄어쓰기 · 조사 · 문장 부호(「배포된」 · 「서빙하는」의 줄기는 아니다)
             while w in part and pos >= 0 and not _noun_at(self.ql, pos + len(w)):
                 pos = self.ql.rfind(w, 0, pos)
@@ -476,7 +479,7 @@ def prompt_builder(g: AegisGraph, rel_cap: int):
         if class_seed:
             parts.append("[종류 전수 - 이름 뒤 괄호는 집계값. 개수 · 순위 질문은 이 목록의 순서로 답하라]\n" + class_seed)
         if rels:
-            parts.append("[관계 - 그래프 1홉. 누가 무엇을 쓰고 소유하는지, 통제 공백이 어디에 걸렸는지는 여기서 답하라]\n" + "\n".join(rels))
+            parts.append("[관계 - 그래프 1홉. 누가 무엇을 쓰고 소유하는지, 보완 항목이 어디에 걸렸는지는 여기서 답하라]\n" + "\n".join(rels))
         if evidence:
             parts.append("[항목 - 이름 · 종류 · 속성 · 연결. 수치와 이름은 여기서 그대로 인용하라]\n" + "\n".join(evidence))
         return "\n\n".join(parts)
@@ -485,7 +488,7 @@ def prompt_builder(g: AegisGraph, rel_cap: int):
 
 
 SYSTEM = ("너는 AI 거버넌스 관제 도우미다. 주어진 근거(항목 · 관계 · 종류 전수)만으로 한국어로 짧게 답한다. "
-          "근거에 없는 사실을 만들지 않는다. 항목 이름은 근거의 표기 그대로 쓴다. 통제 공백이 있으면 무엇을 고쳐야 하는지 한 줄 덧붙인다.")
+          "근거에 없는 사실을 만들지 않는다. 항목 이름은 근거의 표기 그대로 쓴다. 보완 항목이 있으면 무엇을 고쳐야 하는지 한 줄 덧붙인다.")
 
 _lock = threading.Lock()
 # 그래프 파일마다 색인 하나(한 서버를 여러 설치 사이트가 같이 쓴다). 파일이 바뀌면 그 파일 색인만 다시 만든다
@@ -598,9 +601,9 @@ def plain_answer(idx: AegisIndex, ex: Dict[str, Any]) -> str:
         name = idx.label_of[ex["exact"][0]]
         head = f"「{name}」{josa(name, '과', '와')} 연결된 근거입니다. "
     if gaps and others:
-        out = f"{head}관련 통제 공백 {len(gaps)}건과 항목 {len(others)}개({kinds})를 찾았습니다."
+        out = f"{head}관련 보완 항목 {len(gaps)}건과 항목 {len(others)}개({kinds})를 찾았습니다."
     elif gaps:
-        out = f"{head}관련 통제 공백 {len(gaps)}건을 찾았습니다."
+        out = f"{head}관련 보완 항목 {len(gaps)}건을 찾았습니다."
     elif others:
         out = f"{head}관련 항목 {len(others)}개({kinds})를 찾았습니다."
     else:
@@ -616,7 +619,7 @@ def item(idx: AegisIndex, u: str, first: str = "") -> Dict[str, Any]:
     attrs, _ = idx.facts(u)
     short = [f"{k} {v}" for k, v in attrs if len(str(v)) <= 24 and k != first][:3]
     if first:
-        v = idx.gap_count.get(u, 0) if first == "통제 공백" else dict(attrs).get(first)
+        v = idx.gap_count.get(u, 0) if first in GAP_KEYS else dict(attrs).get(first)
         if v is not None:
             short = [f"{first} {v}", *short[:2]]
     g = idx.node[u].get("gap")

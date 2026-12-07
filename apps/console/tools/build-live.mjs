@@ -173,6 +173,9 @@ let c = A.fromAdminApis(raw, { mask: true, agentName, personName });
   }
   console.log(`화면 목록 ${Object.keys(raw.urls ?? {}).filter((s) => s.startsWith('screen:')).length}(겹쳐서 뺀 것 ${dup.length})`);
 }
+// 일부만 읽은 원본: 그 원본이 만드는 항목의 종류와 연결에만 단다(그 원본을 빼고 어댑터를 다시 돌려 사라지는 것, 어댑터 xgenAdmin.ts partialMarks).
+// 관리 화면 잇기(아래)가 더하는 연결과 섞이지 않게 어댑터 결과만으로 여기서 정하고, 표시는 판정 직전에 단다
+const partialOf = A.partialMarks(c, Object.keys(raw.partial ?? {}), (k) => A.fromAdminApis({ ...raw, data: { ...raw.data, [k]: undefined } }, { mask: true, agentName, personName }));
 // 앞 판은 그때의 이름 가리기 · 바꾸기 목록으로 만든 것이라 지금 기준으로 한 번 더 가린다(그 뒤 새로 가리게 된 이름이 앞 판을 거쳐
 // 변경 이력의 이전 값으로 공개 파일에 돌아오지 않게). 바꾸기 목록은 글 전체에. 사람 이름은 항목 이름이면 이번 빌드가 그 이름을 가린 결과와
 // 같아지는 경우에만(가리지 않는 자리의 흔한 낱말을 바꾸지 않게), 이력 글에는 전체 이름 · 로마자 이름만(누출 검사가 보는 이름과 같다)
@@ -187,8 +190,9 @@ if (prev) {
     if (x && typeof x === 'object') ['title', 'from', 'to'].forEach((f) => { x[f] = maskPeople(x[f], fullRe); });
   })));
 }
-// 원본 키 → 그 원본이 만드는(가장 가까운) 종류. 일부만 읽은 원본을 화면에 종류 이름으로 적을 때 쓴다
+// 원본 키 → 그 원본이 만드는(가장 가까운) 종류, 그 원본을 읽는 관리 화면. 일부만 읽은 원본을 화면에 업무 이름으로 적을 때 쓴다
 const sourceHome = new Map();
+const sourceMenu = new Map();
 const menus = screensDoc && raw.urls ? screenMenus(screensDoc.screens) : prev?.menus ?? [];
 // 바꾸는 통제: 통제 항목마다 그 항목을 다루는 관리 화면(설정은 그 설정의 화면, 나머지는 그 종류의 대표 화면)에서 그 항목을 바꾸는 데 드는 권한.
 // 그 항목을 만드는 원본과 같은 자원의 쓰기 API 가 있으면 그 API 들이 요구하는 권한으로 좁히고, 없으면 그 화면에서 바꾸는 데 드는 권한 전부
@@ -234,6 +238,8 @@ const menus = screensDoc && raw.urls ? screenMenus(screensDoc.screens) : prev?.m
   });
   console.log(`설치 구조: 프론트 ${screensDoc?.label ?? screensDoc?.ref ?? '?'}@${String(screensDoc?.head ?? '').slice(0, 8)} · 권한 자원 ${envRes.size} · 관리 권한 ${rights.size} · 바꾸는 통제 ${n} · 이 설치에 없는 화면 ${notHere.length}${notHere.length ? `(${notHere.map((x) => x.title).join(', ')})` : ''}`);
 }
+// 일부만 읽은 원본 표시를 단다(어댑터 결과만으로 앞에서 정한 항목 종류 · 연결)
+partialOf.mark();
 // 판정하지 못한 규칙(원본 미연결 항목을 본 규칙)은 열림 · 닫힘을 세지 않는다: 앞 판의 그 규칙 공백은 이번 판에 닫힌 것이 아니다
 const judged = R.judge(new W.World(c.objects, c.links));
 const unjudged = new Set(judged.unjudged.map((u) => u.rule));
@@ -245,8 +251,8 @@ const govOnly = (s, ids) => s && { objects: s.objects.filter((o) => !ids.has(o.i
 const histSig = (s, ids) => JSON.stringify([(s?.objects ?? []).filter((o) => ids.has(o.id)).map((o) => [o.id, o.title, o.props]), (s?.links ?? []).filter((x) => ids.has(x.from) || ids.has(x.to)).map((x) => [x.type, x.from, x.to])]);
 const [histPrev, histNext] = [histIds(prev), histIds(c)];
 const histChanged = histSig(prev, histPrev) !== histSig(c, histNext);
-// 관측값(스키마 observed: 사용량 · 재시작 수 · 사용률 · 건수 …)은 통제 변경이 아니다: 이력에 넣지 않고 아래에서 따로 센다
-const observed = (t, k) => !!S.OT[t]?.props.find((p) => p.key === k)?.observed;
+// 관측값(스키마 observed: 사용량 · 재시작 수 · 사용률 · 건수 · 일부만 읽음 …)은 통제 변경이 아니다: 이력에 넣지 않고 아래에서 따로 센다(물려받은 속성 포함)
+const observed = (t, k) => !!(S.OT[t]?.props.find((p) => p.key === k) ?? S.inheritedProps(t).find((x) => x.prop.key === k)?.prop)?.observed;
 const change = A.diffSnapshots(govOnly(prev, histPrev), govOnly(c, histNext), raw.readAt, prevGaps, judged.findings.map((f) => f.title), observed);
 const obsChanged = !!prev && A.diffSnapshots(govOnly(prev, histPrev), govOnly(c, histNext), raw.readAt, [], [], (t, k) => !observed(t, k)).changed.length > 0;
 // 화면 목록 항목(scr-)의 이름 · 속성 변경은 이력에 값을 남기지 않는다(화면 목록은 칸 줄이기 방침이 바뀔 수 있고, 지난 값이 공개 이력에 남으면 안 된다)
@@ -587,6 +593,12 @@ function screenMenus(screens) {
       nActions++;
     }
   }
+  // 원본마다 그 원본을 읽는 관리 화면: 그 원본이 만드는 종류를 보이는 화면, 그중 원본을 적게 읽는(좁은) 화면
+  Object.keys(feeds).forEach((k) => {
+    const home = sourceHome.get(k);
+    const best = menus.filter((m) => (m.sources ?? []).includes(k)).sort((a, b) => Number((b.types ?? []).includes(home)) - Number((a.types ?? []).includes(home)) || a.sources.length - b.sources.length || a.order - b.order)[0];
+    if (best) sourceMenu.set(k, best.menu);
+  });
   // 제품 관리 탭은 Aegis 가 읽는 항목 · 조작이 없어도 싣는다(왼쪽 탭이 제품 사이드바와 같게). 그런 화면은 「읽는 항목 · 조작 없음」 으로 보인다
   const out = menus.filter((m) => m.types?.length || m.actions?.length || m.tab).sort((a, b) => a.order - b.order).map(({ sources, apis, order, screens: _s, ids: _i, tab: _t, ...m }) => ({ ...m, types: m.types ?? [] }));
   const acts = out.flatMap((m) => m.actions ?? []);
@@ -595,8 +607,12 @@ function screenMenus(screens) {
   return out;
 }
 // 미연결: 이번 판에 읽지 못한 원본 · 일부러 읽지 않은 원본과, 그래서 판정하지 못한 규칙
-// 일부만 읽은 원본(수집기가 남긴 읽은 수 · 전체 수)과 그 원본이 만드는 종류
-const partial = Object.entries(raw.partial ?? {}).map(([k, v]) => ({ source: k, ...(sourceHome.get(k) ? { type: sourceHome.get(k) } : {}), kept: v.kept, total: v.total }));
+// 일부만 읽은 원본(수집기가 남긴 읽은 수 · 전체 수)과 그 이름: 그 원본이 만드는 종류, 그 원본을 읽는 관리 화면(화면 계약)
+const partial = Object.entries(raw.partial ?? {}).map(([k, v]) => {
+  const type = partialOf.madeBy.get(k)?.find((t) => S.OT[t]) ?? sourceHome.get(k);
+  const name = sourceMenu.get(k);
+  return { source: k, ...(type ? { type } : {}), ...(name ? { name } : {}), kept: v.kept, total: v.total ?? null };
+});
 // 읽지 못해 앞 판 값을 이어 쓴 원본(그 값을 읽은 시각): 실패로 남기되 판에서는 빠지지 않는다
 const carried = Object.fromEntries(Object.entries(raw.carried ?? {}).filter(([k]) => bad.some(([b]) => b === k)));
 const unread = { failed: Object.fromEntries(bad), ...(Object.keys(carried).length ? { carried } : {}), quiet, ...(absent.length ? { absent } : {}), ...(partial.length ? { partial } : {}), rules: judged.unjudged.map((u) => ({ rule: u.rule, title: u.title, objects: u.unread, ...(u.missing?.length ? { missing: u.missing } : {}) })) };

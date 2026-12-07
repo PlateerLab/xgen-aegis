@@ -114,7 +114,7 @@ interface AssetKind { key: string; label: string; rows: AssetRow[]; /** 이 종�
 
 const isOriginal = (a: Obj) => !a.props.variant || a.props.variant === 'original';
 // 요약 칩의 통제 공백 수는 줄의 통제 공백 열에 따로 보인다
-const GAP_CHIP = /^공백 \d/;
+const GAP_CHIP = /^보완 항목 \d/;
 
 function assetKinds(ont: Ontology, touch: Touch, userId: string): AssetKind[] {
   const { world: w, findings, summaries } = ont;
@@ -166,7 +166,7 @@ function assetKinds(ont: Ontology, touch: Touch, userId: string): AssetKind[] {
 
 interface UserRow { p: Obj; genies: number; assets: number; gaps: number }
 type UserSort = 'gaps' | 'assets' | 'name';
-const USER_SORTS: [UserSort, string][] = [['gaps', '통제 공백 많은 순'], ['assets', '자산 많은 순'], ['name', '이름순']];
+const USER_SORTS: [UserSort, string][] = [['gaps', '보완 항목 많은 순'], ['assets', '자산 많은 순'], ['name', '이름순']];
 const byName = (a: UserRow, b: UserRow) => KO.compare(a.p.title, b.p.title);
 const USER_ORDER: Record<UserSort, (a: UserRow, b: UserRow) => number> = {
   gaps: (a, b) => b.gaps - a.gaps || b.assets - a.assets || byName(a, b),
@@ -223,7 +223,7 @@ function Lines({ ont, rows, actor, selected, onSelect }: { ont: Ontology; rows: 
           <tr>
             <th>이름</th>
             {state ? <th className="desk-col-state">상태</th> : null}
-            <th className="num desk-col-gap">통제 공백</th>
+            <th className="num desk-col-gap">보완 항목</th>
             <th className="desk-col-act">조작</th>
           </tr>
         </thead>
@@ -424,7 +424,7 @@ function GapCard({ w, gaps, userId, selected, onSelect }: { w: World; gaps: Find
   return (
     <section className="desk-card" data-card="gaps">
       <div className="desk-card-head">
-        <h3>통제 공백 <span className="desk-n">{cnt(gaps.length)}</span></h3>
+        <h3>보완 항목 <span className="desk-n">{cnt(gaps.length)}</span></h3>
       </div>
       {gaps.length ? (
         <table className="table desk-table">
@@ -464,7 +464,7 @@ function Board({ ont, touch, user, row, selected, onSelect }: { ont: Ontology; t
     user.props.isSuperuser === true ? '슈퍼유저' : '',
     dept,
     `Geny ${cnt(row?.genies ?? 0)}개`,
-    `통제 공백 ${cnt(gaps.length)}건`,
+    `보완 항목 ${cnt(gaps.length)}건`,
   ].filter(Boolean);
   return (
     <div className="desk-scroll" data-desk="board">
@@ -554,7 +554,7 @@ export function DeskPage({ ont, view, onView, user, onUser, selected, onSelect, 
                 {listed.length ? listed.map((r) => (
                   <button key={r.p.id} ref={user === r.p.id ? active : undefined} className={`ex-item ${user === r.p.id ? 'on' : ''}`} data-user={r.p.id} onClick={() => onUser(r.p.id)}>
                     <span className="ex-item-title"><span className="desk-ellipsis">{r.p.title}</span>{r.p.props.isSuperuser === true ? <span className="desk-tag">슈퍼유저</span> : null}</span>
-                    <span className="ex-item-meta">{sort === 'assets' ? `자산 ${cnt(r.assets)}` : `Geny ${cnt(r.genies)}`} · 통제 공백 {cnt(r.gaps)}</span>
+                    <span className="ex-item-meta">{sort === 'assets' ? `자산 ${cnt(r.assets)}` : `Geny ${cnt(r.genies)}`} · 보완 항목 {cnt(r.gaps)}</span>
                   </button>
                 )) : <div className="muted sm desk-empty">{EMPTY}</div>}
               </div>

@@ -1,4 +1,4 @@
-import { usageState } from '../model/schema';
+import { partialLabel, usageState } from '../model/schema';
 import { KIND_LABEL, SEVERITY_LABEL, type Category } from '../model/rules';
 import { coverage } from '../model/tokenJudge';
 import { useMemo } from 'react';
@@ -9,9 +9,9 @@ import { allStrict, buildOntology, levelName, type Applied, type Ontology } from
 const whyUnjudged = (u: { unread: string[]; missing?: string[] }) => {
   const miss = u.missing ?? [];
   const absent = miss.filter((x) => !x.startsWith('partial:')).map((x) => x.replace(/^[a-z]+:/, ''));
-  const partial = miss.filter((x) => x.startsWith('partial:')).map((x) => x.slice('partial:'.length));
-  if (!u.unread.length && (absent.length || partial.length)) return [absent.length ? `이 설치에 없는 ${absent.join(', ')}` : '', partial.length ? `다 읽지 못한 원본: ${partial.join(', ')}` : ''].filter(Boolean).join(' · ');
-  return '원본을 읽지 못했거나 제품 판 확인 안 됨';
+  const partial = miss.filter((x) => x.startsWith('partial:')).map((x) => partialLabel(x.slice('partial:'.length)));
+  if (!u.unread.length && (absent.length || partial.length)) return [absent.length ? `이 설치에 없는 ${absent.join(', ')}` : '', partial.length ? `일부 수집 원본: ${partial.join(', ')}` : ''].filter(Boolean).join(' · ');
+  return '수집 실패 원본이 있거나 제품 판 확인 안 됨';
 };
 
 interface Props {
@@ -73,7 +73,7 @@ export function Overview({ ont, onGo, onSelect }: Props) {
           <div className="tile-sub">행위 없음 {acts.filter((a) => a.props.exists === false).length}</div>
         </div>
         <button className="tile tile-btn" onClick={() => onGo('map', 'all')}>
-          <div className="tile-label">통제 공백</div>
+          <div className="tile-label">보완 항목</div>
           <div className="tile-value bad">{findings.length}</div>
           <div className="tile-sub">설정 {kinds.setting} · 제품 {kinds.product} · 운영 {kinds.ops}{unjudged.length ? ` · 판정 못 함 ${unjudged.length}` : ''}</div>
         </button>
@@ -104,11 +104,11 @@ export function Overview({ ont, onGo, onSelect }: Props) {
 
         <section className="card">
           <div className="card-head">
-            <h3>주요 통제 공백</h3>
+            <h3>주요 보완 항목</h3>
             <button className="btn-text" onClick={() => onGo('map', 'all')}>온톨로지 맵에서 보기</button>
           </div>
           <table className="table ov-findings">
-            <thead><tr><th>심각도</th><th>통제 공백</th><th>조치 구분</th></tr></thead>
+            <thead><tr><th>심각도</th><th>보완 항목</th><th>조치 구분</th></tr></thead>
             <tbody>
               {findings.slice(0, 10).map((f) => (
                 <tr key={f.id} className="clickable" onClick={() => { onSelect(f.affected[0] ?? f.anchor ?? ''); onGo('map'); }}>
@@ -130,12 +130,12 @@ export function Overview({ ont, onGo, onSelect }: Props) {
 
       <section className="card">
         <div className="card-head">
-          <h3>통제 수준별 통제 공백</h3>
+          <h3>통제 수준별 보완 항목</h3>
           <button className="btn-text" onClick={() => onGo('setup')}>체계 수립</button>
         </div>
         <table className="table">
           <thead>
-            <tr><th>통제 수준</th><th>통제 공백</th><th>위험 높음</th><th>설정으로 해결</th><th>제품 보강</th><th>운영 조치</th></tr>
+            <tr><th>통제 수준</th><th>보완 항목</th><th>위험 높음</th><th>설정으로 해결</th><th>제품 보강</th><th>운영 조치</th></tr>
           </thead>
           <tbody>
             {levels.map((b) => (

@@ -12,7 +12,7 @@
 .inf-sev.low { color: var(--gray-500); font-weight: 500; }
 .btn-text.inf-link { font-weight: 500; }
 
-/* 인프라 통제 공백: 머리를 눌러 정렬 */
+/* 인프라 보완 항목: 머리를 눌러 정렬 */
 .inf-sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; display: inline-flex; align-items: center; gap: 4px; }
 .inf-sort:hover, .inf-sort.on { color: var(--gray-800); }
 .inf-sort-mark { font-size: 11px; }

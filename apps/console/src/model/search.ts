@@ -1,7 +1,7 @@
 // 온톨로지 검색: 이름으로 항목을 찾고, 「X 를 쓰는 에이전트 중 위험도 평가가 없는 에이전트는?」 같은 관리 질문에 규칙으로 답한다.
 // LLM 을 쓰지 않는다. 질문을 이름 · 타입 · 조건 · 집계 · 부정 말로 나눈 뒤 앞에서부터 집합을 만들고 좁히며, 답마다 근거 항목을 붙인다.
 
-import { LINK_TYPES, LT, OBJECT_TYPES, OT, TYPE_ALIASES, fmtMB, fmtTokens, fmtValue, usageState, type UsageState } from './schema';
+import { GROUPS, LINK_TYPES, LT, OBJECT_TYPES, OT, fmtMB, fmtTokens, fmtValue, usageState, type UsageState } from './schema';
 import type { Finding } from './rules';
 import { summarize } from './describe';
 import { agentsFor, itemGaps, resourcesOf } from './lineage';
@@ -71,14 +71,13 @@ const qj = (name: string, withB: string, withoutB: string) => quote(name) + (bat
 
 // ── 타입 말 ──
 
-/** 타입을 가리키는 말: 스키마의 이름과 별칭(schema TYPE_ALIASES). */
-const WORDS = TYPE_ALIASES;
 /** 소유 관계로 읽는 사용자 말(「X 의 소유자」). */
 const OWNER_WORDS = ['소유자', '주인', '만든사람'];
 
 const ALL_TYPE_WORDS: { word: string; type: string; owner?: boolean }[] = (() => {
   const out: { word: string; type: string; owner?: boolean }[] = [];
-  OBJECT_TYPES.forEach((t) => [norm(t.label), ...(WORDS[t.id] ?? [])].forEach((word) => { if (word.length >= 2 && !out.some((x) => x.word === word && x.type === t.id)) out.push({ word, type: t.id }); }));
+  // 타입을 가리키는 말은 스키마의 이름과 id 뿐이다(손으로 만든 별칭 표를 두지 않는다. 그 밖의 말로 찾을 종류는 대화 모델이 스키마의 이름 · 설명을 보고 정한다)
+  OBJECT_TYPES.forEach((t) => [norm(t.label), t.id.toLowerCase()].forEach((word) => { if (word.length >= 2 && !out.some((x) => x.word === word && x.type === t.id)) out.push({ word, type: t.id }); }));
   OWNER_WORDS.forEach((word) => out.push({ word, type: 'Person', owner: true }));
   return out.sort((a, b) => b.word.length - a.word.length);
 })();
@@ -87,6 +86,11 @@ const ALL_TYPE_WORDS: { word: string; type: string; owner?: boolean }[] = (() =>
 const SHARED_TYPE_WORDS = new Set(ALL_TYPE_WORDS.filter((x) => ALL_TYPE_WORDS.filter((y) => y.word === x.word).length > 1).map((x) => x.word));
 const TYPE_TABLE = ALL_TYPE_WORDS.filter((x) => !SHARED_TYPE_WORDS.has(x.word));
 const TYPE_WORDS = new Set(ALL_TYPE_WORDS.map((x) => x.word));
+/** 여러 낱말 종류 이름의 한 낱말(「플랫폼 서비스」의 「서비스」, 「MCP 서버」의 「mcp」). 이 말만으로는 어느 종류인지 정하지 못한다 */
+const TYPE_PARTS = new Set(OBJECT_TYPES.flatMap((t) => t.label.toLowerCase().split(/[\s·]+/)).filter((x) => x.length >= 2 && !TYPE_WORDS.has(x)));
+/** 종류를 가리키는 말이지만 화면 규칙이 어느 종류인지 정하지 못하는 말: 종류 이름의 한 낱말과, 설치가 더한 종류(화면 목록 종류)의 이름.
+ *  이 말은 항목 이름(이름 일부)으로 읽지 않는다. 읽지 못한 말로 남겨 대화 모델이 종류 이름 · 설명을 보고 정한다 */
+const typeish = (word: string) => TYPE_PARTS.has(word) || (!TYPE_WORDS.has(word) && OBJECT_TYPES.some((t) => norm(t.label) === word));
 
 // ── 문맥: World 마다 한 번 만드는 색인 ──
 
@@ -119,8 +123,9 @@ function namesOf(w: World): NameEntry[] {
   const add = (raw: unknown, o: Obj, prio: number) => {
     if (typeof raw !== 'string') return;
     const key = norm(raw);
-    // 타입 말과 같은 이름(자원 종류 「샌드박스」, 깊이 「사용자」, 서버 「서버」)은 타입으로 읽는다
-    if (key.length < 2 || TYPE_WORDS.has(key) || /^[0-9]+$/.test(key)) return;
+    // 타입 말과 같은 이름(자원 종류 「샌드박스」, 깊이 「사용자」, 서버 「서버」)은 타입으로 읽는다.
+    // 종류 이름의 한 낱말과 같은 이름(자원 종류 「MCP」, 도구 묶음 키 「mcp」)은 어느 종류를 말하는지 정하지 못해 이름으로 읽지 않는다
+    if (key.length < 2 || TYPE_WORDS.has(key) || typeish(key) || /^[0-9]+$/.test(key)) return;
     const cur = map.get(key);
     if (!cur || prio > cur.prio) map.set(key, { key, objs: [o], prio });
     else if (prio === cur.prio && !cur.objs.includes(o)) cur.objs.push(o);
@@ -274,6 +279,8 @@ interface Filter {
   on: Record<string, Test>;
   /** 표에 없는 종류에는 이 말이 이름에 든 속성으로 판정한다(예/아니요 속성 · 그 말이 든 선택지 · 그 말이 이름에 든 「없음」 있는 선택 속성). neg 는 반대 */
   stems?: string[];
+  /** 이름표 대신 속성 키로 찾는 예/아니요 속성(이름표가 바뀌어도 그대로 읽는다). stems 보다 먼저 본다 */
+  keys?: string[];
   neg?: boolean;
 }
 
@@ -367,11 +374,11 @@ const FILTERS: Filter[] = [
   },
   // 통제 공백: 규칙 판정 결과
   {
-    id: 'gapsHigh', re: /(통제)?공백(이|가)?(높음|높은|심각한)|높음(인)?(통제)?공백(이|가)?(있는)?/,
-    phrase: () => '높음 통제 공백이 있는', on: { Agent: (c, o) => gapsOf(c, o.id).some((f) => f.severity === 'high'), '*': (c, o) => gapsOf(c, o.id).some((f) => f.severity === 'high') },
+    id: 'gapsHigh', re: /(?:(통제)?공백|보완(?:항목)?)(이|가)?(높음|높은|심각한)|높음(인)?(?:(통제)?공백|보완(?:항목)?)(이|가)?(있는)?/,
+    phrase: () => '높음 보완 항목이 있는', on: { Agent: (c, o) => gapsOf(c, o.id).some((f) => f.severity === 'high'), '*': (c, o) => gapsOf(c, o.id).some((f) => f.severity === 'high') },
   },
-  { id: 'gapsNone', re: /(통제)?공백(이|가)?(없는|없음)/, phrase: () => '통제 공백이 없는', on: { Agent: (c, o) => gapsOf(c, o.id).length === 0, '*': (c, o) => gapsOf(c, o.id).length === 0 } },
-  { id: 'gapsAny', re: /(통제)?공백(이|가)?(있는|걸린|발생한|남은)/, phrase: () => '통제 공백이 있는', on: { Agent: (c, o) => gapsOf(c, o.id).length > 0, '*': (c, o) => gapsOf(c, o.id).length > 0 } },
+  { id: 'gapsNone', re: /(?:(통제)?공백|보완(?:항목)?)(이|가)?(없는|없음)/, phrase: () => '보완 항목이 없는', on: { Agent: (c, o) => gapsOf(c, o.id).length === 0, '*': (c, o) => gapsOf(c, o.id).length === 0 } },
+  { id: 'gapsAny', re: /(?:(통제)?공백|보완(?:항목)?)(이|가)?(있는|걸린|발생한|남은)/, phrase: () => '보완 항목이 있는', on: { Agent: (c, o) => gapsOf(c, o.id).length > 0, '*': (c, o) => gapsOf(c, o.id).length > 0 } },
   // 토큰 한도 밖 · 경고만: 사용자는 한도 판정(tokenJudge)으로 계산, 정책은 스키마 선택지(stems)
   {
     id: 'tokenUncovered', re: /토큰(사용량)?한도(정책)?(이|가|의|에)?(밖인|밖의|밖|바깥|없는|없음|미적용|적용안된|적용되지않은)|한도정책(이)?(밖인|밖의|밖|없는)/,
@@ -404,10 +411,10 @@ const FILTERS: Filter[] = [
     phrase: () => '네트워크 정책이 있는', on: protectedOn((c, o) => hits(c.w.in(o.id, 'protects').map((x) => x.id))),
   },
   { id: 'plainSecret', re: /평문비밀값|비밀값(이|가)?평문|평문(으로)?(저장된|들어있는|든)?(비밀값|비밀번호)/, phrase: () => '평문 비밀값이 있는', on: plainOn },
-  // 속성 이름 없이 쓴 꼴(「결재 안 하는」 · 「제품에 없는」 · 「비활성」 · 「일반 사용자」): 그 종류의 스키마 속성으로 판정(stems).
-  // 「결재 필수가 아닌」 · 「제품에 있음」 · 「슈퍼유저」 처럼 속성 이름이 든 꼴은 PROP_FILTERS 가 읽는다
+  // 속성 이름 없이 쓴 꼴(「결재 안 하는」 · 「제품에 없는」 · 「비활성」 · 「일반 사용자」): 그 종류의 스키마 속성으로 판정(stems, 속성 키를 아는 조건은 keys).
+  // 「결재 필수가 아닌」 · 「제품 지원」 · 「슈퍼유저」 처럼 속성 이름이 든 꼴은 PROP_FILTERS 가 읽는다
   { id: 'notRequired', re: /결재(를)?(안하는|하지않는|안받는|받지않는)/, phrase: () => '결재 필수가 아닌', on: {}, stems: ['결재 필수'], neg: true },
-  { id: 'notInProduct', re: /제품에(없는|없음)|기능(이)?없는/, phrase: () => '제품에 없는', on: {}, stems: ['제품에'], neg: true },
+  { id: 'notInProduct', re: /제품에(없는|없음)|기능(이)?없는/, phrase: () => '제품에 없는', on: {}, keys: ['exists'], neg: true },
   { id: 'inactive', re: /비활성(인|화된|된|상태인)?/, phrase: () => '비활성', on: {}, stems: ['활성', '사용 중', '사용'], neg: true },
   { id: 'active', re: /(?<!비)활성(인|화된|된|상태인)?/, phrase: () => '활성', on: {}, stems: ['활성', '사용 중', '사용'] },
   { id: 'notSuper', re: /일반사용자/, phrase: () => '슈퍼유저가 아닌', on: {}, stems: ['슈퍼유저'], neg: true },
@@ -440,10 +447,13 @@ const agentNeighbors = (c: Ctx, o: Obj) => new Set((c.adj.get(o.id) ?? []).filte
 
 // 그래프로 세는 지표와 두 속성 중 있는 값을 읽는 지표. 속성 하나를 읽는 지표(토큰 · 실행 · 실패 · 재시작 …)는 아래 propMetric 이 스키마에서 고른다
 const USAGE_KEYS = ['usedMB', 'sizeMB'];
+// 그룹에 이어진 항목 수 지표의 이름은 그 그룹 이름(GROUPS)이다. 질문에서는 그룹 이름과 예전 이름을 띄어쓰기 · 가운뎃점이 있든 없든 받는다
+const ASSET_GROUP = GROUPS.find((g) => g.id === 'asset')!;
+const groupWord = (g: typeof ASSET_GROUP) => `(?:${[g.label, ...(g.former ?? [])].map((x) => x.toLowerCase().split(/[\s·]+/).filter(Boolean).map(escRe).join('[·・]?')).join('|')})`;
 const METRICS: Metric[] = [
-  { id: 'gaps', word: '(?:통제)?공백', label: () => '통제 공백', value: (c, o) => gapsOf(c, o.id).length, fmt: count, unit: '건' },
+  { id: 'gaps', word: '(?:(?:통제)?공백|보완(?:항목)?)', label: () => '보완 항목', value: (c, o) => gapsOf(c, o.id).length, fmt: count, unit: '건' },
   {
-    id: 'assets', word: '자산', label: () => '연결 자산',
+    id: 'assets', word: groupWord(ASSET_GROUP), label: () => ASSET_GROUP.label,
     value: (c, o) => new Set((c.adj.get(o.id) ?? []).filter((x) => OT[c.w.get(x.other)?.type ?? '']?.group === 'asset').map((x) => x.other)).size, fmt: count, unit: '개',
   },
   { id: 'usage', word: '(?:디스크)?(?:사용량|용량)', label: () => '사용량', value: (_c, o) => USAGE_KEYS.map((k) => num(o.props[k])).find((v) => v !== null) ?? null, fmt: (n) => fmtMB(n), unit: '' },
@@ -583,7 +593,7 @@ const metricOf = (text: string): Metric | null => {
   const parts = text.match(new RegExp(PROP_METRIC_WORDS.map(escRe).join('|'), 'g')) ?? [];
   return parts.length ? propMetric([text, ...parts]) : null;
 };
-/** 지표 말이 없는 「가장 많이 쓰는」: 주체 · 에이전트는 토큰, 용량이 있는 자원은 사용량, 그 밖은 그것을 쓰는 에이전트 수. */
+/** 지표 말이 없는 「가장 많이 쓰는」: 사용자 · 조직 그룹과 에이전트는 토큰, 용량이 있는 자원은 사용량, 그 밖은 그것을 쓰는 에이전트 수. */
 const defaultMetric = (type: string): Metric => {
   const g = OT[type]?.group;
   if ((g === 'subject' || g === 'agent') && propKey(type, ['토큰'])) return propMetric(['토큰']);
@@ -613,13 +623,23 @@ function tokenize(c: Ctx, q: string): Tok[] {
   // 「결재 필수로 바꿔줘」처럼 조건 말 바로 뒤에 「(으)로 바꾸다 · 켜다 …」가 오면 그 말은 바꿀 값이다: 그 자리를 조건으로 읽지 않고 비워 둔다
   const goal = (end: number) => GOAL_TAIL.exec(q.slice(end))?.[0].length ?? 0;
 
+  // 종류 말이 놓인 자리(단어 경계는 4단계와 같다): 이름이 더 긴 종류 말 안에 들면(「MCP 서버」 안의 「mcp」) 이름으로 읽지 않는다
+  const typeSpans: [number, number][] = [];
+  ALL_TYPE_WORDS.forEach(({ word }) => {
+    for (let at = q.indexOf(word); at >= 0; at = q.indexOf(word, at + 1)) {
+      const end = at + word.length;
+      if (!((alnum(word[0]) && alnum(q[at - 1])) || (alnum(word[word.length - 1]) && alnum(q[end])))) typeSpans.push([at, end]);
+    }
+  });
+  const inTypeWord = (at: number, end: number) => typeSpans.some(([a, b]) => a <= at && end <= b && b - a > end - at);
+
   // 1. 이름(긴 이름부터). 두 글자 이름은 질문 전체와 같을 때만, 영문 · 숫자 끝은 단어 경계에서만 읽는다
   c.names.forEach((e) => {
     if (e.key.length < 3 && e.key !== q) return;
     for (let at = q.indexOf(e.key); at >= 0; at = q.indexOf(e.key, at + 1)) {
       const end = at + e.key.length;
       if ((alnum(e.key[0]) && alnum(q[at - 1])) || (alnum(e.key[e.key.length - 1]) && alnum(q[end]))) continue;
-      if (!free(at, end)) continue;
+      if (!free(at, end) || inTypeWord(at, end)) continue;
       take(at, end);
       // 같은 이름 · 별칭의 항목이 여럿이면(모델 id 가 같은 두 모델 등) 문장에는 물은 이름 그대로 쓴다
       toks.push({ k: 'seed', at, end, objs: e.objs, name: e.objs.length > 1 ? e.key : e.objs[0].title });
@@ -691,7 +711,7 @@ function tokenize(c: Ctx, q: string): Tok[] {
   const nounEnd = (end: number) => !q[end] || !/[가-힣]/.test(q[end]) || '은는이가을를의에도만와과로'.includes(q[end]) || TYPE_TABLE.some(({ word }) => q.startsWith(word, end)) || [...STOP].some((x) => x.length >= 1 && q.startsWith(x, end));
   VERBS.forEach(([re, rel]) => scan(re, (m, at, end) => (m[2] === '사용' && !nounEnd(end) ? null
     : { k: 'verb', at, end, rel, word: m[2] ?? m[0], subj: m[1] === '이' || m[1] === '가' || m[1] === '에서' ? true : m[1] === '을' || m[1] === '를' ? false : null })));
-  scan(/(통제)?공백/, (_m, at, end) => ({ k: 'gaps', at, end }));
+  scan(/(?:통제)?공백|보완(?:항목)?/, (_m, at, end) => ({ k: 'gaps', at, end }));
   // 항목의 지금 상태 · 값을 묻는 말(「지금 어떤 상태야」 · 「값이 뭐야」 · 「어떻게 돼 있어」)
   scan(/(지금|현재)?(어떤|무슨)?(상태|값)(이|은|는|가)?(뭐야|무엇인가요|뭔가요|뭐예요|이야|야|인가요|인가|이에요|예요|이지|일까)?|어떻게(설정)?(돼|되어|되나|되어있어|돼있어)/, (_m, at, end) => ({ k: 'state', at, end }));
   scan(/의/, (_m, at, end) => (at > 0 && used[at - 1] ? { k: 'verb', at, end, rel: 'of', word: '의', subj: null } : null));
@@ -709,7 +729,8 @@ function tokenize(c: Ctx, q: string): Tok[] {
     const raw = q.slice(i, j);
     const word = raw.replace(PARTICLE_HEAD, '').replace(PARTICLE_TAIL, '');
     const at = i + raw.indexOf(word);
-    const found = word.length >= 3 && !STOP.has(word) && /[a-z0-9가-힣]/.test(word) ? partialName(c, word) : [];
+    // 종류 이름의 한 낱말 · 설치가 더한 종류의 이름(「서비스」 · 「데이터베이스」)은 이름 일부로 찾지 않는다(아래 읽지 못한 말로)
+    const found = word.length >= 3 && !STOP.has(word) && !typeish(word) && /[a-z0-9가-힣]/.test(word) ? partialName(c, word) : [];
     if (found.length) toks.push({ k: 'seed', at, end: at + word.length, objs: found, name: word });
     // 이름도 종류도 조건도 아닌 말이 남으면 질문을 다 읽지 못한 것이다(「적재 안 된」 · 「바꾸는」)
     // 해 달라는 말(「고쳐줘」 · 「꺼 주세요」)은 대화 모델이 받는 요청이라 읽지 못한 말로 치지 않는다(계산한 부분은 그대로 정확하다)
@@ -782,7 +803,7 @@ function filterTest(f: Filter, type: string, m?: RegExpExecArray): Test | null {
 
 /** 손 조건 표에 없는 종류: 조건 말이 이름에 든 그 종류의 속성으로 판정한다. 예/아니요 속성 → 그 값, 그 말이 든 선택지 → 그 선택지,
  * 이름에 그 말이 든 선택 속성에 「없음」 선택지가 있으면 → 없음이 아닌 값. 맞는 속성이 없으면 null(조건을 뺐다고 답에 적는다) */
-function stemTest(f: Pick<Filter, 'stems' | 'neg'>, type: string, m?: RegExpExecArray): Test | null {
+function stemTest(f: Pick<Filter, 'stems' | 'keys' | 'neg'>, type: string, m?: RegExpExecArray): Test | null {
   const props = OT[type]?.props ?? [];
   // 부정 말 자체가 그 종류의 선택지 이름이면(사용자 상태 「비활성」) 반대 값이 아니라 그 선택지로 읽는다
   if (f.neg && m?.[0]) {
@@ -793,6 +814,8 @@ function stemTest(f: Pick<Filter, 'stems' | 'neg'>, type: string, m?: RegExpExec
   }
   // 낱말로 맞춘다(「사용」은 「사용 중」 · 「사용」이지 「사용자」가 아니다)
   const has = (label: string, st: string) => bare(label) === bare(st) || label.split(/[\s·]+/).includes(st);
+  const byKey = props.find((p) => p.type === 'bool' && f.keys?.includes(p.key));
+  if (byKey) return (_c, o) => typeof o.props[byKey.key] === 'boolean' && (o.props[byKey.key] === true) !== !!f.neg;
   for (const st of f.stems ?? []) {
     const b = props.find((p) => p.type === 'bool' && has(p.label, st));
     // 값을 모르는 항목(-)은 어느 쪽에도 넣지 않는다
@@ -845,6 +868,8 @@ export function ask(w: World, findings: Finding[], text: string): Answer | null 
   // 질문을 다 읽지 못했는가(남은 말 · 대상 없는 관계 말): 그러면 확정 계산으로 내세우지 않는다
   let partial = false;
   const unread: string[] = [];
+  // 질문이 말하지 않은 종류를 조건 이름으로 골랐는가
+  let guessed = false;
 
   /** 명사 하나: 앞 집합에서 관계로 잇고(없으면 그 타입 전부), 앞에 쌓인 조건으로 좁힌다. */
   const noun = (type: string, owner = false) => {
@@ -914,7 +939,11 @@ export function ask(w: World, findings: Finding[], text: string): Answer | null 
     if (needBase && base) return base.type;
     if (cur?.seed && pend.verb && (pend.verb.rel === 'ran' || pend.verb.rel === 'owns')) return cur.type === 'Person' ? 'Agent' : 'Person';
     if (cur?.seed && (pend.verb || pend.neg !== 'none')) return cur.type === 'Agent' ? null : 'Agent';
-    if (!cur && pend.filters.length) return Object.keys(pend.filters[0].f.on).find((t) => t !== '*') ?? stemType(pend.filters[0].f) ?? 'Agent';
+    if (!cur && pend.filters.length) {
+      // 종류도 이름도 없이 선택지 · 속성 이름만 말한 질문(「결재요청 목록」)은 그 이름이 든 첫 종류로 세되 확정 계산으로 내세우지 않는다(어느 종류를 묻는지는 대화 모델이 정한다)
+      if (PROP_FILTERS.includes(pend.filters[0].f)) guessed = true;
+      return Object.keys(pend.filters[0].f.on).find((t) => t !== '*') ?? stemType(pend.filters[0].f) ?? 'Agent';
+    }
     if (!cur && (pend.gaps || pend.neg !== 'none')) return 'Agent';
     return null;
   };
@@ -988,7 +1017,8 @@ export function ask(w: World, findings: Finding[], text: string): Answer | null 
   if (askState && fin.seed && fin.seed.objs.length === 1 && !pend.filters.length && !aggs.length) return stateOf(c, fin.seed.objs[0]);
   const out = compose(c, fin, needBase ? null : base, askGaps);
   // 다 읽지 못한 질문: 읽은 것만으로 센 답임을 적고 일반 답으로(대화 모델이 앞선다)
-  return partial ? { ...out, text: `${out.text} 질문의 ${quote([...new Set(unread)].join(' · '))}${batchim(unread[unread.length - 1] ?? '') ? '은' : '는'} 읽지 못해 빼고 셌습니다.`, generic: true } : out;
+  if (partial) return { ...out, text: `${out.text} 질문의 ${quote([...new Set(unread)].join(' · '))}${batchim(unread[unread.length - 1] ?? '') ? '은' : '는'} 읽지 못해 빼고 셌습니다.`, generic: true };
+  return guessed ? { ...out, generic: true } : out;
 }
 
 /** 항목 하나의 지금 상태: 카드 요약(설정 값 · 켜짐/꺼짐 · 적용 자리 …)과 주요 속성 */
@@ -1010,7 +1040,7 @@ function compose(c: Ctx, p: Part, base: Part | null, askGaps: boolean): Answer {
     const fs = [...new Map(p.ids.flatMap((id) => gapsOf(c, id)).map((f) => [f.id, f])).values()];
     const who = p.seed ? quote(srcName(p)) : p.desc;
     return {
-      text: fs.length ? `${who}의 통제 공백은 ${count(fs.length)}건입니다.` : `${who}의 통제 공백은 없습니다.`,
+      text: fs.length ? `${who}의 보완 항목은 ${count(fs.length)}건입니다.` : `${who}의 보완 항목은 없습니다.`,
       rows: [],
       nodes: [...new Set([...p.ids, ...fs.flatMap((f) => (f.anchor ? [f.anchor] : []))])],
       findings: fs,
@@ -1128,7 +1158,7 @@ function factsOf(c: Ctx, o: Obj, metric: { label: string; text: string; id: stri
   const gaps = metric?.id === 'gaps' ? 0 : gapsOf(c, o.id).length;
   const facts: Fact[] = [...new Set(main)].slice(0, gaps ? 2 : 3).map((text) => ({ text }));
   if (metric && (metric.id === 'gaps' || metric.label.includes('실패')) && facts[0]) facts[0].bad = true;
-  if (gaps) facts.push({ text: `통제 공백 ${count(gaps)}` });
+  if (gaps) facts.push({ text: `보완 항목 ${count(gaps)}` });
   return facts;
 }
 
@@ -1159,7 +1189,7 @@ export function examples(w: World): string[] {
   }
   if (w.ofType('LlmModel').some((m) => m.props.network === 'external')) out.push('외부 모델을 쓰는 에이전트 중 배포된 에이전트');
   if (w.ofType('Agent').some((a) => num(a.props.tokens90d) !== null)) out.push('토큰을 가장 많이 쓰는 에이전트 5개');
-  out.push('통제 공백이 가장 많은 에이전트');
+  out.push('보완 항목이 가장 많은 에이전트');
   if (w.ofType('TokenDepth').length) out.push('토큰 한도 정책 밖 사용자');
   if (w.ofType('Workload').length) out.push('네트워크 정책 없는 워크로드');
   if (w.ofType('Gpu').length) out.push('GPU를 쓰는 워크로드');

@@ -49,7 +49,7 @@ export const KO: Words = {
   notFound: '질문에서 그래프의 항목 · 종류 · 화면 이름을 찾지 못했습니다.',
   count: (what, n) => `${what} ${n}개입니다.`,
   linked: (name, parts) => `${name}에 이어진 것은 ${parts}입니다.`,
-  gaps: (n) => `걸린 통제 공백 ${n}개.`,
+  gaps: (n) => `걸린 보완 항목은 ${n}건입니다.`,
   opened: (menu) => `「${menu}」 화면을 열었습니다.`,
   gapNamed: (title, n) => `「${title}」에 걸린 항목은 ${n}개입니다.`,
 };

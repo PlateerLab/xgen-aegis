@@ -31,7 +31,7 @@ export interface Plan {
   opens: string[];
 }
 
-/** 데이터에 실어 보내는 꼴(주기 작업이 찾은 계획): 걸음은 대상 · 조작 · 값만, 이름 · 요약은 화면이 다시 돌려 채운다 */
+/** 데이터에 실어 보내는 꼴(주기 작업이 찾은 계획): 단계는 대상 · 조작 · 값만, 이름 · 요약은 화면이 다시 돌려 채운다 */
 export interface ShippedPlan {
   steps: { target: string; op: string; values: Values }[];
   subjectSide?: boolean;
@@ -104,9 +104,9 @@ function planIn(w0: World, f: Finding, budget: number, depth: number): { plan: P
   if (!rule) return null;
   let spent = 0;
   let seq = 0;
-  // 걸음마다 돌려 본 변경(계획 전체를 다시 적용해 새로 생기는 공백을 볼 때)
+  // 단계마다 돌려 본 변경(계획 전체를 다시 적용해 새로 생기는 공백을 볼 때)
   const made = new Map<PlanStep, Op[]>();
-  const note = `통제 공백 조치: ${f.title}`.slice(0, 60);
+  const note = `보완 항목 조치: ${f.title}`.slice(0, 60);
   const sizeOf = (w: World): number => {
     const g = rule.run(w).find((x) => x.id === f.id);
     return g ? Math.max(1, g.affected.length) : 0;
@@ -248,7 +248,7 @@ function planIn(w0: World, f: Finding, budget: number, depth: number): { plan: P
     return null;
   };
   const finish = (first: PlanStep[], subjectSide: boolean): { plan: Plan; ops: Op[] } => {
-    // 계획대로 한 그래프를 전체 판정해 새로 생기는 공백을 본다. 새 공백이 통제 쪽 조치로 닫히면 그 걸음을 이어 붙이고(한 번), 남는 것은 함께 알린다
+    // 계획대로 한 그래프를 전체 판정해 새로 생기는 공백을 본다. 새 공백이 통제 쪽 조치로 닫히면 그 단계를 이어 붙이고(한 번), 남는 것은 함께 알린다
     const steps = [...first];
     const ops = first.flatMap((s) => made.get(s) ?? []);
     const at = (xs: Op[]) => { const a = applyOps(w0.objects, w0.links, xs); return new World(a.objects, a.links); };
@@ -280,7 +280,7 @@ function planIn(w0: World, f: Finding, budget: number, depth: number): { plan: P
   return null;
 }
 
-/** 실어 온 계획(걸음의 대상 · 조작 · 값)을 지금 그래프에 다시 돌려 본다. 걸음이 다 서고 공백이 닫히면 이름 · 요약을 채운 계획, 아니면 null.
+/** 실어 온 계획(단계의 대상 · 조작 · 값)을 지금 그래프에 다시 돌려 본다. 단계가 다 서고 공백이 닫히면 이름 · 요약을 채운 계획, 아니면 null.
  *  주기 작업이 미리 찾은 계획을 화면이 쓰기 전에(로컬 변경 · 다른 판이면 맞지 않을 수 있다) */
 export function replayPlan(w0: World, f: Finding, shipped: ShippedPlan): Plan | null {
   const rule = RULE.get(f.rule);

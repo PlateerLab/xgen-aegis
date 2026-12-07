@@ -140,16 +140,16 @@ function SummaryTab({ ont, s, selected, onPick }: { ont: Ontology; s: Summary; s
         <Tile label="자원" pre="한도 초과" value={s.metered ? s.states.over : null} unit="개" tone={s.states.over ? 'bad' : undefined} sub={`임박 ${cnt(s.states.near)}`} />
         <Tile label="토큰 한도 정책" pre="활성" value={s.hasToken ? s.activePolicies : null} unit="개" sub={`한도 밖 사용자 ${cnt(s.uncovered)}`} />
         <Tile label="모델" pre="사용 중" value={s.models} unit="개" sub={`외부 ${cnt(s.external)}`} />
-        <Tile label="통제 공백" value={s.gaps} unit="건" tone={s.gaps ? 'bad' : undefined} sub="" />
+        <Tile label="보완 항목" value={s.gaps} unit="건" tone={s.gaps ? 'bad' : undefined} sub="" />
       </div>
       <section className="card">
         <div className="card-head">
-          <h3>주요 통제 공백</h3>
+          <h3>주요 보완 항목</h3>
         </div>
         {shown.length === 0 ? <div className="muted res-empty">해당 항목이 없습니다.</div> : (
           <div className="res-table-wrap">
             <table className="table res-table" data-res="gaps">
-              <thead><tr><th>심각도</th><th>통제 공백</th><th>영역</th><th>조치 구분</th></tr></thead>
+              <thead><tr><th>심각도</th><th>보완 항목</th><th>영역</th><th>조치 구분</th></tr></thead>
               <tbody>
                 {shown.map(({ f, b }) => {
                   const target = [f.anchor, ...f.affected].find((id): id is string => !!id && w.has(id));
@@ -264,7 +264,7 @@ function TokenCard({ ont, gaps, selected, onPick, onMade }: { ont: Ontology; gap
       {depths.length === 0 ? <div className="muted res-empty">해당 항목이 없습니다.</div> : (
         <div className="res-table-wrap">
           <table className="table res-table" data-res="depths">
-            <thead><tr><th>뎁스</th><th>측정 기준</th><th className="res-num">판정 순서</th><th className="res-num">정책</th><th className="res-num">활성</th><th className="res-num">적용 사용자</th><th className="res-num">통제 공백</th><th className="res-ops" /></tr></thead>
+            <thead><tr><th>뎁스</th><th>측정 기준</th><th className="res-num">판정 순서</th><th className="res-num">정책</th><th className="res-num">활성</th><th className="res-num">적용 사용자</th><th className="res-num">보완 항목</th><th className="res-ops" /></tr></thead>
             <tbody>
               {depths.flatMap((d, i) => {
                 const on = open.has(d.o.id);
@@ -314,7 +314,7 @@ function TokenCard({ ont, gaps, selected, onPick, onMade }: { ont: Ontology; gap
                           <Fact label="제품에 없는 통제" text={d.o.props.missing} />
                           {d.gaps.length > 0 && (
                             <div className="res-fact">
-                              <dt>통제 공백</dt>
+                              <dt>보완 항목</dt>
                               <dd className="res-links">
                                 {d.gaps.slice(0, 3).map((f) => <button key={f.id} className="link-btn" onClick={() => onPick(f.anchor ?? d.o.id)}>{f.title}</button>)}
                                 {d.gaps.length > 3 ? <span className="muted">외 {d.gaps.length - 3}건</span> : null}
@@ -398,7 +398,7 @@ function SettingTable({ ont, settings, selected, onPick }: { ont: Ontology; sett
 // ── 모델 ──
 
 type ModelSort = 'gaps' | 'agents' | 'usage';
-const MODEL_SORTS: [ModelSort, string][] = [['gaps', '통제 공백 많은 순'], ['agents', '사용 Geny 많은 순'], ['usage', '사용량 많은 순']];
+const MODEL_SORTS: [ModelSort, string][] = [['gaps', '보완 항목 많은 순'], ['agents', '사용 Geny 많은 순'], ['usage', '사용량 많은 순']];
 
 function ModelCard({ ont, gaps, selected, onPick, onCenter, onMade }: { ont: Ontology; gaps: Gaps; selected: string | null; onPick: Pick; onCenter: (id: string) => void; onMade: Made }) {
   const w = ont.world;
@@ -434,7 +434,7 @@ function ModelCard({ ont, gaps, selected, onPick, onCenter, onMade }: { ont: Ont
       {rows.length === 0 ? <div className="muted res-empty">등록된 모델이 없습니다.</div> : (
         <div className="res-table-wrap">
           <table className="table res-table" data-res="models">
-            <thead><tr><th>모델</th><th className="res-num">통제 공백</th><th>제공사</th><th>내부 · 외부</th><th>카탈로그</th><th>허용 역할</th><th className="res-num">사용 Geny</th><th>모델별 한도 정책</th><th className="res-num">30일 토큰</th><th className="res-ops" /></tr></thead>
+            <thead><tr><th>모델</th><th className="res-num">보완 항목</th><th>제공사</th><th>내부 · 외부</th><th>카탈로그</th><th>허용 역할</th><th className="res-num">사용 Geny</th><th>모델별 한도 정책</th><th className="res-num">30일 토큰</th><th className="res-ops" /></tr></thead>
             <tbody>
               {rows.flatMap(({ o, agents, policies, tokens, gaps: n }) => {
                 const v = (key: string) => fmtValue(o.type, key, o.props[key]);
@@ -609,7 +609,7 @@ function ResourceCard({ ont, all, selected, onPick, onMade, onShow }: { ont: Ont
           <table className="table res-table" data-res="kinds">
             <thead>
               <tr>
-                <th>자원 종류</th><th className="res-num">통제 공백</th><th>단위</th>
+                <th>자원 종류</th><th className="res-num">보완 항목</th><th>단위</th>
                 <th className="res-num" title="관리 API 가 알려 준 설치 전체 건수">설치</th>
                 <th className="res-num" title="이 화면에서 상세를 조회하는 Object 수">그래프</th>
                 <th>한도</th><th>결재 대상 행위</th><th>변경 기록</th><th className="res-ops" />
@@ -688,7 +688,7 @@ function KeyCard({ ont, gaps, selected, onPick }: { ont: Ontology; gaps: Gaps; s
       {rows.length === 0 ? <div className="muted res-empty">해당 항목이 없습니다.</div> : (
         <div className="res-table-wrap">
           <table className="table res-table" data-res="keys">
-            <thead><tr><th>이름</th><th className="res-num">통제 공백</th><th>단위</th><th>보관</th><th>수명</th><th>교체</th><th>발급 기록</th><th>인증 대상</th></tr></thead>
+            <thead><tr><th>이름</th><th className="res-num">보완 항목</th><th>단위</th><th>보관</th><th>수명</th><th>교체</th><th>발급 기록</th><th>인증 대상</th></tr></thead>
             <tbody>
               {rows.map(({ o, targets, gaps: n }) => {
                 const v = (key: string) => fmtValue(o.type, key, o.props[key]);
@@ -740,7 +740,7 @@ function FinCard({ ont, gaps, selected, onPick }: { ont: Ontology; gaps: Gaps; s
       {rows.length === 0 ? <div className="muted res-empty">해당 항목이 없습니다.</div> : (
         <div className="res-table-wrap">
           <table className="table res-table" data-res="fin">
-            <thead><tr><th>통제</th><th className="res-num">통제 공백</th><th>종류</th><th>적용 상태</th><th>변경 방법</th><th className="res-ops" /></tr></thead>
+            <thead><tr><th>통제</th><th className="res-num">보완 항목</th><th>종류</th><th>적용 상태</th><th>변경 방법</th><th className="res-ops" /></tr></thead>
             <tbody>
               {rows.map(({ key, o, action, via, gaps: n }) => (o ? (
                 <tr key={o.id} data-id={o.id} className={`clickable ${selected === o.id ? 'row-on' : ''}`} onClick={(e) => onPick(o.id, e.currentTarget)}>

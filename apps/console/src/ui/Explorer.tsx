@@ -6,7 +6,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { OT, fmtValue } from '../model/schema';
-import { KIND_LABEL, SEVERITY_LABEL } from '../model/rules';
+import { KIND_LABEL, SEVERITY_LABEL, partialNoteOf } from '../model/rules';
 import { RESULT_LABEL } from '../model/toolJudge';
 import { COL_TITLE, agentGaps, agentsFor, itemGaps, buildLineage, componentsOf, modelOf, pathTo, type LNode } from '../model/lineage';
 import { deskHash, touched } from '../model/manage';
@@ -53,7 +53,7 @@ const CardView = memo(({ data }: NodeProps<CardNode>) => (
   <div className={`ex-card ex-${data.kind} ${data.selected ? 'sel' : ''} ${data.onPath ? 'path' : ''} ${data.hit ? 'hit' : ''} ${data.isRoot ? 'root' : ''}`}>
     <div className="ex-top">
       <span className="ex-type">{data.typeLabel}{data.relation ? ` · ${data.relation}` : ''}</span>
-      {data.flagged ? <span className="ex-flag">통제 공백 {data.flagged}</span> : null}
+      {data.flagged ? <span className="ex-flag">보완 항목 {data.flagged}</span> : null}
       {data.onRecenter ? <button className="ex-center" title="이 항목을 중심으로 이동" onClick={(e) => { e.stopPropagation(); data.onRecenter!(); }}>중심 이동</button> : null}
     </div>
     <div className="ex-title" title={data.title}>{data.title}</div>
@@ -158,19 +158,21 @@ function Inner({ ont, selected, onSelect, focus, root, onRoot, hubFocus, onHubFo
       if (n.gaps) {
         const g = n.gaps;
         const c = (k: string) => g.filter((f) => f.kind === k).length;
-        return { ...common, kind: 'gap', title: `통제 공백 ${g.length}`, typeLabel: '규칙 점검 결과', chips: [
+        return { ...common, kind: 'gap', title: `보완 항목 ${g.length}`, typeLabel: '규칙 점검 결과', chips: [
           { text: `높음 ${g.filter((f) => f.severity === 'high').length}`, tone: 'bad' }, { text: `설정 ${c('setting')}`, tone: 'info' }, { text: `제품 보강 ${c('product')}`, tone: 'muted' }, { text: `운영 ${c('ops')}`, tone: 'muted' }],
           lines: g.slice(0, 3).map((f) => f.title).concat(g.length > 3 ? [`외 ${g.length - 3}건`] : []), flagged: 0, hit: false };
       }
       if (n.finding) {
         const f = n.finding;
-        return { ...common, kind: 'gap', title: f.title, typeLabel: '통제 공백', sub: f.fix, chips: [{ text: SEVERITY_LABEL[f.severity], tone: f.severity === 'high' ? 'bad' : f.severity === 'mid' ? 'warn' : 'muted' }, { text: KIND_LABEL[f.kind], tone: 'info' }], flagged: 0, hit: false };
+        // 일부만 읽은 원본으로 낸 공백은 칩으로 함께 보인다
+        const note = partialNoteOf(f);
+        return { ...common, kind: 'gap', title: f.title, typeLabel: '보완 항목', sub: f.fix, chips: [{ text: SEVERITY_LABEL[f.severity], tone: f.severity === 'high' ? 'bad' : f.severity === 'mid' ? 'warn' : 'muted' }, { text: KIND_LABEL[f.kind], tone: 'info' }, ...(note ? [{ text: note, tone: 'muted' as const }] : [])], flagged: 0, hit: false };
       }
       const o = w.get(n.objId!)!;
       const t = OT[o.type];
       const s = summaries.get(o.id);
       const flagged = n.col === 3 ? (n.gapCount ?? 0) : itemGaps(w, findings, o.id).length;
-      const chips = [...(s?.chips ?? []).filter((c) => !c.text.startsWith('공백'))];
+      const chips = [...(s?.chips ?? []).filter((c) => !c.text.startsWith('보완 항목'))];
       if (n.judge) chips.push({ text: `도구 권한 ${RESULT_LABEL[n.judge.result]}`, tone: n.judge.result === 'pass' ? 'ok' : n.judge.result === 'blocked' ? 'bad' : n.judge.result === 'violation' ? 'warn' : 'muted' });
       if (o.type === 'Agent' && !expanded.has(o.id)) {
         const comps = componentsOf(w, o.id);
@@ -226,7 +228,7 @@ function Inner({ ont, selected, onSelect, focus, root, onRoot, hubFocus, onHubFo
   const tableRows = useMemo(() => (table ? agentsFor(w, root).map((x) => ({ ...x, fs: agentGaps(w, findings, x.id) })).sort((x, y) => y.fs.length - x.fs.length) : []), [table, w, findings, root]);
 
   const crumbs = pathTo(lin, selKey).map((k) => lin.nodes.find((n) => n.key === k)).filter(Boolean) as LNode[];
-  const titleOf = (n: LNode) => (n.gaps ? `통제 공백 ${n.gaps.length}` : n.more !== undefined ? '통제' : n.finding ? n.finding.title : w.get(n.objId!)?.title ?? '');
+  const titleOf = (n: LNode) => (n.gaps ? `보완 항목 ${n.gaps.length}` : n.more !== undefined ? '통제' : n.finding ? n.finding.title : w.get(n.objId!)?.title ?? '');
   const runner = lin.person;
 
   return (
@@ -284,7 +286,7 @@ function Inner({ ont, selected, onSelect, focus, root, onRoot, hubFocus, onHubFo
       ) : (
         <div className="ex-table card">
           <table className="table">
-            <thead><tr><th>Geny</th><th>모델</th><th>관계</th><th>배포</th><th>위험</th><th>결재 대상 행위</th><th>도구 권한{runner ? `(${w.get(runner)?.title} 기준)` : '(소유자 기준)'}</th><th>적용 통제 정책</th><th>통제 공백</th></tr></thead>
+            <thead><tr><th>Geny</th><th>모델</th><th>관계</th><th>배포</th><th>위험</th><th>결재 대상 행위</th><th>도구 권한{runner ? `(${w.get(runner)?.title} 기준)` : '(소유자 기준)'}</th><th>적용 통제 정책</th><th>보완 항목</th></tr></thead>
             <tbody>
               {tableRows.map(({ id, relation, fs }) => {
                 const a = w.get(id)!;
@@ -368,7 +370,7 @@ export function RootList({ ont, root, onRoot, onCollapse }: { ont: Ontology; roo
                 <button key={p.id} className={`ex-item ${root === p.id ? 'on' : ''}`} onClick={() => onRoot(p.id)}>
                   <span className="ex-item-title">{p.title}{p.props.isSuperuser ? <span className="muted sm"> · 슈퍼유저</span> : null}</span>
                   <span className="ex-item-sub">{w.out(p.id, 'hasRole').map((r) => r.title).join(', ')}</span>
-                  <span className="ex-item-meta">Geny {ag.length}{own ? ` (소유 ${own})` : ''}{g ? ` · 통제 공백 ${g}` : null}</span>
+                  <span className="ex-item-meta">Geny {ag.length}{own ? ` (소유 ${own})` : ''}{g ? ` · 보완 항목 ${g}` : null}</span>
                 </button>
               );
             })}
@@ -380,7 +382,7 @@ export function RootList({ ont, root, onRoot, onCollapse }: { ont: Ontology; roo
             <button key={a.id} className={`ex-item ${root === a.id ? 'on' : ''}`} onClick={() => onRoot(a.id)}>
               <span className="ex-item-title">{a.title}</span>
               <span className="ex-item-sub">{w.in(a.id, 'owns')[0]?.title} · {fmtValue('Agent', 'stage', a.props.stage)} · 실행 가능 사용자 {runners(w, a.id).length}</span>
-              {g ? <span className="ex-item-meta">통제 공백 {g}</span> : null}
+              {g ? <span className="ex-item-meta">보완 항목 {g}</span> : null}
             </button>
           );
         })}
@@ -398,7 +400,7 @@ export function RootList({ ont, root, onRoot, onCollapse }: { ont: Ontology; roo
           <button key={m.id} className={`ex-item ${root === m.id ? 'on' : ''}`} onClick={() => onRoot(m.id)}>
             <span className="ex-item-title">{m.title}</span>
             <span className="ex-item-sub">{[fmtValue(m.type, 'network', m.props.network), fmtValue(m.type, 'catalog', m.props.catalog)].filter((x) => x !== '-').join(' · ')}</span>
-            <span className="ex-item-meta">Geny {users}{gaps ? ` · 통제 공백 ${gaps}` : null}</span>
+            <span className="ex-item-meta">Geny {users}{gaps ? ` · 보완 항목 ${gaps}` : null}</span>
           </button>
         ))}
       </div>

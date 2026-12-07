@@ -18,6 +18,8 @@ export interface Link {
   from: string;
   to: string;
   order?: number;
+  /** 이 연결을 만든 원본을 끝까지 읽지 못했다(tools/build-live.mjs). 그 연결 종류를 골라 읽은 규칙은 「일부만 읽음」 */
+  partial?: boolean;
 }
 
 /** 통제 수준: 기준안(base) 또는 강화 선택(strict). */
@@ -116,11 +118,14 @@ export class World {
   private skipped?: Set<string>;
   /** 읽기 추적 중이면 규칙이 찾았는데 이 설치에 없는 설정 · 결재 행위 키를 모은다 */
   private missed?: Set<string>;
+  /** 일부만 읽은 원본이 만든 연결 종류 */
+  private readonly partialLinks: Set<string>;
 
   constructor(objects: Obj[], links: Link[]) {
     this.objects = objects;
     this.links = links;
     this.map = new Map(objects.map((o) => [o.id, o]));
+    this.partialLinks = new Set(links.filter((l) => l.partial).map((l) => l.type));
     const push = (idx: Map<string, Link[]>, id: string, l: Link) => {
       const list = idx.get(id);
       if (list) list.push(l);
@@ -155,6 +160,23 @@ export class World {
     return os;
   }
 
+  /** 그 종류를 만든 원본을 일부만 읽었으면(props.partialRead, tools/build-live.mjs) 규칙이 그 종류를 훑었음을 남긴다(partial:<종류>) */
+  private sawPartial(os: Obj[]): void {
+    const o = this.missed ? os.find((x) => x.props.partialRead === true) : undefined;
+    if (o) this.missed!.add(`partial:${o.type}`);
+  }
+
+  /** 대상 목록을 모으는 읽기: 공백이 있는지 가르는 데 쓰지 않아 일부만 읽은 원본 · 없는 설정을 남기지 않는다 */
+  listing<T>(fn: () => T): T {
+    const m = this.missed;
+    this.missed = undefined;
+    try {
+      return fn();
+    } finally {
+      this.missed = m;
+    }
+  }
+
   get(id: string) {
     return this.saw(this.map.get(id));
   }
@@ -164,7 +186,9 @@ export class World {
   }
 
   ofType(type: string) {
-    return this.sawAll(this.objects.filter((o) => o.type === type));
+    const all = this.objects.filter((o) => o.type === type);
+    this.sawPartial(all);
+    return this.sawAll(all);
   }
 
   /** 항목마다 따로 공백을 내는 규칙의 훑기: 그 종류에서 match(값이 아닌 사실만 보는 조건)에 드는 항목 중 값을 아는 것만 돌려준다.
@@ -172,17 +196,23 @@ export class World {
    *  그 항목 때문에 판정 못 함이 된다 */
   known(type: string, match: (o: Obj) => boolean = () => true) {
     const all = this.objects.filter((o) => o.type === type && match(o));
+    this.sawPartial(all);
     const unknown = (o: Obj) => o.props.unread === true || o.props.unverified === true;
     if (this.skipped) all.filter(unknown).forEach((o) => this.skipped!.add(o.id));
     return all.filter((o) => !unknown(o));
   }
 
+  // 연결 종류를 골라 읽은 경우만 일부만 읽은 원본을 남긴다(연결 전부를 훑는 것은 그 원본을 읽으려는 것이 아니다)
   out(id: string, type?: string) {
-    return this.sawAll((this.outIdx.get(id) ?? []).filter((l) => !type || l.type === type).map((l) => this.map.get(l.to)!).filter(Boolean));
+    const os = (this.outIdx.get(id) ?? []).filter((l) => !type || l.type === type).map((l) => this.map.get(l.to)!).filter(Boolean);
+    if (type) { this.sawPartial(os); if (this.partialLinks.has(type)) this.missed?.add(`partial:${type}`); }
+    return this.sawAll(os);
   }
 
   in(id: string, type?: string) {
-    return this.sawAll((this.inIdx.get(id) ?? []).filter((l) => !type || l.type === type).map((l) => this.map.get(l.from)!).filter(Boolean));
+    const os = (this.inIdx.get(id) ?? []).filter((l) => !type || l.type === type).map((l) => this.map.get(l.from)!).filter(Boolean);
+    if (type) { this.sawPartial(os); if (this.partialLinks.has(type)) this.missed?.add(`partial:${type}`); }
+    return this.sawAll(os);
   }
 
   /** 이 Object 에서 나가는 Link 그대로(순서 값이 필요한 결재자 Link 등). */

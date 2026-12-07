@@ -117,9 +117,13 @@ else from the file the install file points at. They are never printed or stored.
 - Per-item details (agent definitions, role permissions, the agents of each model, approval form details) are read again
   only when their list row's change marks (update time, counts) differ from the last read, and all of them once an hour.
   `.live-raw/raw.json` `details.missed` counts details that had changed while their marks had not.
-- Lists read only in part (the latest error and warning logs, tool permission decisions, alert history, the first 50
-  active token policies, 60 models, 40 resource-heavy agents) are recorded with how many were read out of how many
-  (`raw.partial`, shown in the change history panel), never cut silently.
+- Lists that page by limit and offset (tool permission decisions, DB connections, the agent computer list) are read to
+  the end, up to 50 pages, by the total or `has_more` the server gives.
+- Lists read only in part (the latest error and warning logs, alert history, the first 50 active token policies, 60
+  models, 40 resource-heavy agents, or a paged list that still stops short) are recorded with how many were read out of
+  how many (`raw.partial`, shown in the change history panel), never cut silently. Only the item and link kinds that
+  source makes are marked (`partialRead`, `partial`): a gap from a rule that read them says it was judged from what was
+  read, and such a rule that finds nothing is not judged.
 - A source the server could not answer this time (no connection, timeout, rate limit, 5xx) keeps the value last read,
   with the time it was read (`raw.carried`, shown in the change history panel next to the failed sources), and so do the
   per-item details under it: an outage does not empty the graph. A 404 or 403 is the product's answer and is not

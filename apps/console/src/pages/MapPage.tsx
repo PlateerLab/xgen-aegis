@@ -15,7 +15,7 @@ import { GROUP_COLOR, buildView, bundleTypes } from '../ui/graphData';
 import type { Ontology } from '../useOntology';
 
 const OntoGraph2D = lazy(() => import('../ui/OntoGraph2D'));
-// 궤도 보기는 고를 때만 불러온다
+// 전체 그래프(궤도 그리기)는 고를 때만 불러온다
 const OrbitGraph = lazy(() => import('../ui/OrbitGraph'));
 
 export type MapView = 'explore' | 'universe' | 'schema';
@@ -76,7 +76,7 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
   // 개요의 타일 · 통제 공백 질문은 대화창의 질문으로 넣는다
   useEffect(() => {
     if (!question) return;
-    setIntent({ id: Date.now(), text: question === 'all' ? '통제 공백 전체' : `${CATEGORY_LABEL[question]} 통제 공백` });
+    setIntent({ id: Date.now(), text: question === 'all' ? '보완 항목 전체' : `${CATEGORY_LABEL[question]} 보완 항목` });
     onQuestion(null);
   }, [question]); // eslint-disable-line react-hooks/exhaustive-deps
   // 왼쪽 메뉴의 관리 화면은 그 화면이 다루는 항목을 대화창에 보인다
@@ -140,7 +140,7 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
   const focus = askFocus?.nodes ?? null;
   const focusLinks = askFocus?.links ?? null;
 
-  // 평면 그래프: 큰 타입은 묶음으로. 고른 것 · 강조가 닿는 타입은 펼친다.
+  // 그룹별 그래프: 큰 타입은 묶음으로. 고른 것 · 강조가 닿는 타입은 펼친다.
   const [opened, setOpened] = useState<Set<string>>(new Set());
   useEffect(() => { setOpened(new Set()); }, [data.id]);
   const collapsed = useMemo(() => {
@@ -151,7 +151,7 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
     return want;
   }, [gnodes, opened, selected, focus, w]);
   const viewData = useMemo(() => buildView(gnodes, gedges, collapsed), [gnodes, gedges, collapsed]);
-  // 그리기 방식: 궤도(기본) 또는 평면(군집). 궤도는 묶음 없이 전부 궤도에 올린다
+  // 그리기 방식: 전체 그래프(궤도, 기본) 또는 그룹별 그래프(군집). 전체 그래프는 묶음 없이 전부 궤도에 올린다
   const [orbit, setOrbit] = useState(true);
   const orbitData = useMemo(() => (orbit ? buildView(gnodes, gedges, new Set()) : null), [orbit, gnodes, gedges]);
 
@@ -214,7 +214,7 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
     </>
   );
 
-  // 보기: 그리는 방식 · 그룹, 옆에 전체 화면 단추. 대화창에서 「평면으로」, 「인프라만」처럼 말로도 바꾼다
+  // 보기: 그리는 방식 · 그룹, 옆에 전체 화면 단추. 대화창에서 「그룹별 그래프로」, 「인프라만」처럼 말로도 바꾼다
   const viewBox = (
     <div className={`ctl-view ${view !== 'universe' ? 'low' : orbit ? '' : 'low right'}`} ref={menuBox}>
       {onFull && (
@@ -226,8 +226,8 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
       {viewMenu && (
         <div className="ctl-view-menu" role="menu">
           <div className="ctl-view-sec">그래프</div>
-          <button type="button" role="menuitemradio" aria-checked={view === 'universe' && orbit} onClick={() => { command({ view: 'orbit' }); setViewMenu(false); }}>궤도</button>
-          <button type="button" role="menuitemradio" aria-checked={view === 'universe' && !orbit} onClick={() => { command({ view: 'flat' }); setViewMenu(false); }}>평면</button>
+          <button type="button" role="menuitemradio" aria-checked={view === 'universe' && orbit} onClick={() => { command({ view: 'orbit' }); setViewMenu(false); }}>전체 그래프</button>
+          <button type="button" role="menuitemradio" aria-checked={view === 'universe' && !orbit} onClick={() => { command({ view: 'flat' }); setViewMenu(false); }}>그룹별 그래프</button>
           <button type="button" role="menuitemradio" aria-checked={view === 'explore'} onClick={() => { onView('explore'); setViewMenu(false); }}>사용자별 탐색</button>
           <button type="button" role="menuitemradio" aria-checked={view === 'schema'} onClick={() => { onView('schema'); setViewMenu(false); }}>스키마 그래프</button>
           {view === 'universe' && (

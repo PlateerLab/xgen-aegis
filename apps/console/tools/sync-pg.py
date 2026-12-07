@@ -157,7 +157,7 @@ def find_pg(host):
     items = [c for c in items if not NS or (c.get("metadata") or {}).get("namespace") == NS]
     if len(items) != 1:
         stop(f"설치 파일에 DB 자리(namespaces.platform · postgres.service · postgres.secret)가 없고, 클러스터에서 CloudNativePG Cluster 를 하나로 찾지 못했습니다({len(items)}개). "
-             "설치 파일에 적어 주세요. " + err.read().decode("utf-8", "replace").strip()[:160])
+             "설치 파일에 입력하십시오. " + err.read().decode("utf-8", "replace").strip()[:160])
     md, spec, st = items[0].get("metadata") or {}, items[0].get("spec") or {}, items[0].get("status") or {}
     app_secret = (((spec.get("bootstrap") or {}).get("initdb") or {}).get("secret") or {}).get("name")
     return NS or md.get("namespace"), SERVICE or st.get("writeService") or f"{md.get('name')}-rw", SECRET or app_secret or f"{md.get('name')}-app"

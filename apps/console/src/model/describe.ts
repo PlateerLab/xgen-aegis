@@ -63,7 +63,7 @@ export function summarize(o: Obj, w: World, findings: Finding[]): Summary {
       const roles = w.in(o.id, 'allows').length;
       const judge = w.setting('TOOL_PERMISSION');
       if (p.locked) { sub = '잠김 · 열 수 없음'; tone = 'bad'; }
-      else if (judge?.props.value === 'off') { sub = '판정 꺼짐'; tone = 'muted'; }
+      else if (judge?.props.value === 'off') { sub = '판정 사용 안 함'; tone = 'muted'; }
       else sub = roles ? `허용 역할 ${roles}개` : '허용 역할 없음(기본 닫힘)';
       if (p.hitl) sub += ' · 실행 전 확인';
       break;
@@ -151,6 +151,6 @@ export function summarize(o: Obj, w: World, findings: Finding[]): Summary {
     case 'ToolDecision': sub = typeof p.policyChanges === 'number' ? `설정 변경 ${p.policyChanges}건` : `통과 ${p.pass} · 위반 ${p.violation} · 막힘 ${p.blocked}`; break;
   }
   const hits = itemGaps(w, findings, o.id).length;
-  if (hits && o.type === 'Agent') chips.push({ text: `공백 ${hits}`, tone: 'bad' });
+  if (hits && o.type === 'Agent') chips.push({ text: `보완 항목 ${hits}`, tone: 'bad' });
   return { sub, tone, chips };
 }
