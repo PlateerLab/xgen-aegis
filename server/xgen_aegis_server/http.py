@@ -115,7 +115,7 @@ def ask(body: dict, graph: str = "") -> dict:
         return {**_ANSWERS[key], "took": 0}
     r = G.ask(idx, str(body["q"]), selected=body.get("selected"), history=hist, local=body.get("local") or None, local_ids=local_ids, general=bool(body.get("general")))
     items = [A.item(idx, u) for u in r["ids"]]
-    out = {"engine": "gpt", "model": r["model"], "readAt": idx.read_at, "answer": r["answer"], "found": r["found"], "items": items, "focus": focus_of(idx, items),
+    out = {"engine": r["model"], "model": r["model"], "readAt": idx.read_at, "answer": r["answer"], "found": r["found"], "items": items, "focus": focus_of(idx, items),
            "named": r["named"], "list": [A.item(idx, u, (r.get("sort") or {}).get("attr", "")) for u in r["list"]], "proposals": r["proposals"], "tools": r["tools"], "took": r["took"],
            **({"general": True} if r.get("general") else {})}
     note(f"ask {r['took']}ms · 도구 {len(r['tools'])} · 제안 {len(r['proposals'])}{' · 시간 상한' if r.get('late') else ''} · {str(body['q'])[:30]}")

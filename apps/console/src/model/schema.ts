@@ -167,7 +167,9 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'usageScope', label: '용도 구분', type: 'enum', options: { none: '미지정', department: '부서용', personal: '개인형' }, desc: '제품에 구분 항목이 없어 로컬에서만 지정합니다' },
       { key: 'apps', label: '앱 수', type: 'int', readonly: true, source: '자원 관리 API(apps)', desc: '이 에이전트가 만든 앱 수' },
       { key: 'outputLength', label: '답변 길이', type: 'string', readonly: true, source: 'Geny 노드 max_tokens · output_length_mode', desc: '노드 값이고 관리자가 상한을 잠그는 수단이 없습니다' },
-      { key: 'promptScope', label: '조회 범위 제한 문구', type: 'bool', desc: '시스템 프롬프트에 조회 · 답변 범위 제한이 있는가' },
+      { key: 'workPlace', label: '일하는 곳', type: 'enum', readonly: true, options: { sandbox: '기존 샌드박스', vm: '에이전트 컴퓨터' }, source: '에이전트 컴퓨터 관리 API(use)', desc: '값이 없는 경우 확인하지 못함. 에이전트 컴퓨터 에이전트도 배포 대화와 컴퓨터에 닿지 않을 때의 넘기기는 기존 샌드박스에서 실행됩니다' },
+      { key: 'egressMode', label: '나가는 통신 정책', type: 'enum', readonly: true, options: { block: '차단', allowlist: '부분 허용', open: '전체 허용', legacy: '예전 설정(전역)' }, source: '에이전트 컴퓨터 관리 API(network.mode)', desc: '에이전트 컴퓨터에서 일하는 에이전트만. 사설 대역은 명시한 대상만 열립니다' },
+      { key: 'egressPublic', label: '모든 공인 주소로 나감', type: 'bool', readonly: true, source: '에이전트 컴퓨터 관리 API(network.mode · 기본 통신 설정 legacy_open)', desc: '전체 허용이거나, 정책 · 관리자 기본값이 없어 예전 전역 설정이 모든 공인 주소를 여는 경우 예. 값이 없는 경우 확인하지 못함' },
       { key: 'variant', label: '사본 종류', type: 'enum', options: { original: '원본', frozen: '고정본', publication: '배포본' }, source: 'metadata.frozen · published_for', desc: '값이 없는 경우 원본' },
       { key: 'plainSecrets', label: '평문 비밀값', type: 'list', desc: '워크플로 노드 칸에 평문으로 들어 있는 비밀값의 칸 이름(값은 읽지 않음)', source: 'workflow 노드 parameters' },
       { key: 'modelEndpoint', label: '모델 주소', type: 'enum', readonly: true, options: { catalog: '카탈로그 주소', override: '직접 지정' }, source: 'Geny 노드 base_url', desc: '노드에 주소를 직접 넣은 경우 카탈로그의 서빙 주소를 거치지 않습니다' },
@@ -216,6 +218,7 @@ export const OBJECT_TYPES: ObjectType[] = [
     props: [
       { key: 'mode', label: '운영 방식', type: 'enum', options: { none: '없음', legacy: '공용 파드', control: '사용자별 워커 파드', unknown: '확인 안 됨' }, source: 'SANDBOX_ROLE' },
       { key: 'confine', label: '셸 격리', type: 'enum', options: { off: '꺼짐', auto: '가능한 경우', require: '필수', unknown: '확인 안 됨' }, source: 'SANDBOX_SHELL_CONFINE' },
+      { key: 'egressControl', label: '나가는 통신 통제', type: 'enum', readonly: true, options: { none: '막는 장치 없음' }, source: '제품 코드(editor/geny_bridge/vm_network.py)', desc: '기존 샌드박스(파드)에는 나가는 통신을 막는 장치가 없습니다' },
       { key: 'egressDeny', label: '바깥 연결 차단', type: 'list', options: { corp_db: '회사 DB 대역', platform_internal: '플랫폼 내부 서비스', internet: '바깥 인터넷', pkg_public: '공용 패키지 저장소' }, source: 'NetworkPolicy(파드 샌드박스에는 차단 설정이 없음)' },
       { key: 'releaseScope', label: '사본 샌드박스 단위', type: 'enum', options: { conversation: '대화마다 새로', agent: '에이전트 단위' }, source: 'sandbox_mount owner 축' },
     ],

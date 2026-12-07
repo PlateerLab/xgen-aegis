@@ -73,7 +73,7 @@ export const TASKS: Task[] = [
     done: '규칙 fail-open(하위 에이전트) 0건.',
   },
   {
-    id: 'T07', match: ['sandbox-corpdb:', 'sandbox-internal:'], order: 7, size: 'M', repo: 'xgen-infra', rules: ['sandbox'],
+    id: 'T07', match: ['sandbox-corpdb:', 'sandbox-internal:'], order: 7, size: 'M', repo: 'xgen-infra', rules: ['sandbox-egress'],
     title: '샌드박스 바깥 연결 공통 차단',
     problem: '샌드박스는 셸 격리 중에도 네트워크를 그대로 쓰고, 샌드박스 워커용 NetworkPolicy 가 없어 회사 DB 대역과 플랫폼 내부 서비스에 직접 연결됩니다.',
     evidence: 'sbx confine.py:113 · 문서 n16',
@@ -234,7 +234,7 @@ export const TASKS: Task[] = [
     done: '목록 API 가 주인 · 공개 범위 · 마지막 사용 · 승인 결재 번호를 돌려줌(시험). 노출 하위 판정(만료 없음) 0건.',
   },
   {
-    id: 'T27', order: 27, size: 'M', repo: 'xgen-workflow', rules: ['unjudged-tool'],
+    id: 'T27', order: 27, size: 'M', repo: 'xgen-workflow', rules: ['unjudged-tool', 'unjudged-db'],
     title: '도구 권한 묶음 확장',
     problem: '셸 · 파일 쓰기, 시스템 패키지, 도구 만들기, 자기 설정 변경, 기억 쓰기, 앱, 예약 등록, 사용자 PC 도구는 역할 판정 밖이라 게스트 · 고정 턴에서만 제외됩니다. DB 를 막은 역할도 셸 · 파이썬으로 같은 DB 에 연결합니다.',
     evidence: 'wf service/tool_permission/kinds.py:6-14 · tool_permission_wrap.py:72-83 · user_pc.py:1-17',

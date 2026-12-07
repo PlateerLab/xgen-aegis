@@ -83,7 +83,8 @@ try {
       return p ? { plan: p.steps.map((s) => ({ target: s.target, op: s.op, label: s.label, summary: s.summary, ...(s.gate === 'pending' ? { approval: true } : {}) })), ...(p.subjectSide ? { planSubjectSide: true } : {}) } : {};
     })(),
   }));
-  const types = Object.fromEntries(S.OBJECT_TYPES.map((t) => [t.id, { label: t.label, group: t.group, ...(S.TYPE_ALIASES[t.id]?.length ? { aliases: S.TYPE_ALIASES[t.id] } : {}), ...(S.BASE_TYPE_IDS.has(t.id) ? {} : { screenList: true }) }]));
+  // 종류 설명(desc)은 대화 모델이 질문이 어느 종류를 묻는지 고를 때 본다(검색 서버 종류 목록)
+  const types = Object.fromEntries(S.OBJECT_TYPES.map((t) => [t.id, { label: t.label, group: t.group, ...(t.desc ? { desc: t.desc } : {}), ...(S.TYPE_ALIASES[t.id]?.length ? { aliases: S.TYPE_ALIASES[t.id] } : {}), ...(S.BASE_TYPE_IDS.has(t.id) ? {} : { screenList: true }) }]));
   // 심각도(높은 것부터) · 조치 구분 표기: 검색 서버가 정렬 · 말에 같은 표기를 쓴다
   const labels = { severity: Object.values(R.SEVERITY_LABEL), kind: R.KIND_LABEL };
   // product: 이 그래프가 지키는 설치 이름(동기화 주소의 첫 마디, 공개 파일의 source 와 같다). 대화 서버가 「<설치>를 지키는 Aegis」로 소개한다

@@ -107,6 +107,9 @@ SOURCES = {
     "genySnapshots": ("fetchSandboxSnapshots", "/api/agentflow/geny-resources/sandboxes/snapshots", ""),
     "genyWorkspaces": ("fetchWorkspaceUsage", "/api/agentflow/geny-resources/workspaces", "limit=1000"),
     "genyAgents": ("fetchActiveAgents", "/api/agentflow/geny-resources/agents", ""),
+    # 에이전트마다 일하는 곳(기존 샌드박스 · 에이전트 컴퓨터)과 나가는 통신 정책, 에이전트 컴퓨터의 기본 통신 정책(쪽은 아래 OFFSET 으로 끝까지)
+    "genyVmAgents": ("fetchVmAgentReview", "/api/agentflow/geny-resources/vm/agents", "limit=200"),
+    "genyVmNetwork": ("fetchVmNetworkDefaults", "/api/agentflow/geny-resources/vm/network", ""),
     # 토큰 사용량(한도 정책과 구성원 사용량은 아래에서 쪽 · 정책 단위로 읽는다)
     "tokenSummary": ("getUserTokenUsageSummary", "/api/admin/user-token/summary", ""),
     "adminOverview": ("fetchAdminOverview", "/api/dashboard/admin-overview", f"date_from={TODAY - timedelta(days=30)}&date_to={TODAY}"),
@@ -164,6 +167,8 @@ def src(k, *ids, query=""):
     return path + (f"?{query}" if query else "")
 # 쪽 단위로 끝까지 읽는 목록: 원본 키 → 줄이 든 칸
 PAGED = {"agents": "workflows", "users": "users"}
+# offset 으로 끝까지 읽는 목록(전체 수 total 을 주는 원본): 원본 키 → 줄이 든 칸
+OFFSET = {"genyVmAgents": "items"}
 data, status, urls, reads = {}, {}, {}, []
 # 일부만 읽은 원본(원본 키 → 읽은 수 · 전체 수). 조용히 자르지 않고 화면 · 판정이 「일부」임을 알게 남긴다
 partial = {}
@@ -295,6 +300,11 @@ TRIM = {
     "genySnapshots": trim_snapshots,
     "genyWorkspaces": lambda b: only(b, "total_agents", "total_files", "total_bytes", "retention_days"),
     "genyAgents": lambda b: only(b, "total", "running", "orphan_count"),
+    # 에이전트별 일하는 곳과 나가는 통신 방식만(이름 · 주인 · 허용 대상 · 비밀값 이름은 버린다), 기본 정책은 방식만
+    "genyVmAgents": lambda b: {"items": [{**only(x, "workflow_id", "use"), "network": only(x.get("network") or {}, "mode", "inherited")} for x in b.get("items") or []],
+                               "total": b.get("total")},
+    # 기본 정책 방식과, 정책 · 기본값이 없는 에이전트가 예전 전역 설정으로 모든 공인 주소에 나가는가(legacy_open)
+    "genyVmNetwork": lambda b: {"default": only(b.get("default") or {}, "mode"), "legacy_open": b.get("legacy_open")},
     "tokenSummary": lambda b: only(b, "summary"),
     "adminOverview": trim_overview,
     "llmCatalog": trim_catalog,
@@ -562,12 +572,28 @@ with sync_playwright() as p:
             body = {**body, rows_key: got}
         return st, body
 
+    def offset_paged(url, rows_key):
+        """offset 으로 끝까지(서버가 주는 전체 수 total 까지, 50쪽까지). 첫 쪽의 응답 코드 · 나머지 칸을 쓴다.
+        다음 쪽을 못 읽었거나 서버가 offset 을 받지 않으면 거기서 멈추고, 모자란 수는 cut 이 남긴다."""
+        st, body = fetch(url)
+        if not isinstance(body, dict):
+            return st, body
+        got = list(body.get(rows_key) or [])
+        for _ in range(49):
+            if not isinstance(body.get("total"), int) or len(got) >= body["total"]:
+                break
+            _st, one = fetch(f"{url}&offset={len(got)}")
+            if not isinstance(one, dict) or one.get("offset") != len(got) or not one.get(rows_key):
+                break
+            got += one[rows_key]
+        return st, {**body, rows_key: got}
+
     # 첫 호출: 인증을 가르는 원본. 앞 판에서 읽힌(200) 원본을 먼저, 이 설치에 있는 원본 가운데 몇 개
     try:
         _prev_status = json.loads((OUT / "raw.json").read_text(encoding="utf-8")).get("status") or {}
     except (OSError, ValueError):
         _prev_status = {}
-    PROBES = sorted([k for k in SOURCES if WHERE[k]["path"] and k not in PAGED], key=lambda k: 0 if _prev_status.get(k) == 200 else 1)[:6]
+    PROBES = sorted([k for k in SOURCES if WHERE[k]["path"] and k not in PAGED and k not in OFFSET], key=lambda k: 0 if _prev_status.get(k) == 200 else 1)[:6]
     FIRST = PROBES[0] if PROBES else next(k for k in SOURCES if WHERE[k]["path"])
     probed = {}
 
@@ -647,12 +673,16 @@ with sync_playwright() as p:
         elif k in PAGED:
             urls.setdefault(k, urlparse(u).path)
             status[k], body = paged(u, PAGED[k])
+        elif k in OFFSET:
+            urls.setdefault(k, urlparse(u).path)
+            status[k], body = offset_paged(u, OFFSET[k])
+            bad(u, status[k])
         else:
             status[k], body = fetch(u, k)
             bad(u, status[k])
         data[k] = trimmed(k, body) if body is not None and k in TRIM else body
     # 한 쪽만 읽는 목록(최근 몇 건)은 전체 수와 대 본다
-    for k, rows in (("errorLogs", "logs"), ("warnLogs", "logs"), ("toolPermLogs", "logs")):
+    for k, rows in (("errorLogs", "logs"), ("warnLogs", "logs"), ("toolPermLogs", "logs"), ("genyVmAgents", "items")):
         if isinstance(data.get(k), dict):
             cut(k, len(data[k].get(rows) or []), data[k].get("total"))
     # 비밀값은 값을 버리고 있는지만 남긴다: 설정, 배포 키

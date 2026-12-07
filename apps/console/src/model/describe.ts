@@ -71,7 +71,7 @@ export function summarize(o: Obj, w: World, findings: Finding[]): Summary {
     case 'AgentTool': sub = `${fmtValue('AgentTool', 'location', p.location)}${p.releaseTurn === 'removed' ? ' · 제한 턴 제외' : ''}`; break;
     case 'Sandbox': {
       const deny = (p.egressDeny as string[] | undefined) ?? [];
-      sub = `${fmtValue('Sandbox', 'mode', p.mode)} · 차단 ${deny.length ? fmtValue('Sandbox', 'egressDeny', deny) : '없음'}`;
+      sub = `${fmtValue('Sandbox', 'mode', p.mode)} · ${deny.length ? `차단 ${fmtValue('Sandbox', 'egressDeny', deny)}` : p.egressControl === 'none' ? fmtValue('Sandbox', 'egressControl', 'none') : '나가는 통신 통제 확인 안 됨'}`;
       tone = deny.includes('corp_db') && deny.includes('platform_internal') ? 'ok' : 'warn';
       break;
     }

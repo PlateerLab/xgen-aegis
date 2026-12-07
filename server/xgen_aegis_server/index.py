@@ -122,6 +122,8 @@ class AegisIndex:
         self.group_label: Dict[str, str] = {str(k): str(v) for k, v in (data.get("groups") or {}).items()}
         self.product: str = str(data.get("product") or "")
         self.type_label[GAP] = GAP_LABEL
+        # 종류 설명(검색 그래프 types[].desc, 스키마 종류의 desc). 대화 모델이 질문이 어느 종류를 묻는지 고를 때 본다(없으면 비움)
+        self.type_desc: Dict[str, str] = {k: str(v.get("desc") or "") for k, v in types.items()}
         # 종류 별칭(검색 그래프 types[].aliases, 스키마 TYPE_ALIASES)
         self.type_alias: Dict[str, List[str]] = {k: list(v.get("aliases") or []) for k, v in types.items()}
         # 화면 목록 종류(화면 제목이 이름이라 낱말이 일반적이다): 앞/뒤 낱말 잇기에서 뺀다
@@ -575,7 +577,7 @@ def josa(word: str, a: str, b: str) -> str:
     c = word.rstrip()[-1:] if word else ""
     if "가" <= c <= "힣":
         return a if (ord(c) - 0xAC00) % 28 else b
-    return a if c in "0136789" else b
+    return a if c in "013678" else b
 
 
 def plain_answer(idx: AegisIndex, ex: Dict[str, Any]) -> str:

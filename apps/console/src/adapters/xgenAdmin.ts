@@ -460,7 +460,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     const gp: J = geny?.params ?? {};
     o(id, 'Agent', agentTitle(a.workflow_name, a.id), {
       engine, stage,
-      riskGrade: risk[wid] ?? 'none', shared: !!a.is_shared, variant: a.is_frozen ? 'frozen' : 'original', promptScope: false,
+      riskGrade: risk[wid] ?? 'none', shared: !!a.is_shared, variant: a.is_frozen ? 'frozen' : 'original',
       // 노드 값: 모델 주소를 직접 지정했는가(값은 읽지 않는다), 최대 도구 반복, 컨텍스트 창(0 은 자동), 자동 압축
       ...filled({
         modelEndpoint: 'base_url_set' in gp ? (gp.base_url_set ? 'override' : 'catalog') : undefined,
@@ -867,6 +867,24 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     (known ? targetsOf(key) : learned ? [learned] : []).forEach((t) => gateOf.set(t, [...(gateOf.get(t) ?? []), { act: a.id, all: !known }]));
   });
   objects.forEach((x) => (gateOf.get(x.type) ?? []).filter((g) => g.all || OT[x.type]?.group === 'asset').forEach(({ act }) => l('gatedBy', x.id, act)));
+  // 에이전트마다 일하는 곳(기존 샌드박스 · 에이전트 컴퓨터)과 에이전트 컴퓨터의 나가는 통신 정책(관리 API 의 에이전트 컴퓨터 목록).
+  // 못 읽었거나 목록에 없는 에이전트는 값을 비워 둔다(막는 장치가 없다고 보지 않는다)
+  if (read('genyVmAgents')) {
+    const agentById = new Map(objects.filter((x) => x.type === 'Agent').map((x) => [x.id, x]));
+    // 정책도 관리자 기본값도 없는(legacy) 에이전트가 모든 공인 주소로 나가는가(기본 통신 설정의 legacy_open). 못 읽었으면 비워 둔다
+    const legacyOpen = read('genyVmNetwork') && typeof d.genyVmNetwork.legacy_open === 'boolean' ? d.genyVmNetwork.legacy_open as boolean : undefined;
+    rowsOf(d.genyVmAgents, 'items').forEach((x: J) => {
+      const a = agentById.get(`wf-${x?.workflow_id}`);
+      if (!a || (x.use !== 'sandbox' && x.use !== 'vm')) return;
+      a.props.workPlace = x.use;
+      const mode = x.use === 'vm' && typeof x.network?.mode === 'string' ? x.network.mode : '';
+      if (!mode) return;
+      a.props.egressMode = mode;
+      // 모든 공인 주소로 나가는가: 전체 허용은 예, 차단 · 부분 허용은 아니요(플랫폼 주소와 지목한 대상만), 예전 설정은 전역 설정 값
+      const pub = mode === 'open' ? true : mode === 'block' || mode === 'allowlist' ? false : mode === 'legacy' ? legacyOpen : undefined;
+      if (pub !== undefined) a.props.egressPublic = pub;
+    });
+  }
   const linked = new Set(links.flatMap((x) => [x.from, x.to]));
   const exposing = new Set(links.filter((y) => y.type === 'exposes').map((y) => y.from));
   const lonely = new Set(objects.filter((x) => (x.type === 'Person' && !linked.has(x.id) && !x.props.draftGeny && x.props.status !== 'active')

@@ -684,6 +684,28 @@ engine('못 읽은 항목은 그 항목만 모름: 항목마다 판정하는 규
   const held = !b.findings.some((f) => f.rule === 'fail-open') && b.unjudged.some((u) => u.rule === 'fail-open');
   return [kept && held, `실패한 경우 통과 공백 ${hits.length}개 · 다른 설정을 못 읽어도 ${kept ? '그대로' : '숨음'} · 공백 낼 설정을 모두 못 읽으면 ${held ? '판정 못 함' : '잘못 판정'}`];
 });
+engine('일하는 곳을 못 읽은 에이전트는 없는 값으로 보지 않고, 에이전트 컴퓨터 에이전트는 기존 샌드박스에 닿는 길과 정책 값으로 판정', () => {
+  const o = m.buildOntology(G, null);
+  const ag = o.world.ofType('Agent');
+  const rules = ['sandbox-egress', 'unjudged-db', 'vm-egress'];
+  const all = (props) => R.judge(propsOf(o.world, Object.fromEntries(ag.map((a) => [a.id, props]))));
+  const hits = (j) => j.findings.filter((f) => rules.includes(f.rule)).map((f) => f.id);
+  const base = hits(R.judge(o.world));
+  // 못 읽음: 샌드박스 두 규칙은 판정 불가이고 까닭은 모두 partial:(화면이 「이 설치에 없는」으로 말하지 않는다)
+  const none = all({ workPlace: undefined });
+  const un = none.unjudged.filter((u) => rules.includes(u.rule));
+  const unread = un.length === 2 && un.every((u) => u.rule !== 'vm-egress' && (u.missing ?? []).length > 0 && u.missing.every((k) => k.startsWith('partial:')));
+  // 모두 에이전트 컴퓨터 · 전체 허용: 배포 대화는 기존 샌드박스라 그 공백이 남고, 전체 허용 공백이 더해진다
+  const open = hits(all({ workPlace: 'vm', egressMode: 'open', egressPublic: true }));
+  const kept = base.length > 0 && base.every((id) => open.includes(id)) && open.includes('vm-egress-public');
+  // 정책 값을 못 읽은 에이전트 컴퓨터 에이전트: 샌드박스 공백이 있어도 에이전트 컴퓨터 규칙은 따로 판정 불가(partial:)
+  const vmUnread = all({ workPlace: 'vm', egressMode: 'legacy', egressPublic: undefined }).unjudged.find((u) => u.rule === 'vm-egress');
+  const held = !!vmUnread && (vmUnread.missing ?? []).length > 0 && vmUnread.missing.every((k) => k.startsWith('partial:'));
+  // 모두 에이전트 컴퓨터 · 부분 허용 · 배포 안 됨: 기존 샌드박스에 닿는 길이 없어 세 규칙 모두 닫힘(판정 불가도 아님)
+  const shut = all({ workPlace: 'vm', egressMode: 'allowlist', egressPublic: false, stage: 'idle' });
+  const closed = hits(shut).length === 0 && !shut.unjudged.some((u) => rules.includes(u.rule));
+  return [unread && kept && held && closed, `못 읽음 ${unread ? 'partial 로 판정 불가' : `잘못(${un.map((u) => `${u.rule}:${(u.missing ?? []).join('|')}`).join(', ')})`} · 전체 허용 ${kept ? '샌드박스 공백 유지 + 전체 허용 공백' : `잘못(${open.join(', ')})`} · 정책 못 읽음 ${held ? 'partial 로 판정 불가' : '잘못'} · 부분 허용 ${closed ? '닫힘' : `잘못(${hits(shut).join(', ')})`}`];
+});
 engine('한도 0 인 정책의 설명은 그 판의 제품 동작(사용량 한도 자원의 사실)을 따름', () => {
   const o = m.buildOntology(G, null);
   const p = o.world.objects.find((x) => x.type === 'TokenQuotaPolicy' && x.props.active === true);

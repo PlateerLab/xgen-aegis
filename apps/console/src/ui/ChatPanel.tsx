@@ -538,8 +538,8 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       const late = reply === 'failed';
       // 대화 모델이 일반 질문(개념 · 용어의 뜻 · 인사 · 쓰는 법)으로 답했으면 그 글만: 화면 규칙 계산 · 찾은 항목 · 목록 · 강조를 붙이지 않는다
       if (g?.general && g.answer) return { text: g.answer, engine: `대화 모델 ${g.model} · 일반 질문 · ${(g.took / 1000).toFixed(1)}초` };
-      // GPT 빈 답은 「화면 규칙 계산이 답을 다 했다」는 뜻이다
-      if (g && (g.answer || rule)) {
+      // GPT 빈 답은 「화면 규칙 계산이 답을 다 했다」는 뜻이다. 시간 상한에 걸려 글 없이 제안만 온 답도 제안을 보인다(서버는 답 글을 지어 붙이지 않는다)
+      if (g && (g.answer || rule || g.proposals.length)) {
         // 답 목록은 질문에 맞는 것만: 화면 규칙이 계산한 목록이 있으면 그것(정확), 없으면 GPT 가 가져온 목록(연결 따라가기 · 조건 검색 · 통제 공백), 그것도 없으면 답이 이름을 부른 항목
         const named = new Set(g.named);
         const src = g.list && g.list.length ? g.list : g.items.filter((it) => named.has(it.id));

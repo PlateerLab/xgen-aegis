@@ -135,6 +135,33 @@ const tpExists = (w: World) => {
   const s = w.setting('TOOL_PERMISSION');
   return s && s.props.exists !== false ? s : undefined;
 };
+/** 일하는 곳을 읽지 못한 에이전트가 있을 때 판정 불가 · 공백 설명에 쓰는 이름(읽지 못한 원본이지 없는 값이 아니다). */
+const PLACE_UNREAD = 'partial:에이전트별 일하는 곳(에이전트 컴퓨터 목록)';
+/** 공백을 낸 규칙이 일부 에이전트를 정하지 못했을 때 설명 끝에 붙이는 말(일부만 읽음). */
+const placeNote = (n: number) => (n ? ` 일하는 곳을 확인하지 못한 에이전트 ${n}개는 빼고 판정했습니다(일부만 읽음).` : '');
+/**
+ * 에이전트가 나가는 통신을 막는 장치가 없는 기존 샌드박스에서 일할 수 있는가(참 · 거짓, 읽은 값으로 정하지 못하면 undefined).
+ * 에이전트 컴퓨터(vm) 에이전트도 기존 샌드박스에 닿는 길이 둘 있다(제품 vm_sandbox.choose_backend):
+ * 동결본이 아닌 에이전트의 배포 대화(chat:)는 늘 기존 샌드박스이고, 나가는 통신을 좁히지 않은(전체 허용 · 예전 설정) 에이전트는
+ * 넘기기(XGEN_VM_FALLBACK, 빈 값은 켬)가 꺼져 있지 않으면 컴퓨터에 닿지 않거나 준비하지 못할 때 기존 샌드박스로 넘어간다.
+ */
+const inSandbox = (w: World, a: Obj): boolean | undefined => {
+  if (a.props.workPlace === 'sandbox') return true;
+  if (a.props.workPlace !== 'vm') return undefined;
+  // 동결본의 배포 대화는 동결 기록(vm_frozen)이 정하고 관리 API 로 읽지 못한다
+  const stage = a.props.stage;
+  const chat = stage === 'deployed' ? (a.props.variant === 'frozen' ? undefined : true) : stage === undefined || stage === 'unknown' ? undefined : false;
+  if (chat) return true;
+  const mode = a.props.egressMode;
+  let fallback: boolean | undefined;
+  if (mode === 'block' || mode === 'allowlist') fallback = false;
+  else if (mode === 'open' || mode === 'legacy') {
+    const s = w.find('Setting', (x) => x.props.key === 'XGEN_VM_FALLBACK');
+    fallback = s ? !/^(off|0|false|no)$/i.test(String(s.props.value ?? '').trim()) : undefined;
+  }
+  if (fallback) return true;
+  return chat === false && fallback === false ? false : undefined;
+};
 
 /** 외부 노출 경로 하위 판정: 조건 · 등급 · 분류 · 제목 · 설명 · 조치. */
 const EXPOSURE_CHECKS: { id: string; hit: (e: Obj, auth: string[]) => boolean; severity: Severity; category: Category; title: string; detail: string; fix: string }[] = [
@@ -564,8 +591,8 @@ export const RULES: Rule[] = [
     },
   },
   {
-    id: 'unjudged-tool', title: '역할 판정 밖 도구', category: 'tool',
-    when: '판정 기능이 있고 역할 판정 밖 도구를 쓰는 에이전트가 있는 경우',
+    id: 'unjudged-db', title: '셸 · 만든 도구의 회사 DB 연결', category: 'tool',
+    when: '판정 기능이 있고, 나가는 통신을 막는 장치가 없는 기존 샌드박스에서 판정 밖 도구를 쓸 수 있는 에이전트(에이전트 컴퓨터 에이전트의 배포 대화 · 넘기기 포함)를 회사 DB 를 허용받지 않은 사용자가 실행할 수 있는 경우',
     run: (w) => {
       const s = tpExists(w);
       if (!s) return [];
@@ -573,21 +600,36 @@ export const RULES: Rule[] = [
       const out: Finding[] = [];
       // 셸 · 만든 도구로 회사 DB 에 직접 연결(역할은 DB 를 막아도 샌드박스가 막지 않음). 판정 스위치와 무관한 경로라 스위치 값을 보지 않는다
       const dbAllowed = (pid: string) => w.out(pid, 'hasRole').some((r) => w.out(r.id, 'allows').some((b) => list(b.props.effects).includes('database')));
+      // 기존 샌드박스에 닿을 수 있는 에이전트만(inSandbox). 정하지 못한 에이전트는 그 에이전트만 모르고, 수를 공백 설명에 남긴다
+      const unknown = agents(w).filter((a) => un(a).some((t) => t.props.location === 'sandbox') && inSandbox(w, a) === undefined);
       const rows = agents(w).flatMap((a) => {
+        if (inSandbox(w, a) !== true) return [];
         const tools = un(a).filter((t) => t.props.location === 'sandbox');
         if (!tools.length) return [];
         const sbs = ids([...w.out(a.id, 'runsIn'), ...tools.flatMap((t) => w.out(t.id, 'runsIn'))].filter((x) => x.type === 'Sandbox')).map((id) => w.get(id)!);
-        const open = sbs.filter((x) => !list(x.props.egressDeny).includes('corp_db'));
+        const open = sbs.filter((x) => x.props.egressControl === 'none' && !list(x.props.egressDeny).includes('corp_db'));
         if (!open.length || !runners(w, a.id).some((pid) => !dbAllowed(pid))) return [];
         return [a, ...tools, ...open];
       });
       if (rows.length) out.push({
-        id: 'unjudged-db', rule: 'unjudged-tool', title: '회사 DB 를 허용받지 않은 사용자가 셸 · 만든 도구로 DB 에 접근 가능', severity: 'high', kind: 'product', category: 'tool',
+        id: 'unjudged-db', rule: 'unjudged-db', title: '회사 DB 를 허용받지 않은 사용자가 셸 · 만든 도구로 DB 에 접근 가능', severity: 'high', kind: 'product', category: 'tool',
         affected: ids(rows), anchor: s.id,
-        detail: '역할로 회사 DB 조회를 막아도 샌드박스의 셸 · 파이썬 · 만든 도구는 판정 밖이고, 샌드박스가 회사 DB 대역을 차단하지 않아 같은 DB 에 직접 연결됩니다.',
+        detail: `역할로 회사 DB 조회를 막아도 샌드박스의 셸 · 파이썬 · 만든 도구는 판정 밖이고, 샌드박스가 회사 DB 대역을 차단하지 않아 같은 DB 에 직접 연결됩니다.${placeNote(unknown.length)}`,
         fix: '셸 · 코드 실행을 판정 대상 묶음으로 두거나 샌드박스에서 회사 DB 대역을 차단합니다.',
         where: '제품 보강',
       });
+      else if (unknown.length) w.need(PLACE_UNREAD);
+      return out;
+    },
+  },
+  {
+    id: 'unjudged-tool', title: '역할 판정 밖 도구', category: 'tool',
+    when: '판정 기능이 있고 역할 판정 밖 도구를 쓰는 에이전트가 있는 경우',
+    run: (w) => {
+      const s = tpExists(w);
+      if (!s) return [];
+      const un = (a: Obj) => w.out(a.id, 'callsTool').filter((t) => t.type === 'AgentTool' && t.props.judged === false);
+      const out: Finding[] = [];
       const users = (pred: (t: Obj) => boolean) => {
         const hit = agents(w).filter((a) => un(a).some(pred));
         return { hit, tools: ids(hit.flatMap((a) => un(a).filter(pred))) };
@@ -870,21 +912,6 @@ export const RULES: Rule[] = [
     },
   },
   {
-    id: 'prompt-scope', title: '조회 범위 제한 문구', category: 'content',
-    when: '에이전트.배포 단계 = 배포됨 이고 조회 범위 제한 문구 = 아니요 인 경우',
-    run: (w) => {
-      const hit = agents(w).filter((a) => a.props.stage === 'deployed' && a.props.promptScope === false);
-      if (!hit.length) return [];
-      return [{
-        id: 'prompt-scope', rule: 'prompt-scope', title: '조회 · 답변 범위 제한 없이 배포', severity: 'mid', kind: 'ops', category: 'content',
-        affected: ids(hit), anchor: w.action('agent.deploy')?.id,
-        detail: '시스템 프롬프트에 조회 · 답변 범위 제한이 없는 채로 배포되었습니다. 배포 결재에서 이 항목을 확인해야 합니다.',
-        fix: '범위 제한 문구를 넣고 재배포 결재를 상신합니다. 결재 양식에 확인 항목을 둡니다.',
-        where: placeOfType('Agent'),
-      }];
-    },
-  },
-  {
     id: 'rsi-records', title: 'RSI 턴 녹화 보존', category: 'content',
     when: 'RSI 턴 녹화 통제가 없거나 적용되지 않고 Agent Geny RSI 에이전트가 있는 경우',
     run: (w) => {
@@ -902,12 +929,10 @@ export const RULES: Rule[] = [
   },
   {
     id: 'sandbox', title: '샌드박스 격리', category: 'isolation',
-    when: '샌드박스가 공용 파드이거나, 셸 격리가 가능한 경우에만 적용되거나, 바깥 연결 차단에 회사 DB 대역 · 플랫폼 내부 서비스가 없거나, 외부 노출 앱이 작업 샌드박스에서 실행되거나, 사본 샌드박스가 대화를 넘어 유지되는 경우',
+    when: '샌드박스가 공용 파드이거나, 셸 격리가 가능한 경우에만 적용되거나, 외부 노출 앱이 작업 샌드박스에서 실행되거나, 사본 샌드박스가 대화를 넘어 유지되는 경우',
     run: (w) => w.ofType('Sandbox').flatMap((s) => {
       const inside = w.in(s.id, 'runsIn');
       const users = ids(inside);
-      const deny = list(s.props.egressDeny);
-      const egressSet = w.setting('SANDBOX_EGRESS_POLICY')?.id;
       const out: Finding[] = [];
       if (s.props.mode === 'legacy') out.push({
         id: `sandbox-legacy:${s.id}`, rule: 'sandbox', title: '샌드박스를 여러 사용자가 한 파드에서 함께 씀', severity: 'high', kind: 'setting', category: 'isolation',
@@ -922,20 +947,6 @@ export const RULES: Rule[] = [
         detail: s.props.confine === 'off' ? '명령을 세션 계정 · 마운트 격리 없이 실행합니다.' : `${s.props.confine === 'unknown' ? '배포 값을 알려 주는 API 가 없어 설정 값을 확인하지 못했습니다. 기본값은 가능한 경우입니다. ' : ''}격리 도구를 쓸 수 없는 환경에서는 격리 없이 셸이 실행됩니다.`,
         fix: `${w.setting('SANDBOX_SHELL_CONFINE')?.title ?? '셸 격리'} 값을 「${fmtSetting('require', 'SANDBOX_SHELL_CONFINE')}」로 변경합니다.`,
         where: '',
-      });
-      if (!deny.includes('corp_db')) out.push({
-        id: `sandbox-corpdb:${s.id}`, rule: 'sandbox', title: '샌드박스에서 회사 DB 대역 연결 가능', severity: 'high', kind: 'product', category: 'isolation',
-        affected: ids([s, ...inside, ...inside.filter((x) => x.type === 'Agent').flatMap((a) => w.out(a.id, 'uses').filter((x) => x.type === 'DbConnection'))]), anchor: egressSet,
-        detail: '노드는 역할 · 연결 공유로 통제되지만 샌드박스 코드는 네트워크로 막아야 같은 자산에 가는 두 경로의 통제가 일치합니다. 셸 · 파이썬이 회사 DB 에 직접 연결해 역할 통제를 우회합니다.',
-        fix: '샌드박스 워커 파드에 회사 DB 대역 차단 네트워크 정책을 적용합니다.',
-        where: '제품 보강',
-      });
-      if (!deny.includes('platform_internal')) out.push({
-        id: `sandbox-internal:${s.id}`, rule: 'sandbox', title: '샌드박스에서 플랫폼 내부 서비스 연결 가능', severity: 'high', kind: 'product', category: 'isolation',
-        affected: [s.id, ...users], anchor: egressSet,
-        detail: '샌드박스 코드가 core · Redis · 플랫폼 DB · MCP 스테이션에 직접 연결할 수 있습니다(구조 판독, 시험 전). core · workflow 는 서명된 신원만 믿지만, MCP 스테이션은 호출자가 보낸 슈퍼유저 값으로 검증을 생략하는 것으로 읽힙니다(7월 버전 기준).',
-        fix: '샌드박스 워커 파드에서 플랫폼 내부 서비스 연결을 차단합니다.',
-        where: '제품 보강',
       });
       const apps = inside.filter((x) => x.type === 'AgentApp' && w.in(x.id, 'exposes').length > 0);
       if (apps.length && inside.some((x) => x.type === 'Agent')) out.push({
@@ -954,6 +965,64 @@ export const RULES: Rule[] = [
       });
       return out;
     }),
+  },
+  {
+    id: 'sandbox-egress', title: '샌드박스 바깥 연결', category: 'isolation',
+    when: '나가는 통신을 막는 장치가 없는 기존 샌드박스에서 일할 수 있는 에이전트(에이전트 컴퓨터 에이전트의 배포 대화 · 넘기기 포함)가 있는 경우',
+    run: (w) => {
+      const out: Finding[] = [];
+      w.ofType('Sandbox').forEach((s) => {
+        // 기존 샌드박스에 닿을 수 있는 에이전트만(inSandbox). 정하지 못한 에이전트는 그 에이전트만 모르고, 수를 공백 설명에 남긴다
+        const all = w.in(s.id, 'runsIn').filter((x) => x.type === 'Agent');
+        const here = all.filter((a) => inSandbox(w, a) === true);
+        const unknown = all.filter((a) => inSandbox(w, a) === undefined);
+        // 막는 장치가 없다는 것은 제품 코드 사실(sbx 근거 vm_network.py). 차단 대상(egressDeny)은 네트워크 정책을 둔 경우의 값(기준안 · 조치가 그래프 사본에 둔다)
+        const deny = list(s.props.egressDeny);
+        if (s.props.egressControl !== 'none') return;
+        if (!here.length) {
+          if (unknown.length && (!deny.includes('corp_db') || !deny.includes('platform_internal'))) w.need(PLACE_UNREAD);
+          return;
+        }
+        const egressSet = w.setting('SANDBOX_EGRESS_POLICY')?.id;
+        if (!deny.includes('corp_db')) out.push({
+          id: `sandbox-corpdb:${s.id}`, rule: 'sandbox-egress', title: '샌드박스에서 회사 DB 대역 연결 가능', severity: 'high', kind: 'product', category: 'isolation',
+          affected: ids([s, ...here, ...here.flatMap((a) => w.out(a.id, 'uses').filter((x) => x.type === 'DbConnection'))]), anchor: egressSet,
+          detail: `노드는 역할 · 연결 공유로 통제되지만 샌드박스 코드는 네트워크로 막아야 같은 자산에 가는 두 경로의 통제가 일치합니다. 셸 · 파이썬이 회사 DB 에 직접 연결해 역할 통제를 우회합니다.${placeNote(unknown.length)}`,
+          fix: '샌드박스 워커 파드에 회사 DB 대역 차단 네트워크 정책을 적용합니다.',
+          where: '제품 보강',
+        });
+        if (!deny.includes('platform_internal')) out.push({
+          id: `sandbox-internal:${s.id}`, rule: 'sandbox-egress', title: '샌드박스에서 플랫폼 내부 서비스 연결 가능', severity: 'high', kind: 'product', category: 'isolation',
+          affected: ids([s, ...here]), anchor: egressSet,
+          detail: `샌드박스 코드가 core · Redis · 플랫폼 DB · MCP 스테이션에 직접 연결할 수 있습니다(구조 판독, 시험 전). core · workflow 는 서명된 신원만 믿지만, MCP 스테이션은 호출자가 보낸 슈퍼유저 값으로 검증을 생략하는 것으로 읽힙니다(7월 버전 기준).${placeNote(unknown.length)}`,
+          fix: '샌드박스 워커 파드에서 플랫폼 내부 서비스 연결을 차단합니다.',
+          where: '제품 보강',
+        });
+      });
+      return out;
+    },
+  },
+  {
+    id: 'vm-egress', title: '에이전트 컴퓨터 바깥 연결', category: 'isolation',
+    when: '에이전트 컴퓨터에서 일하는 에이전트의 나가는 통신 정책이 전체 허용이거나, 정책 · 관리자 기본값이 없고 예전 전역 설정이 모든 공인 주소를 여는 경우',
+    run: (w) => {
+      const out: Finding[] = [];
+      // 에이전트 컴퓨터는 그 에이전트의 나가는 통신 정책 값대로: 전체 허용, 또는 정책 · 관리자 기본값이 없고 예전 전역 설정이 모든 공인 주소를 여는 경우(egressPublic).
+      // 차단 · 부분 허용은 플랫폼 주소와 관리자가 지목한(또는 결재로 연) 대상만 열려 통제된 것으로 본다. 값을 읽지 못한 에이전트는 그 에이전트만 모른다
+      const vm = agents(w).filter((a) => a.props.workPlace === 'vm');
+      const pub = vm.filter((a) => a.props.egressPublic === true);
+      const vmUnknown = vm.filter((a) => a.props.egressPublic === undefined).length;
+      const vmSet = w.find('Setting', (x) => x.props.key === 'XGEN_VM_EGRESS_MODE');
+      if (pub.length) out.push({
+        id: 'vm-egress-public', rule: 'vm-egress', title: '에이전트 컴퓨터에서 모든 공인 주소로 나갈 수 있음', severity: 'mid', kind: 'ops', category: 'isolation',
+        affected: ids(pub), anchor: vmSet?.id,
+        detail: `나가는 통신 정책이 전체 허용이거나, 정책과 관리자 기본값이 없어 예전 전역 설정이 모든 공인 주소를 엽니다. 에이전트 코드가 바깥 인터넷 어디로든 데이터를 보낼 수 있습니다. 사설 대역은 따로 지목한 대상만 열립니다.${vmUnknown ? ` 나가는 통신 정책을 확인하지 못한 에이전트 ${vmUnknown}개는 빼고 판정했습니다(일부만 읽음).` : ''}`,
+        fix: '이 에이전트들의 나가는 통신 정책을 차단 또는 부분 허용으로 변경합니다. 정책을 정하지 않은 에이전트는 관리자 기본값을 정합니다.',
+        where: String(vmSet?.props.menu ?? ''),
+      });
+      else if (vmUnknown) w.need('partial:에이전트 컴퓨터의 나가는 통신 정책(에이전트 컴퓨터 목록 · 기본 통신 설정)');
+      return out;
+    },
   },
   {
     id: 'smtp', title: '메일 허용 도메인', category: 'isolation',

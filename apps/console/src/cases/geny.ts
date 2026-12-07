@@ -813,8 +813,8 @@ export const CODE_FACT_LINKS: Link[] = [
 const GATED_KINDS = new Set([...RESOURCE_GATES.map(([r]) => r), ...CODE_FACT_LINKS.filter((x) => x.type === 'gatedBy').map((x) => x.from)]);
 CODE_FACT_LINKS.push(...RESOURCE_KINDS.filter((k) => !GATED_KINDS.has(k.id)).map((k) => l('gatedBy', k.id, 'act-config-change')));
 
-// 에이전트 노드 값(시험 Geny 가 모두 같은 기본값)
-const RUN = { maxIterations: 20, contextWindow: 0, compaction: true };
+// 에이전트 노드 값(시험 Geny 가 모두 같은 기본값)과 일하는 곳(시험 Geny 는 모두 기존 샌드박스)
+const RUN = { maxIterations: 20, contextWindow: 0, compaction: true, workPlace: 'sandbox' };
 const tq = (id: string, name: string, targetType: string, period: string, deployScope: string, tokenLimit: number, onExceed: string, more: Obj['props'] = {}) =>
   o(id, 'TokenQuotaPolicy', name, { targetType, period, scope: 'total', deployScope, tokenLimit, onExceed, active: true, origin: 'synced', ...more });
 // 정책 기준 사용량(아이디, 정책, 사용자, 토큰). 사용량 0 은 두지 않는다
@@ -915,15 +915,15 @@ const objects: Obj[] = [
   o('p-new', 'Person', '신규 입사자', { department: '디지털영업부', isSuperuser: false, status: 'active' }),
   o('p-guest', 'Person', '협력사 계정', { department: 'IT기획부', isSuperuser: false, status: 'active' }),
 
-  o('ag-report', 'Agent', '일일 연체 리포트 Geny', { engine: 'geny', stage: 'deployed', riskGrade: 'medium', runs90d: 412, shared: true, promptScope: true, modelEndpoint: 'catalog', ...RUN }),
-  o('ag-loan', 'Agent', '여신 심사 보조 Geny', { engine: 'geny', stage: 'pending', riskGrade: 'none', runs90d: 37, shared: false, promptScope: true, modelEndpoint: 'catalog', ...RUN }),
-  o('ag-rule', 'Agent', '내규 QA Geny', { engine: 'geny', stage: 'deployed', riskGrade: 'none', runs90d: 1284, shared: true, promptScope: false, modelEndpoint: 'catalog', ...RUN }),
-  o('ag-audit', 'Agent', '상시감사 점검 Geny', { engine: 'geny', stage: 'deployed', riskGrade: 'high', runs90d: 96, shared: true, promptScope: true, modelEndpoint: 'catalog', ...RUN }),
-  o('ag-terminal', 'Agent', '단말 화면 안내 Geny', { engine: 'geny', stage: 'idle', riskGrade: 'none', runs90d: 58, shared: false, promptScope: true, modelEndpoint: 'override', ...RUN }),
-  o('ag-mkt', 'Agent', '상품 안내 문구 Geny', { engine: 'geny', stage: 'idle', riskGrade: 'none', runs90d: 203, shared: true, promptScope: false, modelEndpoint: 'catalog', ...RUN }),
-  o('ag-month', 'Agent', '월말 집계 Geny', { engine: 'geny', stage: 'idle', riskGrade: 'none', runs90d: 12, shared: false, promptScope: true, modelEndpoint: 'catalog', ...RUN }),
-  o('ag-rsi', 'Agent', '자기 개선 실험 Geny(RSI)', { engine: 'geny_rsi', stage: 'idle', riskGrade: 'none', runs90d: 26, shared: false, promptScope: false, modelEndpoint: 'catalog', ...RUN }),
-  o('ag-personal', 'Agent', '개인 업무 Geny', { engine: 'geny', stage: 'idle', riskGrade: 'none', runs90d: 89, shared: false, promptScope: false, modelEndpoint: 'catalog', ...RUN }),
+  o('ag-report', 'Agent', '일일 연체 리포트 Geny', { engine: 'geny', stage: 'deployed', riskGrade: 'medium', runs90d: 412, shared: true, modelEndpoint: 'catalog', ...RUN }),
+  o('ag-loan', 'Agent', '여신 심사 보조 Geny', { engine: 'geny', stage: 'pending', riskGrade: 'none', runs90d: 37, shared: false, modelEndpoint: 'catalog', ...RUN }),
+  o('ag-rule', 'Agent', '내규 QA Geny', { engine: 'geny', stage: 'deployed', riskGrade: 'none', runs90d: 1284, shared: true, modelEndpoint: 'catalog', ...RUN }),
+  o('ag-audit', 'Agent', '상시감사 점검 Geny', { engine: 'geny', stage: 'deployed', riskGrade: 'high', runs90d: 96, shared: true, modelEndpoint: 'catalog', ...RUN }),
+  o('ag-terminal', 'Agent', '단말 화면 안내 Geny', { engine: 'geny', stage: 'idle', riskGrade: 'none', runs90d: 58, shared: false, modelEndpoint: 'override', ...RUN }),
+  o('ag-mkt', 'Agent', '상품 안내 문구 Geny', { engine: 'geny', stage: 'idle', riskGrade: 'none', runs90d: 203, shared: true, modelEndpoint: 'catalog', ...RUN }),
+  o('ag-month', 'Agent', '월말 집계 Geny', { engine: 'geny', stage: 'idle', riskGrade: 'none', runs90d: 12, shared: false, modelEndpoint: 'catalog', ...RUN }),
+  o('ag-rsi', 'Agent', '자기 개선 실험 Geny(RSI)', { engine: 'geny_rsi', stage: 'idle', riskGrade: 'none', runs90d: 26, shared: false, modelEndpoint: 'catalog', ...RUN }),
+  o('ag-personal', 'Agent', '개인 업무 Geny', { engine: 'geny', stage: 'idle', riskGrade: 'none', runs90d: 89, shared: false, modelEndpoint: 'catalog', ...RUN }),
   o('ag-report-pub', 'Agent', '연체 리포트 Geny 배포본', { engine: 'geny', stage: 'idle', variant: 'publication', shared: false, runs90d: 0, ...RUN }),
   o('ag-personal-frozen', 'Agent', '개인 업무 Geny 고정본', { engine: 'geny', stage: 'idle', variant: 'frozen', shared: false, runs90d: 0, ...RUN }),
   o('rel-report-pub', 'ReleaseRecord', '연체 리포트 Geny 배포본 기록', { at: '2026-09-26', fromVersion: 'v3', definitionHash: 'sha-report-v3', warnings: [], envListed: false }),
@@ -957,7 +957,8 @@ const objects: Obj[] = [
   o('gt-self', 'AgentTool', '자기 설정 변경 · 에이전트 만들기', { family: 'WorkflowSelf · agent_builder', location: 'server', mutates: 'owner_state', releaseTurn: 'removed', judged: false, gate: 'agent_builder', evidence: 'WF editor/geny_bridge/agent_builder.py:45' }),
   o('gt-app', 'AgentTool', '앱 만들기 · 배포', { family: 'AppCreate · AppPublish · AppDeploy · AppDelete', location: 'sandbox', mutates: 'owner_state', releaseTurn: 'removed', judged: false, gate: 'env:XGEN_APPS_ENABLED', evidence: 'WF editor/geny_bridge/app_tools.py:92-94' }),
   o('gt-device', 'AgentTool', '사용자 PC 도구', { family: 'UserPc · _UserPcRun · Shell · CopyToWorkspace · CopyFromWorkspace · 커넥터 브라우저 · mcp_local_*', location: 'user_pc', judged: false }),
-  o('sbx', 'Sandbox', '샌드박스 러너', { mode: 'control', confine: 'auto', egressDeny: [], releaseScope: 'conversation' }),
+  // 나가는 통신: 기존 샌드박스(파드)에는 막는 장치가 없다(근거 geny-evidence 의 sbx, vm_network.py:21-22). 차단 목록을 비운 값으로 박아 두지 않는다
+  o('sbx', 'Sandbox', '샌드박스 러너', { mode: 'control', confine: 'auto', egressControl: 'none', releaseScope: 'conversation' }),
   // Geny 별 자원: 한도 임박(연체 리포트 샌드박스) · 한도 초과와 보류 파일(연체 리포트 작업 공간) · 제한 없음(개인 업무 샌드박스)
   o('sbx-report', 'AgentSandbox', '연체 리포트 Geny 샌드박스', { quotaMB: 20480, custom: false, usedMB: 18000, pods: 2 }),
   o('sbx-personal', 'AgentSandbox', '개인 업무 Geny 샌드박스', { quotaMB: 0, custom: true, usedMB: 12000, pods: 1 }),

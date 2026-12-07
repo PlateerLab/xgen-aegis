@@ -23,10 +23,10 @@ for f in ("src/model/rules.ts", "src/model/rulesInfra.ts"):
 ADDED = {
     "G3": ["resource-invisible", "serving-unmanaged-host", "infra-gpu-unmeasured"],
     "A3": ["exception-stale", "release-incomplete", "infra-image-unpinned", "infra-drift", "serving-mismatch", "serving-not-loaded"],
-    "P1": ["release-tool-open", "schedule-bypass"],
+    "P1": ["release-tool-open", "schedule-bypass", "unjudged-db"],
     "P4": ["auth-key", "admin-session", "llm-key-shared", "runner-token", "infra-secret-in-config"],
     "P5": ["resource-orphan"],
-    "X1": ["pkg-public", "infra-sandbox-network", "infra-netpolicy", "infra-outbound-wildcard", "infra-host-access", "infra-unsecured", "infra-nodeport"],
+    "X1": ["pkg-public", "infra-sandbox-network", "infra-netpolicy", "infra-outbound-wildcard", "infra-host-access", "infra-unsecured", "infra-nodeport", "sandbox-egress", "vm-egress"],
     "X4": ["storage-encryption"],
     "X5": ["model-external", "model-endpoint-override", "serving-external-aux", "infra-storage-public"],
     "O1": ["resource-unlogged"],

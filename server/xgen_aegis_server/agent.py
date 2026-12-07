@@ -31,7 +31,7 @@ MAX_OUT = 900
 # 질문 하나에 쓰는 시간 전체 상한(초). 화면(콘솔 ChatPanel)은 /ask 를 60초 기다리고 못 받으면 화면 규칙으로 답한다:
 # 그보다 먼저 답을 돌려주도록 도구 호출 회마다 남은 시간을 그 회의 대기 시간으로 쓰고, 다 쓰면 그때까지 본 것으로 답한다
 BUDGET_S = float(os.getenv("AEGIS_ASK_BUDGET_S", "45"))
-# 다듬기 질문(답의 수 · 정렬 기준 다시 쓰기, 바꿔 달라는 말인지 다시 묻기)은 남은 시간이 이보다 많을 때만 한다(한 번에 보통 2~6초, 12-01 실측)
+# 다시 쓰기 질문(도구 결과에 없는 수 · 내지 않은 제안 · 칸 key)은 남은 시간이 이보다 많을 때만 한다(한 번에 보통 2~6초, 12-01 실측)
 POLISH_S = 8.0
 
 
@@ -41,7 +41,10 @@ class Late(Exception):
 SYSTEM = """너는 {WHO}AI 거버넌스 관제 도우미다. Aegis 그래프({GROUPS})를 도구로 조회해 질문과 같은 언어로 답한다(한국어 질문이면 한국어로만, 다른 언어 글자를 섞지 않는다. 항목 이름은 그대로).
 규칙:
 - 사실은 도구 결과에서만 가져온다. 결과에 없는 수치 · 이름을 만들지 않는다. 항목 이름은 결과 표기 그대로 「」로 감싼다.
+- 문체: 결론(수 · 이름 · 예 · 아니요)을 먼저 쓴다. 설명 · 결과는 「~합니다」 체로 쓰고 해야 할 일은 「~하십시오」로 쓴다. 해요체 · 「~하세요 · ~해 주세요」는 쓰지 않는다. 업무어로 쓰고, 내부 키 · 영문 코드 · id 는 답에 쓰지 않는다. 통제 공백은 「통제 공백」 한 이름으로만 부르고 다른 이름으로 바꿔 부르지 않는다.
 - 질문에 맞는 도구를 먼저 부른다. 이름이 나오면 get_item, 조건 · 개수 · 순위는 find_items, 통제 공백은 list_gaps, 무엇과 이어졌는지는 related, 그 밖은 search_graph.
+- 그래프의 종류(이름 항목 수(설명)): {TYPES}. 질문이 어느 종류를 묻는지는 이 이름 · 설명을 보고 정하고, find_items · related · type_info 의 type 은 이 이름 그대로 쓴다. 조건으로 찾기 전에 그 종류의 속성 이름 · 값 표기를 모르면 type_info 로 본다.
+- 화면은 답 아래에 목록 하나를 보인다. 목록 도구(find_items · related · list_gaps)는 결과마다 list_id 를 준다. 따로 고르지 않으면 마지막으로 가져온 목록이 화면 목록이다. 답이 말하는 목록이 그것이 아니거나 여러 목록을 함께 말하면(종류별로 나눠 센 경우) 답하기 전에 answer_list 로 그 list_id 를 고른다.
 - 「확정 계산」이 주어지면 그 문장과 항목 목록은 화면이 답 맨 앞에 그대로 보여 준다. 너는 그 문장 · 수치 · 항목 이름을 되풀이하지 않는다. 확정 계산이 질문의 답을 다 했으면 아무것도 쓰지 않고(빈 답) 끝낸다. 질문이 그 너머(문제 · 원인 · 할 일 · 고치기)를 물을 때만 1~2문장으로 답한다. 필요하면 그 항목들을 get_item 으로 열어 보고, 고쳐 달라는 질문이면 조치를 제안한다.
 - 「화면 규칙」, 「확정 계산」, 「도구」 같은 내부 말을 답에 쓰지 않는다.
 - 확정 계산이 질문의 일부만 다뤘으면 나머지에 대한 답을 그 대상 이름과 함께 말한다. 대상 없이 「없습니다」만 쓰지 않는다.
@@ -85,7 +88,7 @@ TOOLS = [
      "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}},
     {"type": "function", "function": {"name": "get_item", "description": "항목 하나의 전체 속성 · 연결 · 걸린 통제 공백 · 할 수 있는 조치(actions). 이름 또는 id.",
      "parameters": {"type": "object", "properties": {"ref": {"type": "string"}}, "required": ["ref"]}}},
-    {"type": "function", "function": {"name": "find_items", "description": "종류별 항목을 속성 조건으로 거르고 세고 정렬한다. 종류 · 속성 이름은 그래프 표기 그대로 쓴다(맥락의 「질문에 나온 종류」 참고). 연결은 「<이어진 종류> 수」 속성으로 거른다{LINK_EX}. 이어진 항목의 속성은 「<이어진 종류>.<속성>」 으로 거른다(이어진 것 중 하나라도 맞으면){DOT_EX}. 질문의 조건은 모두 where 에 넣어 한 번에 센다.",
+    {"type": "function", "function": {"name": "find_items", "description": "종류별 항목을 속성 조건으로 거르고 세고 정렬한다. 종류 · 속성 이름은 그래프 표기 그대로 쓴다(규칙의 종류 목록 · type_info 참고). 연결은 「<이어진 종류> 수」 속성으로 거른다{LINK_EX}. 이어진 항목의 속성은 「<이어진 종류>.<속성>」 으로 거른다(이어진 것 중 하나라도 맞으면){DOT_EX}. 질문의 조건은 모두 where 에 넣어 한 번에 센다.",
      "parameters": {"type": "object", "properties": {
          "type": {"type": "string", "description": "종류 이름(그래프 표기)"},
          "where": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 3, "maxItems": 3}, "description": "[속성 이름, 연산(= != 포함 >= <= > <), 값] 목록. 날짜는 YYYY-MM-DD"},
@@ -96,6 +99,10 @@ TOOLS = [
      "parameters": {"type": "object", "properties": {"severity": {"type": "string"}, "category": {"type": "string"}, "item": {"type": "string", "description": "이 항목에 걸린 공백만(이름 또는 id). 제목에 이 말이 든 공백도 나온다"}, "query": {"type": "string", "description": "제목 · 조치에 든 낱말(띄어쓰기로 여럿)"}, "rule": {"type": "string", "description": "판정 규칙 이름(search_graph 의 gap_rules). 그 규칙에 걸린 공백 전부"}, "limit": {"type": "integer"}}}}},
     {"type": "function", "function": {"name": "related", "description": "항목에서 연결을 따라가(최대 3다리) 특정 종류의 항목을 찾는다. 모르는 종류 이름이면 이어진 종류를 돌려준다. via 를 주면 그 이름의 연결만 따라간다(연결 이름은 그래프 표기 그대로).{VIA}",
      "parameters": {"type": "object", "properties": {"ref": {"type": "string"}, "type": {"type": "string"}, "hops": {"type": "integer"}, "via": {"type": "array", "items": {"type": "string"}}}, "required": ["ref"]}}},
+    {"type": "function", "function": {"name": "type_info", "description": "종류의 항목 수 · 속성 이름과 값 예시 · 연결 수 속성(「<이어진 종류> 수」). 조건 검색 전에 그 종류의 속성 이름 · 값 표기를 모르면 부른다. 종류 이름은 규칙의 종류 목록 그대로, 여럿이면 함께.",
+     "parameters": {"type": "object", "properties": {"types": {"type": "array", "items": {"type": "string"}}}, "required": ["types"]}}},
+    {"type": "function", "function": {"name": "answer_list", "description": "화면이 답 아래에 보일 목록을 고른다. 목록 도구(find_items · related · list_gaps) 결과의 list_id 를 준다. 여럿이면 그 차례로 합쳐 보인다. 부르지 않으면 마지막으로 가져온 목록이 보인다.",
+     "parameters": {"type": "object", "properties": {"list_ids": {"type": "array", "items": {"type": "string"}}}, "required": ["list_ids"]}}},
     {"type": "function", "function": {"name": "propose_action", "description": "사람이 적용할 조치를 제안한다(직접 바꾸지 않음). op 는 get_item 의 actions[].op. values 는 그 조치의 입력 칸(actions[].fields) key → 값.",
      "parameters": {"type": "object", "properties": {"target": {"type": "string"}, "op": {"type": "string"}, "reason": {"type": "string"}, "values": {"type": "object", "description": "입력 칸 key → 값(질문이 말한 값. 참거짓 칸은 true · false, 고르는 칸은 options 의 key)", "additionalProperties": True}}, "required": ["target", "op", "reason"]}}},
 ]
@@ -133,11 +140,13 @@ class Session:
         self.followup = False
         self.touched: List[str] = []
         self.proposals: List[Dict[str, str]] = []
-        # 마지막으로 가져온 목록(related · find_items · list_gaps). 화면은 이 목록을 답 목록으로 보여 준다
+        # 마지막으로 가져온 목록(related · find_items · list_gaps). 모델이 answer_list 로 고르지 않으면 화면은 이 목록을 답 목록으로 보여 준다.
+        # 모델에게는 앞 몇 개만 보이지만 이 목록은 조건에 맞는 것 전부다(답이 말한 수와 화면 목록 수가 같게)
         self.last_list: List[str] = []
-        self.list_by = ""
-        # 도구가 낸 목록 전부(도구, 항목, 전체 수). 답 목록은 질문의 머리 종류 목록으로 고른다
-        self.lists: List[Any] = []
+        # 목록 도구가 낸 목록 전부: list_id → {도구, 종류, 항목}. 모델은 이 id 로 답 목록을 고른다(answer_list)
+        self.lists: Dict[str, Dict[str, Any]] = {}
+        # 모델이 answer_list 로 고른 답 목록(고르지 않았으면 None)
+        self.chosen: Optional[List[str]] = None
         # 정렬해서 낸 목록 → (정렬 속성, 방향). 답 목록이 이 목록이면 답과 목록 줄에 그 기준 · 값을 보인다
         self.sorted_lists: Dict[tuple, tuple] = {}
         self.used: List[Dict[str, Any]] = []
@@ -199,6 +208,14 @@ class Session:
     def near(self, u: str) -> List[str]:
         """바로 이어진 항목(통제 공백 빼고)."""
         return [x for x in self.adj.get(u, []) if self.idx.type_of.get(x) not in (None, A.GAP)]
+
+    def keep_list(self, tool: str, ids: List[str]) -> str:
+        """목록 도구가 낸 목록 전부를 남기고 그 list_id 를 돌려준다. 마지막 목록이 기본 답 목록이다."""
+        lid = f"L{len(self.lists) + 1}"
+        labels = list(dict.fromkeys(self.idx.type_label.get(self.idx.type_of.get(u, ""), "") for u in ids))
+        self.lists[lid] = {"tool": tool, "types": [x for x in labels if x], "ids": list(ids)}
+        self.last_list = list(ids)
+        return lid
 
     def brief(self, u: str, n_attrs: int = 5) -> Dict[str, Any]:
         self.touched.append(u)
@@ -323,18 +340,16 @@ class Session:
             have = [u for u in ids if val(u) is not None]
             have.sort(key=lambda u: val(u), reverse=not asc)
             ids = have + [u for u in ids if val(u) is None]
-            self.sorted_lists[tuple(ids[:30])] = (sort_by, "asc" if asc else "desc")
+            self.sorted_lists[tuple(ids)] = (sort_by, "asc" if asc else "desc")
         lim = max(1, min(int(limit or 15), 30))
-        self.last_list = ids[:30]
-        self.list_by = "find_items"
-        self.lists.append(("find_items", ids[:30], len(ids)))
+        lid = self.keep_list("find_items", ids)
         items = [self.brief(u) for u in ids[:lim]]
         if sort_by:
             # 정렬 값은 앞 속성 몇 개에 들지 않아도 항목마다 보인다(답이 기준 값을 말할 수 있게)
             for it in items:
                 it["attrs"][sort_by] = str(self.idx.gap_count.get(it["id"], 0)) if sort_by == "통제 공백" else self.attr_of[it["id"]].get(sort_by)
-            return {"count": len(ids), "sorted_by": sort_by, "order": "asc" if asc else "desc", "items": items}
-        return {"count": len(ids), "items": items}
+            return {"list_id": lid, "count": len(ids), "sorted_by": sort_by, "order": "asc" if asc else "desc", "items": items}
+        return {"list_id": lid, "count": len(ids), "items": items}
 
     def list_gaps(self, severity: str = "", category: str = "", item: str = "", limit: int = 15, query: str = "", rule: str = "") -> Dict[str, Any]:
         gs = self._gaps()
@@ -360,12 +375,10 @@ class Session:
         lim = max(1, min(int(limit or 15), 30))
         for g in gs[:lim]:
             self.touched.append(g["id"])
-        self.last_list = [g["id"] for g in gs[:30]]
-        self.list_by = "list_gaps"
-        self.lists.append(("list_gaps", self.last_list, len(gs)))
+        lid = self.keep_list("list_gaps", [g["id"] for g in gs])
         if not gs:
-            return {"count": 0, "gaps": [], "note": "이 조건으로는 없습니다. 「없다」고 답하기 전에 질문의 말로 search_graph 를 불러 통제 공백을 다시 찾으세요."}
-        return {"count": len(gs), "gaps": [{"id": g["id"], "title": g["title"], "severity": g["severity"], "category": g["category"], "kind": g["kind"],
+            return {"list_id": lid, "count": 0, "gaps": [], "note": "이 조건으로는 없습니다. 「없다」고 답하기 전에 질문의 말로 search_graph 를 불러 통제 공백을 다시 찾으세요."}
+        return {"list_id": lid, "count": len(gs), "gaps": [{"id": g["id"], "title": g["title"], "severity": g["severity"], "category": g["category"], "kind": g["kind"],
                                             "fix": g["fix"], "affected": len(g["affected"]), "anchor": self.idx.label_of.get(g.get("anchor") or "", None),
                                             "anchor_id": g.get("anchor")} for g in gs[:lim]]}
 
@@ -412,11 +425,9 @@ class Session:
         found = [y for y, d in hits if d == nearest]
         farther = len(hits) - len(found)
         self.touched.append(u)
-        # 연결 따라가기를 잇달아 부르면(에이전트 도구 · 도구 묶음 …) 한 목록으로 모은다
-        prev = self.last_list if self.list_by == "related" else []
-        self.last_list = list(dict.fromkeys(prev + found))[:30]
-        self.list_by = "related"
-        self.lists.append(("related", self.last_list, len(self.last_list)))
+        # 찾은 것 전부가 이 목록이다(모델에게 보이는 앞 20개만 자르지 않는다: 도구가 알린 수와 화면 목록 수가 같게).
+        # 여러 번 따라간 목록(에이전트 도구 · 도구 묶음 …)을 함께 보일지는 모델이 answer_list 로 정한다
+        lid = self.keep_list("related", found)
 
         def path(y: str) -> str:
             parts = [self.idx.label_of[y]]
@@ -426,10 +437,43 @@ class Session:
                 parts.append(self.idx.label_of[x])
                 y = x
             return " ← ".join(parts)
-        out = {"from": self.idx.label_of[u], "count": len(found), "hops": nearest, "items": [self.brief(y, 3) | {"path": path(y)} for y in found[:20]]}
+        out = {"list_id": lid, "from": self.idx.label_of[u], "count": len(found), "hops": nearest, "items": [self.brief(y, 3) | {"path": path(y)} for y in found[:20]]}
         if farther:
             out["farther"] = f"{nearest + 1}다리 이상 건너 이어진 것 {farther}개는 빼고 셌습니다"
         return out
+
+    def type_info(self, types: Any = None) -> Dict[str, Any]:
+        """종류의 항목 수 · 속성 이름과 값 예시 · 연결 수 속성. 어느 종류를 볼지는 모델이 종류 목록(이름 · 설명)을 보고 정한다."""
+        out: Dict[str, Any] = {}
+        for name in (types if isinstance(types, list) else [types])[:4]:
+            ts = self.types(str(name or ""))
+            if not ts:
+                out[str(name)] = {"error": "모르는 종류입니다. 종류 목록의 이름 그대로 쓰세요."}
+                continue
+            for t in ts[:2]:
+                members = [u for u, x in self.idx.type_of.items() if x == t]
+                vals: Dict[str, List[str]] = {}
+                for u in members:
+                    for k, v in self.attr_of[u].items():
+                        if str(v) not in vals.setdefault(k, []) and len(vals[k]) <= 16:
+                            vals[k].append(str(v))
+                # 고르는 값(숫자가 아닌 값이 16종 이하: 사건 · 분류 · 단계)은 값을 다 보인다(「로그인 실패」 처럼 정확한 값으로 거르게). 나머지는 예 3개
+                for k, vs in vals.items():
+                    if len(vs) > 16 or all(re.fullmatch(r"[\d,.\s:-]+", x) for x in vs):
+                        vals[k] = vs[:3]
+                own = [k for k in vals if k not in self.link_attr]
+                out[self.idx.type_label.get(t, t)] = {"count": len(members), "attrs": {k: vals[k] for k in own[:30]},
+                                                      "link_attrs": [k for k in vals if k in self.link_attr]}
+        return out
+
+    def answer_list(self, list_ids: Any = None) -> Dict[str, Any]:
+        """화면이 답 아래에 보일 목록을 모델이 고른다: 목록 도구가 돌려준 list_id(여럿이면 그 차례로 합친다)."""
+        ids = [str(x) for x in (list_ids if isinstance(list_ids, list) else [list_ids]) if x]
+        if not ids or any(x not in self.lists for x in ids):
+            return {"error": "모르는 list_id 입니다. 목록 도구 결과의 list_id 를 그대로 쓰세요.",
+                    "lists": {k: {"tool": v["tool"], "types": v["types"], "count": len(v["ids"])} for k, v in self.lists.items()}}
+        self.chosen = list(dict.fromkeys(u for x in ids for u in self.lists[x]["ids"]))
+        return {"ok": True, "count": len(self.chosen)}
 
     def propose_action(self, target: str, op: str, reason: str, values: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         u = self.resolve(target)
@@ -566,6 +610,16 @@ def _numbers(text: str) -> set:
     return {x.replace(",", "") for x in re.findall(r"\d[\d,]*(?:\.\d+)?", re.sub(r"「[^」]*」", " ", text or ""))}
 
 
+def _seen_numbers(text: str) -> set:
+    """모델이 본 글(질문 · 맥락 · 도구 결과) 속의 수 전부(이름 안의 수도). 날짜 조각(2026-12-07 의 07)은 7 로 맞춘다."""
+    return {_norm_num(x) for x in re.findall(r"\d[\d,]*(?:\.\d+)?", text or "")}
+
+
+def _norm_num(x: str) -> str:
+    x = x.replace(",", "")
+    return str(float(x)).rstrip("0").rstrip(".") if "." in x else str(int(x))
+
+
 def missing_config() -> List[str]:
     """비어 있는 모델 설정의 이름(서버가 뜨기 전에 본다). 키는 여기서 보지 않는다(없으면 available 이 거짓, 대화만 꺼진다)."""
     return [n for n, v in (("AEGIS_LLM_URL", LLM_URL), ("AEGIS_LLM_MODEL", LLM_MODEL)) if not v]
@@ -609,6 +663,11 @@ def vocab(idx: A.AegisIndex) -> Dict[str, str]:
     v: Dict[str, str] = {}
     v["WHO"] = f"{idx.product} 설치를 지키는 Aegis 의 " if idx.product else "Aegis 의 "
     v["GROUPS"] = " · ".join([*gl.values(), A.GAP_LABEL])
+    # 종류 목록: 그래프에 있는 종류의 이름 · 항목 수 · 설명(내보낸 그래프에 설명이 있으면). 질문이 어느 종류를 묻는지는 모델이 이것을 보고 정한다
+    have: Dict[str, int] = {}
+    for t in idx.type_of.values():
+        have[t] = have.get(t, 0) + 1
+    v["TYPES"] = ", ".join(f"{tl.get(t, t)} {have[t]}" + (f"({idx.type_desc[t]})" if idx.type_desc.get(t) else "") for t in _ordered(have))
     # 쓰인 수: 주체 묶음(스키마 묶음 id subject)의 항목에서 그 종류로 가는 연결 이름이 든 숫자 속성 중 가장 짧은 이름(「실행」 연결 → 「90일 실행」)
     usage: Dict[str, str] = {}
     for (ta, p, tb) in _ordered(count):
@@ -699,39 +758,9 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
                    + (f", 기준 항목 「{idx.label_of[anchor]}」 id {anchor}" if anchor in idx.node else "") + (f", 걸린 항목 {scope}" if scope else "")
                    + (", 엔진이 돌려 보고 닫히는 것을 확인한 조치 차례 " + " → ".join(f"{x['label']}(대상 「{idx.label_of.get(x['target'], x['target'])}」 id {x['target']}, 조작 {x['op']})" for x in g["plan"][:6])
                       + (" · 사람 · 에이전트 쪽 조치" if g.get("planSubjectSide") else "") if g.get("plan") else "") + ")")
-    # 질문에 나온 종류 말(옴니퓨즈 종류 링크)과 그 종류의 실제 속성 · 값 예시: 조건 검색을 처음부터 맞는 표기로 하게 한다
-    kinds = [c[2:] for c in A.AegisGraph(idx, question)._class_hits() if c[2:] != A.GAP][:3]
-    for t in kinds:
-        vals: Dict[str, List[str]] = {}
-        members = [u for u, x in idx.type_of.items() if x == t]
-        for u in members:
-            for k, v in s.attr_of[u].items():
-                if str(v) not in vals.setdefault(k, []) and len(vals[k]) <= 16:
-                    vals[k].append(str(v))
-        # 고르는 값(숫자가 아닌 값이 16종 이하: 사건 · 분류 · 단계)은 값을 다 보인다(「로그인 실패」 처럼 정확한 값으로 거르게). 나머지는 예 3개
-        for k, vs in vals.items():
-            if len(vs) > 16 or all(re.fullmatch(r"[\d,.\s:-]+", x) for x in vs):
-                vals[k] = vs[:3]
-        # 질문에 함께 나온 다른 종류와의 연결 수 속성은 꼭 보인다(「결재선 없는 결재 필수 행위」 → 결재선 수)
-        linked = [f"{idx.type_label.get(t2, t2)} 수" for t2 in kinds if t2 != t]
-        # 질문에 이름이 나온 속성(「공유」 Geny → 공유) 먼저, 그다음 앞쪽 속성
-        qn = A._flat(question)
-        own = [k for k in vals if k not in s.link_attr]
-        inq = [k for k in own if len(A._flat(k)) >= 2 and A._flat(k) in qn]
-        shown = list(dict.fromkeys(inq + own[:6])) + [k for k in linked if k in vals]
-        attrs = "; ".join(f"{k}: {' / '.join(vals[k])}" for k in shown)
-        for t2 in [x for x in kinds if x != t]:
-            nv: Dict[str, List[str]] = {}
-            for u in [x for x, y in idx.type_of.items() if y == t2][:200]:
-                for k, v in s.attr_of[u].items():
-                    if k not in s.link_attr and str(v) not in nv.setdefault(k, []) and len(nv[k]) < 3:
-                        nv[k].append(str(v))
-            lab2 = idx.type_label.get(t2, t2)
-            pick = list(dict.fromkeys([k for k in nv if len(A._flat(k)) >= 2 and (A._flat(k) in qn or any(A._flat(x) in qn for x in nv[k] if len(A._flat(x)) >= 2))] + list(nv)[:5]))
-            attrs += ("; " if attrs else "") + "; ".join(f"{lab2}.{k}: {' / '.join(nv[k])}" for k in pick)
-        ctx.append(f"질문에 나온 종류: {idx.type_label.get(t, t)} {len(members)}개" + (f" (속성 예: {attrs})" if attrs else ""))
-    # 고른 항목은 질문이 그 종류를 가리키거나 종류를 말하지 않을 때만 넘긴다(「그 오류는…」 처럼 다른 종류를 가리키면 앞 대화의 그 항목이다)
-    if selected and selected in idx.node and (not kinds or idx.type_of[selected] in kinds):
+    # 질문이 어느 종류를 묻는지는 모델이 종류 목록(SYSTEM 의 이름 · 설명)을 보고 정하고, 속성 표기는 type_info 로 본다(질문 낱말로 종류를 고르지 않는다).
+    # 고른 항목은 늘 넘긴다. 질문이 그 항목을 가리키는지는 모델이 정한다(SYSTEM 「지금 고른 항목」 규칙)
+    if selected and selected in idx.node:
         ctx.append(f"지금 고른 항목: 「{idx.label_of[selected]}」(id {selected}, 종류 {idx.type_label.get(idx.type_of[selected])}). '이것 · 여기 · 이 항목'은 이 항목이다.")
     # 앞 제안의 입력 칸: 값만 이어 말하면 이 key 로 values 를 채운다(칸 이름을 짐작하지 않게)
     # 앞 제안에 값을 주는 말인가: 수가 있거나 앞 제안 입력 칸의 이름 · 선택지가 질문에 있다
@@ -788,7 +817,6 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
     answer = ""
     done = False
     pushed = False
-    asked_change = False
     for _ in range(MAX_ROUNDS):
         try:
             d = _chat(messages, tools=tool_defs, deadline=deadline)
@@ -799,17 +827,15 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
         calls = m.get("tool_calls") or []
         if not calls:
             answer = (m.get("content") or "").strip()
-            # 계산도 도구도 없이 답했으면 한 번 되돌린다(앞 제안에 값만 이어 준 말은 빼고): 맥락만 보고 「모른다」 · 이름 없는 답을 하지 않게.
-            # 종류를 물었으면 조건 검색으로, 아니면 질문의 말로 그래프를 찾아 보고 답하게 한다
-            # 확정 계산이 있어도, 도구 없이 그 계산에 없는 수를 덧붙였으면 한 번 되돌린다(「13개입니다」처럼 맥락의 다른 수를 답으로 쓰지 않게)
-            extra = bool(local) and bool(_numbers(answer) - _numbers(local))
-            if not s.used and (not local or extra) and not pushed and not value_reply:
+            # 도구 결과 없이 글을 썼으면 한 번 되돌린다(앞 제안에 값만 이어 준 말은 빼고): 맥락만 보고 「모른다」 · 대상 없는 「없습니다」 · 이름 없는 답을 하지 않게.
+            # 확정 계산이 있으면 빈 답이 맞는 답이므로 글을 쓴 때만 되돌린다. 종류를 물었으면 조건 검색으로, 아니면 질문의 말로 그래프를 찾아 보고 답하게 한다
+            if not s.used and (not local or answer) and not pushed and not value_reply:
                 pushed = True
                 messages.append({"role": "assistant", "content": answer})
-                messages.append({"role": "user", "content": "확정 계산에 없는 수를 말했다. 확정 계산은 화면이 그대로 보여 주니, 덧붙일 수는 도구로 확인한 것만 말하라." if extra
-                                 else "도구로 확인한 결과로 다시 답하라. 조건에 맞는 항목은 find_items 로 찾아 이름을 들어 말한다." if kinds
-                                 else "도구로 그래프를 찾아 확인한 결과로 다시 답하라. 질문의 말로 search_graph 를 부르고, 나온 항목 · 통제 공백을 열어 본다."
-                                 + (" 이 설치의 그래프를 묻지 않는 일반 질문이면 answer_general 을 부르고 앞의 답을 그대로 다시 써라." if general and not extra else "")})
+                messages.append({"role": "user", "content": "도구로 확인하지 않고 답했다. 확정 계산이 질문의 답을 다 했으면 빈 답으로 끝내라. 그 너머를 말하려면 도구로 확인한 대상 이름 · 수만 말하라." if local
+                                 else "도구로 그래프를 찾아 확인한 결과로 다시 답하라. 종류 · 조건을 물었으면 find_items 로 찾아 이름을 들어 말하고, "
+                                      "아니면 질문의 말로 search_graph 를 부르고 나온 항목 · 통제 공백을 열어 본다."
+                                 + (" 이 설치의 그래프를 묻지 않는 일반 질문이면 answer_general 을 부르고 앞의 답을 그대로 다시 써라." if general and not local else "")})
                 answer = ""
                 continue
             done = True
@@ -834,149 +860,44 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
     if s.general and answer and all(u["name"] == "answer_general" for u in s.used):
         return {"answer": answer, "general": True, "found": [], "ids": [], "named": [], "list": [], "proposals": [], "tools": [u["name"] for u in s.used],
                 "model": LLM_MODEL, "late": late, "took": round((time.perf_counter() - t0) * 1000)}
-    # 할 일을 말로만 권하고(「… 빼야 합니다」 · 「… 켜면 됩니다」) 조치를 내지 않았으면, 그 일을 하는 조치가 있는지 한 번 더 보게 한다.
-    # 맞는 조치가 있으면 제안하고, 없으면 같은 답을 그대로 쓴다(판단은 모델이 한다)
-    if answer and not s.proposals and not asked_change and not late and re.search(r"(야|면)\s*(합니다|됩니다)", answer) and left() > POLISH_S:
-        asked_change = True
-        more = messages + [{"role": "assistant", "content": answer},
-                           {"role": "user", "content": "할 일을 말로만 권했다. 처음 질문이 무엇을 바꾸거나 고치거나 빼거나 걸어 달라는 요청이었고 그 일을 하는 조치가 항목의 actions 에 있을 때만 지금 propose_action 으로 제안하라(값은 질문 · 통제 공백의 조치 내용에서 정할 수 있는 것만, 대상이 여럿이면 앞의 몇 개). 그 뒤 한두 문장으로 다시 답하라. 처음 질문이 원인 · 정보 · 수를 물은 것이거나 맞는 조치가 없으면 도구를 부르지 말고 앞의 답을 한 글자도 바꾸지 말고 그대로 다시 써라."}]
-        for _ in range(3):
-            try:
-                d = _chat(more, tools=tool_defs, deadline=deadline)
-            except Late:
-                late = True
-                break
-            m = d["choices"][0]["message"]
-            calls = m.get("tool_calls") or []
-            if not calls:
-                answer = (m.get("content") or answer).strip()
-                break
-            more.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": calls})
-            for c in calls:
-                try:
-                    args = json.loads(c["function"].get("arguments") or "{}")
-                except json.JSONDecodeError:
-                    args = {}
-                res = s.call(c["function"]["name"], args)
-                more.append({"role": "tool", "tool_call_id": c["id"], "content": json.dumps(res, ensure_ascii=False)[:6000]})
-    # 실제로 내지 않은 조치를 「제안했다」고 말하는 문장은 뺀다: 그 문장이 부른 조작 이름(그래프의 항목 조작 이름) 중 이번 제안에 없는 것이 있으면.
-    # 항목 이름은 따지지 않는다. 제안했는데 그 말이 남지 않으면 실제 제안으로 한 문장
+    # 답 목록은 모델이 answer_list 로 고른 목록, 고르지 않았으면 목록 도구(find_items · related · list_gaps)로 마지막에 가져온 목록 그대로다(SYSTEM 에 알린 규칙).
+    # 질문 · 답의 낱말로 종류를 짐작해 목록을 바꾸지 않는다. 목록 도구를 부르지 않았으면 답 목록은 비운다(찾은 항목은 ids 로 따로 간다)
+    final = s.chosen if s.chosen is not None else s.last_list
+    sort = s.sorted_lists.get(tuple(final))
+    # 코드는 답 문장을 고치거나 덧붙이지 않는다. 답이 도구 결과와 어긋난 사실이 보이면 그 사실을 주고 모델이 한 번 다시 쓰게 한다(맞으면 그대로 쓰게 한다).
+    # 어느 수가 목록의 수인지 같은 언어 판단은 하지 않는다: 답의 수가 모델이 본 글(질문 · 맥락 · 이전 대화 · 도구 결과 · 종류 목록)에 있는지만 본다
+    fix: List[str] = []
+    if answer:
+        seen_text = " ".join(str(m.get("content") or "") for m in messages if m.get("role") != "system") + " " + vocab(idx).get("TYPES", "") + f" {len(final)}"
+        stray = sorted({_norm_num(x) for x in _numbers(answer)} - _seen_numbers(seen_text), key=float)
+        if stray:
+            lst = next((v for v in reversed(s.lists.values()) if v["ids"] == final), None)
+            shown = (f" 화면 목록은 {lst['tool']} 로 가져온 {' · '.join(lst['types']) or '항목'} 목록이고 전체 {len(final)} 이다." if lst
+                     else f" 화면 목록은 answer_list 로 고른 목록이고 전체 {len(final)} 이다." if s.chosen is not None and final else "")
+            fix.append(f"도구 결과 · 질문에 없는 수를 답에 썼다: {', '.join(stray)}.{shown} 도구 결과에 있는 수만 쓴다.")
+    # 답이 꺾쇠로 부른 조치 이름(그래프 항목의 조작 이름, 항목 이름과 겹치는 것은 빼고) 가운데 이번 답에서 내지 않은 제안이 있다.
+    # 제안했다고 말했는지는 모델이 판단한다: 이번 답에서 낸 제안을 사실로 주고 다시 쓰게 한다
     op_names = getattr(idx, "_op_names", None)
     if op_names is None:
-        op_names = {o.get("label") for n in idx.node.values() for o in n.get("ops") or [] if o.get("label")}
-        idx._op_names = op_names
-    proposed = {p["label"] for p in s.proposals}
-    claims = re.compile(r"제안(했|합니다|드립니다|하겠)")
-    keep = []
-    for x in re.split(r"(?<=[.!?。])\s+|\n+", answer):
-        if claims.search(x):
-            acts = [n for n in re.findall(r"「([^」]+)」", x) if n in op_names]
-            if not s.proposals or any(n not in proposed for n in acts):
-                continue
-        keep.append(x)
-    answer = " ".join(k for k in keep if k.strip()).strip()
-    if s.proposals and not any(claims.search(k) for k in keep):
-        labs = list(dict.fromkeys(p["label"] for p in s.proposals))
-        answer = (answer + " " if answer else "") + "「" + "」, 「".join(labs) + "」" + A.josa(labs[-1], "을", "를") + " 제안했습니다."
-    # 목록 도구 없이 답했으면: 기준 후보(찾은 항목 · 연 항목 · 도구가 본 항목) 가운데 답이나 질문에 나온 종류로 이어진 항목을 답 목록으로 꺼낸다.
-    # 답에 적힌 수와 그 연결 수가 맞는 기준을 먼저 고른다
-    # 도구 목록의 수가 답의 수(하나 또는 합)와 다르면(연결 전부 25개를 가져와 「에이전트 도구 8개」라고 답한 경우) 답이 말한 종류의 목록을 찾아 본다
-    said_nums = [int(n) for n in re.findall(r"\d+", re.sub(r"「[^」]*」", " ", answer))]
-    mismatch = bool(s.last_list) and bool(said_nums) and len(s.last_list) not in said_nums and len(s.last_list) != sum(said_nums)
-    if not s.last_list or mismatch:
-        asked = {c[2:] for c in A.AegisGraph(idx, question)._class_hits()}
-        opened = [x for x in [*found, *(s.resolve(str(c["args"].get("ref", ""))) for c in s.used if c["name"] == "get_item"), *s.touched[:12]] if x and idx.type_of.get(x) != A.GAP]
-        numbers = {int(n) for n in re.findall(r"\d+", answer)}
-        named = [u for u in dict.fromkeys(s.touched) if u not in found and idx.type_of.get(u) != A.GAP and len(idx.label_of[u]) >= 2 and idx.label_of[u] in answer]
-        picks = []
-        for u0 in dict.fromkeys(opened):
-            near = s.near(u0)
-            # 종류 이름은 긴 것부터 맞춘다(「에이전트 도구」 안의 「에이전트」를 따로 세지 않게)
-            rest, said = answer, set()
-            for t in sorted({idx.type_of[x] for x in near}, key=lambda t: -len(idx.type_label.get(t, t))):
-                lab = idx.type_label.get(t, t)
-                if lab in rest or (t in asked and idx.type_of[u0] != t):
-                    said.add(t)
-                    rest = rest.replace(lab, " ")
-            if said:
-                got = [x for x in near if idx.type_of[x] in said][:30]
-                mine = [x for x in named if idx.type_of[x] in said]
-                # 답이 그 종류의 항목을 이름으로 불렀으면, 그 항목이 든 목록만 답 목록이 될 수 있다
-                if mine and not set(mine) & set(got):
-                    continue
-                # 답의 수 하나, 또는 종류별로 나눠 말한 수의 합(「에이전트 도구 7개와 도구 묶음 2개」 → 9)과 같은 목록
-                picks.append((len(got) in numbers or (len(said_nums) >= 2 and len(got) == sum(said_nums)) or (len(mine) >= 2 and set(mine) <= set(got)), got, mine))
-        if mismatch:
-            # 답의 수와 맞는 종류 목록이 있으면 그것, 아니면 도구 목록을 답이 부른 종류로 좁혀 수가 맞으면 그것, 둘 다 아니면 도구 목록 그대로
-            rest, named_t = answer, set()
-            for t in sorted({idx.type_of[x] for x in s.last_list if x in idx.type_of}, key=lambda t: -len(idx.type_label.get(t, t))):
-                lab = idx.type_label.get(t, t)
-                if lab in rest:
-                    named_t.add(t)
-                    rest = rest.replace(lab, " ")
-            narrowed = [x for x in s.last_list if idx.type_of.get(x) in named_t]
-            fits = narrowed and (len(narrowed) in said_nums or len(narrowed) == sum(said_nums))
-            s.last_list = next((g for hit, g, _ in picks if hit), None) or (narrowed if fits else s.last_list)
-        elif picks:
-            # no list whose size matches the answer: the items of that type the answer names, else the first list
-            said_named = list(dict.fromkeys(x for _, _, m in picks for x in m))
-            s.last_list = next((g for hit, g, _ in picks if hit), None) or said_named or (named if len(named) >= 2 else picks[0][1])
-        elif named:
-            s.last_list = named
-    # 답 목록은 질문의 머리 종류(질문 뒤쪽에 나온 종류: 「외부 모델을 쓰는 공유 Geny」 → Geny)의 항목이다. 통제 공백을 물은 질문은 빼고 본다.
-    # 마지막 도구가 다른 종류를 가져왔으면(모델을 조회하고 끝난 경우) 도구가 낸 그 종류 목록, 없으면 도구가 다룬 그 종류 항목(답이 이름을 부른 것 먼저)
-    asked_all = [c[2:] for c in A.AegisGraph(idx, question)._class_hits()]
-    target = kinds[0] if kinds and A.GAP not in asked_all else None
-    total = None
-    if target and not (s.last_list and all(idx.type_of.get(u) == target for u in s.last_list)):
-        same = [(ids_, n) for _, ids_, n in reversed(s.lists) if ids_ and all(idx.type_of.get(u) == target for u in ids_)]
-        if same:
-            s.last_list, total = list(same[0][0]), same[0][1]
-        else:
-            seen_t = [u for u in dict.fromkeys(s.touched) if idx.type_of.get(u) == target]
-            said_t = [u for u in seen_t if len(idx.label_of[u]) >= 2 and idx.label_of[u] in answer]
-            if said_t or seen_t:
-                s.last_list = (said_t or seen_t)[:30]
-    elif s.last_list:
-        total = next((n for _, ids_, n in reversed(s.lists) if ids_ == s.last_list), None)
-    # 답이 말한 수는 도구로 센 목록 수와 같아야 한다. 다르면 그 수에 맞춰 한 번 다시 쓰게 한다(목록 수가 정답, 화면 규칙 계산이 있는 질문은 그 계산이 맨 앞에 나가므로 빼고)
-    if total is not None and s.last_list and answer and not local and left() > POLISH_S:
-        said = {int(x.replace(",", "")) for x in re.findall(r"(\d[\d,]*)\s*(?:개|명|건)", re.sub(r"「[^」]*」", " ", answer))}
-        if said and total not in said:
-            lab = idx.type_label.get(idx.type_of.get(s.last_list[0], ""), "")
-            try:
-                d = _chat(messages + [{"role": "assistant", "content": answer},
-                                      {"role": "user", "content": f"도구로 센 「{lab}」 목록은 {total}개다. 이 수에 맞춰 같은 답을 다시 써라. 도구 결과에 없는 수는 쓰지 않는다."}], tools=False, deadline=deadline)
-                answer = (d["choices"][0]["message"].get("content") or answer).strip()
-            except Late:
-                late = True
-    # 정렬해서 고른 목록이 답이면 답에 그 기준이 있어야 한다(「인기 있는」 처럼 기준을 말하지 않은 질문은 무엇으로 골랐는지가 근거다).
-    # 답에 기준 속성 이름이 없으면 한 번 다시 쓰게 하고, 그래도 없으면 기준을 덧붙인다
-    sort = s.sorted_lists.get(tuple(s.last_list))
-    if sort and answer and not local:
-        attr, order = sort
-        # 날짜로 정렬했으면 「최근 순」 · 「오래된 순」, 아니면 「많은 순」 · 「적은 순」
-        dated = all(re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", str(s.attr_of[u].get(attr, ""))) for u in s.last_list[:5] if attr in s.attr_of[u])
-        way = ("오래된" if order == "asc" else "최근") if dated else ("적은" if order == "asc" else "많은")
-        # 기준이 답에 있는가: 속성 이름의 낱말이 모두 답에 있으면 있다(「최근 90일 동안 실행된 횟수」 는 「90일 실행」 을 말한 것)
-        said = lambda a: all(A._flat(w) in A._flat(a) for w in attr.split())  # noqa: E731
-        if not said(answer) and left() > POLISH_S:
-            try:
-                d = _chat(messages + [{"role": "assistant", "content": answer},
-                                      {"role": "user", "content": f"이 목록은 「{attr}」 값이 {way} 순으로 고른 것이다. 같은 답을 사람에게 말하듯 다시 써라. "
-                                                                  "기준은 말로 풀어 쓰고(속성 이름을 꺾쇠에 넣지 않는다) 항목마다 값을 단위와 함께 쓴다. "
-                                                                  f"예: 「A」(147회), 「B」(104회)처럼 쓰고, 「{attr}」 은 그 뜻을 말로 풀어 쓴다. 도구 결과에 없는 수는 쓰지 않는다."}], tools=False, deadline=deadline)
-                answer = (d["choices"][0]["message"].get("content") or answer).strip()
-            except Late:
-                late = True
-        if not said(answer):
-            answer += f" ({attr} {way} 순입니다.)"
-    # 제안한 조치의 칸 key(영문)가 답에 섞였으면 칸 이름으로 바꾼다(「targetType, period 값을 정해 주면」 → 「대상 유형, 기간 …」)
-    names = {f["key"]: f["label"] for p in s.proposals for o in idx.node.get(p["target"], {}).get("ops", []) if o["op"] == p["op"] for f in o.get("fields") or [] if f.get("label")}
-    if names:
-        # 「」 안(항목 이름)은 건드리지 않는다(「XGEN-model」 의 model 등)
-        pat = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(re.escape(k) for k in sorted(names, key=len, reverse=True)) + r")(?![A-Za-z0-9_])")
-        answer = "".join(part if part.startswith("「") else pat.sub(lambda m: names[m.group(1)], part) for part in re.split(r"(「[^」]*」)", answer))
+        op_names = {o.get("label") for n in idx.node.values() for o in n.get("ops") or [] if o.get("label")} - set(idx.label_of.values())
+        idx._op_names = op_names  # type: ignore[attr-defined]
+    proposed = list(dict.fromkeys(p["label"] for p in s.proposals))
+    if answer and any(n in op_names and n not in proposed for n in re.findall(r"「([^」]+)」", answer)):
+        fix.append("이번 답에서 낸 제안: " + ("「" + "」, 「".join(proposed) + "」" if proposed else "없음") + ". 내지 않은 조치를 제안했다고 쓰지 않는다.")
+    # 제안한 조치의 칸 key(영문)가 답에 들었다(「」 안의 항목 이름은 빼고 본다)
+    keys = {f["key"]: f["label"] for p in s.proposals for o in idx.node.get(p["target"], {}).get("ops", []) if o["op"] == p["op"] for f in o.get("fields") or [] if f.get("label")}
+    if keys and answer:
+        pat = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(re.escape(k) for k in sorted(keys, key=len, reverse=True)) + r")(?![A-Za-z0-9_])")
+        used_keys = sorted({k for k in pat.findall(re.sub(r"「[^」]*」", " ", answer))})
+        if used_keys:
+            fix.append("칸 key 를 답에 썼다. 칸 이름으로 쓴다: " + ", ".join(f"{k} → {keys[k]}" for k in used_keys) + ".")
+    if fix and left() > POLISH_S:
+        try:
+            d = _chat(messages + [{"role": "assistant", "content": answer},
+                                  {"role": "user", "content": " ".join(fix) + " 이에 맞춰 같은 답을 다시 써라. 이미 맞는 부분은 그대로 두고, 도구 결과에 없는 수 · 이름은 쓰지 않는다."}], tools=False, deadline=deadline)
+            answer = (d["choices"][0]["message"].get("content") or answer).strip()
+        except Late:
+            late = True
     # 화면으로 돌려줄 항목: 답이 이름을 부른 것 먼저, 그다음 도구가 다룬 순서
     seen: List[str] = []
     for u in s.touched:
@@ -985,6 +906,6 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
     named = [u for u in seen if len(idx.label_of[u]) >= 2 and idx.label_of[u] in answer]
     rest = [u for u in seen if u not in named]
     ids = (named + rest)[:30]
-    return {"answer": answer, "found": found, "ids": ids, "named": named, "list": [u for u in s.last_list if u in idx.node], "proposals": s.proposals, "tools": [u["name"] for u in s.used],
+    return {"answer": answer, "found": found, "ids": ids, "named": named, "list": [u for u in final if u in idx.node], "proposals": s.proposals, "tools": [u["name"] for u in s.used],
             **({"sort": {"attr": sort[0], "order": sort[1]}} if sort else {}),
             "model": LLM_MODEL, "late": late, "took": round((time.perf_counter() - t0) * 1000)}
