@@ -1,11 +1,11 @@
 /* 도움말: 화면별 할 수 있는 일 · 용어 */
-.help { position: relative; }
-.help-btn { font: inherit; font-size: 12.5px; font-weight: 600; color: var(--gray-700); background: #fff; border: 1px solid var(--gray-200); border-radius: 999px; padding: 5px 12px; cursor: pointer; white-space: nowrap; }
-.help-btn:hover, .help-btn[aria-expanded='true'] { border-color: var(--primary); color: var(--primary); }
-.help-pop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 60; width: 420px; max-width: calc(100vw - 32px); max-height: min(560px, 72vh); overflow: auto; background: #fff; border: 1px solid var(--gray-200); border-radius: 12px; box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18); padding: 14px 16px; }
-.help-head { display: flex; align-items: center; justify-content: space-between; font-size: 13.5px; margin-bottom: 6px; }
-.help-tasks { margin: 0 0 14px; padding-left: 18px; font-size: 13px; line-height: 1.55; color: var(--gray-700); }
-.help-tasks li + li { margin-top: 4px; }
-.help-terms { margin: 0; display: grid; gap: 8px; font-size: 12.5px; }
-.help-terms dt { font-weight: 600; }
-.help-terms dd { margin: 1px 0 0; color: var(--gray-600); line-height: 1.5; }
+.aegis-console .help { position: relative; }
+.aegis-console .help-btn { font: inherit; font-size: 12.5px; font-weight: 600; color: var(--gray-700); background: #fff; border: 1px solid var(--gray-200); border-radius: 999px; padding: 5px 12px; cursor: pointer; white-space: nowrap; }
+.aegis-console .help-btn:hover, .aegis-console .help-btn[aria-expanded='true'] { border-color: var(--primary); color: var(--primary); }
+.aegis-console .help-pop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 60; width: 420px; max-width: calc(100vw - 32px); max-height: min(560px, 72vh); overflow: auto; background: #fff; border: 1px solid var(--gray-200); border-radius: 12px; box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18); padding: 14px 16px; }
+.aegis-console .help-head { display: flex; align-items: center; justify-content: space-between; font-size: 13.5px; margin-bottom: 6px; }
+.aegis-console .help-tasks { margin: 0 0 14px; padding-left: 18px; font-size: 13px; line-height: 1.55; color: var(--gray-700); }
+.aegis-console .help-tasks li + li { margin-top: 4px; }
+.aegis-console .help-terms { margin: 0; display: grid; gap: 8px; font-size: 12.5px; }
+.aegis-console .help-terms dt { font-weight: 600; }
+.aegis-console .help-terms dd { margin: 1px 0 0; color: var(--gray-600); line-height: 1.5; }

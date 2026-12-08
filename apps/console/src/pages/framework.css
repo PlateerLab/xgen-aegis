@@ -1,19 +1,19 @@
 /* 통제 매트릭스 > 기준 대조 */
-.fw-area + .fw-area { margin-top: 18px; }
-.fw-area-head { display: flex; align-items: baseline; gap: 10px; padding: 4px 2px 8px; font-size: 14px; }
-.fw-table { table-layout: fixed; width: 100%; }
-.fw-table th:nth-child(1) { width: 36%; }
-.fw-table th:nth-child(2) { width: 64px; }
-.fw-table th:nth-child(3) { width: 84px; }
-.fw-table th:nth-child(4) { width: 84px; }
-.fw-table th:nth-child(6) { width: 56px; }
-.fw-table td { vertical-align: top; word-break: keep-all; overflow-wrap: anywhere; }
-.fw-title .muted { margin-top: 2px; }
-.fw-fin { margin-left: 6px; }
-.fw-missing { font-size: 12.5px; }
-.fw-detail td { background: var(--gray-50); }
-.fw-rules { display: flex; flex-wrap: wrap; gap: 6px; }
-.fw-rule { font: inherit; font-size: 12px; border: 0; cursor: pointer; }
-.fw-rule:disabled { cursor: default; }
-.fw-sources { margin-bottom: 16px; }
-.mx-seg { margin-bottom: 14px; }
+.aegis-console .fw-area + .fw-area { margin-top: 18px; }
+.aegis-console .fw-area-head { display: flex; align-items: baseline; gap: 10px; padding: 4px 2px 8px; font-size: 14px; }
+.aegis-console .fw-table { table-layout: fixed; width: 100%; }
+.aegis-console .fw-table th:nth-child(1) { width: 36%; }
+.aegis-console .fw-table th:nth-child(2) { width: 64px; }
+.aegis-console .fw-table th:nth-child(3) { width: 84px; }
+.aegis-console .fw-table th:nth-child(4) { width: 84px; }
+.aegis-console .fw-table th:nth-child(6) { width: 56px; }
+.aegis-console .fw-table td { vertical-align: top; word-break: keep-all; overflow-wrap: anywhere; }
+.aegis-console .fw-title .muted { margin-top: 2px; }
+.aegis-console .fw-fin { margin-left: 6px; }
+.aegis-console .fw-missing { font-size: 12.5px; }
+.aegis-console .fw-detail td { background: var(--gray-50); }
+.aegis-console .fw-rules { display: flex; flex-wrap: wrap; gap: 6px; }
+.aegis-console .fw-rule { font: inherit; font-size: 12px; border: 0; cursor: pointer; }
+.aegis-console .fw-rule:disabled { cursor: default; }
+.aegis-console .fw-sources { margin-bottom: 16px; }
+.aegis-console .mx-seg { margin-bottom: 14px; }

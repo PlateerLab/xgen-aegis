@@ -67,7 +67,7 @@ const TASKS: Record<string, string[]> = {
   ],
 };
 
-const TERMS: [string, string][] = [
+export const TERMS: [string, string][] = [
   ['Object', `${GROUPS.map((g) => g.label).join(', ')}처럼 관리 대상이 되는 항목 하나입니다.`],
   ['Link', '두 항목의 관계입니다. 소유, 사용, 결재 대상, 서빙 주소 등이 있습니다.'],
   ['보완 항목', '판정 규칙이 속성과 연결을 보고 찾은, 통제가 닿지 않아 보완해야 하는 지점입니다.'],
@@ -83,7 +83,8 @@ const TERMS: [string, string][] = [
   ['워크로드', '서버에서 실행되는 서비스 단위입니다. 제품 서비스, 모델 서빙, 샌드박스, 관측이 있습니다.'],
 ];
 
-export function HelpButton({ page }: { page: string }) {
+/** 도움말 단추. 붙는 곳(제품 등)이 화면 구성을 바꾸면 그 화면의 할 일 · 용어를 넘긴다 */
+export function HelpButton({ page, tasks: own, terms = TERMS }: { page?: string; tasks?: string[]; terms?: [string, string][] }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -94,17 +95,17 @@ export function HelpButton({ page }: { page: string }) {
     document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc); };
   }, [open]);
-  const tasks = TASKS[page] ?? [];
+  const tasks = own ?? (page ? TASKS[page] : undefined) ?? [];
   return (
     <div className="help" ref={box}>
-      <button className="help-btn" aria-expanded={open} onClick={() => setOpen(!open)}>도움말</button>
+      <button type="button" className="help-btn" data-ui-id="ao-help" aria-expanded={open} onClick={() => setOpen(!open)}>도움말</button>
       {open && (
-        <div className="help-pop" role="dialog" aria-label="도움말">
-          <div className="help-head"><b>이 화면에서 할 수 있는 일</b><button className="icon-btn" aria-label="도움말 닫기" onClick={() => setOpen(false)}>×</button></div>
+        <div className="help-pop" data-ui-id="ao-help-dialog" role="dialog" aria-label="도움말">
+          <div className="help-head"><b>이 화면에서 할 수 있는 일</b><button type="button" className="icon-btn" data-ui-id="ao-help-close" aria-label="도움말 닫기" onClick={() => setOpen(false)}>×</button></div>
           <ol className="help-tasks">{tasks.map((t, i) => <li key={i}>{t}</li>)}</ol>
           <div className="help-head"><b>용어</b></div>
           <dl className="help-terms">
-            {TERMS.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+            {terms.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
           </dl>
         </div>
       )}

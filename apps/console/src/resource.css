@@ -2,89 +2,89 @@
    공용 규칙을 바꾸는 줄은 공용 클래스와 함께 적는다(이 파일이 styles.css 보다 먼저 읽힌다). 인프라 화면도 이 파일의 표 · 타일 · 서랍 규칙을 쓴다 */
 
 /* 본문과 상세가 옆으로 나란히: 본문만 세로로 넘기고 상세는 제자리에 둔다 */
-.res-shell { display: flex; height: 100%; min-height: 0; }
-.res-main { flex: 1; min-width: 0; overflow: auto; }
-.drawer.res-drawer { position: static; flex: none; box-shadow: none; }
-.res-page .card { min-width: 0; }
+.aegis-console .res-shell { display: flex; height: 100%; min-height: 0; }
+.aegis-console .res-main { flex: 1; min-width: 0; overflow: auto; }
+.aegis-console .drawer.res-drawer { position: static; flex: none; box-shadow: none; }
+.aegis-console .res-page .card { min-width: 0; }
 
 /* 요약 타일: 5칸, 좁은 화면이나 상세가 열린 동안은 3칸 + 2칸 */
-.tiles.res-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.res-page.has-drawer .tiles.res-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-@media (max-width: 1280px) { .tiles.res-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.res-pre { font-size: 13px; font-weight: 600; color: var(--gray-500); letter-spacing: 0; margin-right: 6px; }
-.res-unit { font-size: 15px; font-weight: 600; color: var(--gray-500); letter-spacing: 0; margin-left: 2px; }
+.aegis-console .tiles.res-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.aegis-console .res-page.has-drawer .tiles.res-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1280px) { .aegis-console .tiles.res-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.aegis-console .res-pre { font-size: 13px; font-weight: 600; color: var(--gray-500); letter-spacing: 0; margin-right: 6px; }
+.aegis-console .res-unit { font-size: 15px; font-weight: 600; color: var(--gray-500); letter-spacing: 0; margin-left: 2px; }
 
 /* 자원 화면: 머리 한 줄 → 하위 탭(위에 붙어 있음) → 구역 하나 */
-.res-console .lead p { margin-bottom: 12px; }
-.res-subbar { position: sticky; top: 0; z-index: 4; margin: 0 0 16px; padding: 6px 0 8px; background: var(--bg); }
-.seg.res-subnav { flex-wrap: wrap; }
-.seg.res-subnav button { white-space: nowrap; padding: 6px 16px; }
-.res-console .tile { padding: 14px 16px; }
-.res-console .tile-value { font-size: 24px; font-weight: 700; letter-spacing: -0.3px; }
-.res-console .res-unit { font-size: 13px; }
-.res-console .table.res-table td b { font-weight: 600; }
-.res-console .link-btn { font-weight: 500; }
-.res-console .link-btn.on { color: var(--primary); }
-.res-sev-high { color: var(--bad); }
+.aegis-console .res-console .lead p { margin-bottom: 12px; }
+.aegis-console .res-subbar { position: sticky; top: 0; z-index: 4; margin: 0 0 16px; padding: 6px 0 8px; background: var(--bg); }
+.aegis-console .seg.res-subnav { flex-wrap: wrap; }
+.aegis-console .seg.res-subnav button { white-space: nowrap; padding: 6px 16px; }
+.aegis-console .res-console .tile { padding: 14px 16px; }
+.aegis-console .res-console .tile-value { font-size: 24px; font-weight: 700; letter-spacing: -0.3px; }
+.aegis-console .res-console .res-unit { font-size: 13px; }
+.aegis-console .res-console .table.res-table td b { font-weight: 600; }
+.aegis-console .res-console .link-btn { font-weight: 500; }
+.aegis-console .res-console .link-btn.on { color: var(--primary); }
+.aegis-console .res-sev-high { color: var(--bad); }
 
 /* 구역 머리 */
-.res-head-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px 14px; flex-wrap: wrap; min-width: 0; }
-.seg.res-seg { flex-wrap: wrap; }
-.seg.res-seg button { white-space: nowrap; }
-.res-select { font: inherit; font-size: 12.5px; border: 1px solid var(--gray-200); border-radius: 8px; padding: 5px 8px; background: #fff; color: var(--gray-600); max-width: 260px; }
-.res-empty { padding: 14px 4px; }
-.res-states { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-div.res-states { display: flex; margin-top: 2px; }
+.aegis-console .res-head-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px 14px; flex-wrap: wrap; min-width: 0; }
+.aegis-console .seg.res-seg { flex-wrap: wrap; }
+.aegis-console .seg.res-seg button { white-space: nowrap; }
+.aegis-console .res-select { font: inherit; font-size: 12.5px; border: 1px solid var(--gray-200); border-radius: 8px; padding: 5px 8px; background: #fff; color: var(--gray-600); max-width: 260px; }
+.aegis-console .res-empty { padding: 14px 4px; }
+.aegis-console .res-states { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.aegis-console div.res-states { display: flex; margin-top: 2px; }
 
 /* 표: 카드 안에서만 가로로 넘긴다. 짧은 값은 한 줄로, 이름 · 문장 칸만 줄을 바꾼다 */
-.res-table-wrap { overflow-x: auto; }
-.table.res-table th, .table.res-table td { white-space: nowrap; }
-.table.res-table td { vertical-align: middle; }
-.table.res-table .chip + .chip, .table.res-table td > span + .chip { margin-left: 4px; }
-.table.res-table td > b + .chip { margin-left: 6px; }
-.table.res-table .res-num { text-align: right; font-variant-numeric: tabular-nums; }
-.table.res-table td.res-name { white-space: normal; overflow-wrap: anywhere; min-width: 120px; max-width: 250px; }
-.table.res-table td.res-wide { white-space: normal; min-width: 260px; max-width: 560px; }
-.table.res-table td.res-wrap { white-space: normal; min-width: 240px; max-width: 380px; }
-.table.res-table td.res-gates { white-space: normal; min-width: 160px; max-width: 300px; }
-.res-gate { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; line-height: 1.6; }
-.res-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.5; }
-.res-more { margin-left: 8px; font-size: 12px; font-weight: 500; }
-.btn-text.res-count { font-weight: 600; font-variant-numeric: tabular-nums; }
-.btn-text.res-count:hover { text-decoration: underline; }
-.res-rest { display: block; margin: 10px 10px 2px; font-size: 12.5px; }
-.table.res-table tr.res-sub > td { background: var(--gray-50); padding: 10px 12px 12px 28px; white-space: normal; }
-.table.res-inst th:first-child, .table.res-inst td:first-child { width: 40%; }
-.res-nested { background: #fff; border: 1px solid var(--gray-200); border-radius: 8px; }
-.res-nested .table.res-table tr:last-child td { border-bottom: 0; }
-.res-nested .table.res-table td.res-name { min-width: 180px; }
+.aegis-console .res-table-wrap { overflow-x: auto; }
+.aegis-console .table.res-table th, .aegis-console .table.res-table td { white-space: nowrap; }
+.aegis-console .table.res-table td { vertical-align: middle; }
+.aegis-console .table.res-table .chip + .chip, .aegis-console .table.res-table td > span + .chip { margin-left: 4px; }
+.aegis-console .table.res-table td > b + .chip { margin-left: 6px; }
+.aegis-console .table.res-table .res-num { text-align: right; font-variant-numeric: tabular-nums; }
+.aegis-console .table.res-table td.res-name { white-space: normal; overflow-wrap: anywhere; min-width: 120px; max-width: 250px; }
+.aegis-console .table.res-table td.res-wide { white-space: normal; min-width: 260px; max-width: 560px; }
+.aegis-console .table.res-table td.res-wrap { white-space: normal; min-width: 240px; max-width: 380px; }
+.aegis-console .table.res-table td.res-gates { white-space: normal; min-width: 160px; max-width: 300px; }
+.aegis-console .res-gate { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; line-height: 1.6; }
+.aegis-console .res-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.5; }
+.aegis-console .res-more { margin-left: 8px; font-size: 12px; font-weight: 500; }
+.aegis-console .btn-text.res-count { font-weight: 600; font-variant-numeric: tabular-nums; }
+.aegis-console .btn-text.res-count:hover { text-decoration: underline; }
+.aegis-console .res-rest { display: block; margin: 10px 10px 2px; font-size: 12.5px; }
+.aegis-console .table.res-table tr.res-sub > td { background: var(--gray-50); padding: 10px 12px 12px 28px; white-space: normal; }
+.aegis-console .table.res-inst th:first-child, .aegis-console .table.res-inst td:first-child { width: 40%; }
+.aegis-console .res-nested { background: #fff; border: 1px solid var(--gray-200); border-radius: 8px; }
+.aegis-console .res-nested .table.res-table tr:last-child td { border-bottom: 0; }
+.aegis-console .res-nested .table.res-table td.res-name { min-width: 180px; }
 /* 정책 표의 모델 칸: 긴 모델 id 는 줄을 바꿔 상태 칸이 오른쪽 조작 칸 뒤로 밀리지 않게 */
-.table.res-table td.res-model { white-space: normal; overflow-wrap: anywhere; min-width: 110px; max-width: 160px; }
-.res-console .table.res-table tr.res-sub > td { padding: 8px 12px 12px 16px; }
+.aegis-console .table.res-table td.res-model { white-space: normal; overflow-wrap: anywhere; min-width: 110px; max-width: 160px; }
+.aegis-console .res-console .table.res-table tr.res-sub > td { padding: 8px 12px 12px 16px; }
 
 /* 조작 칸: 표를 가로로 넘겨도 오른쪽 끝에 남는다 */
-.table.res-table th.res-ops, .table.res-table td.res-ops { position: sticky; right: 0; text-align: right; border-left: 1px solid var(--gray-100); }
-.table.res-table td.res-ops { background: #fff; }
-.table.res-table tr.clickable:hover td.res-ops { background: var(--gray-50); }
-.table.res-table tr.row-on td.res-ops { background: var(--primary-bg); }
-.table.res-table td.res-ops .mg-bar + .btn-text { margin-left: 10px; }
+.aegis-console .table.res-table th.res-ops, .aegis-console .table.res-table td.res-ops { position: sticky; right: 0; text-align: right; border-left: 1px solid var(--gray-100); }
+.aegis-console .table.res-table td.res-ops { background: #fff; }
+.aegis-console .table.res-table tr.clickable:hover td.res-ops { background: var(--gray-50); }
+.aegis-console .table.res-table tr.row-on td.res-ops { background: var(--primary-bg); }
+.aegis-console .table.res-table td.res-ops .mg-bar + .btn-text { margin-left: 10px; }
 
 /* 토큰 한도 뎁스: 넓은 범위부터 한 칸씩 들여 쓴다 */
-.res-depth-title { border: 0; background: none; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; text-align: left; }
-.res-caret { width: 10px; color: var(--gray-400); font-size: 11px; }
-.res-level { min-width: 12px; color: var(--gray-500); font-weight: 500; font-variant-numeric: tabular-nums; }
+.aegis-console .res-depth-title { border: 0; background: none; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; text-align: left; }
+.aegis-console .res-caret { width: 10px; color: var(--gray-400); font-size: 11px; }
+.aegis-console .res-level { min-width: 12px; color: var(--gray-500); font-weight: 500; font-variant-numeric: tabular-nums; }
 /* 펼친 줄의 안쪽 표가 바깥 표를 넓히지 않게 폭을 칸에 맞추고, 넘치면 안쪽 표만 가로로 넘긴다 */
-.res-depth-body { display: flex; flex-direction: column; gap: 6px; width: 0; min-width: 100%; }
-.res-sub-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; min-height: 28px; }
-.res-sub-title { font-size: 12px; font-weight: 600; color: var(--gray-600); }
-.res-facts { margin: 6px 0 0; display: grid; gap: 6px; }
-.res-fact { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; font-size: 12.5px; }
-.res-fact dt { color: var(--gray-500); }
-.res-fact dd { margin: 0; color: var(--gray-600); }
-.res-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: 12.5px; }
+.aegis-console .res-depth-body { display: flex; flex-direction: column; gap: 6px; width: 0; min-width: 100%; }
+.aegis-console .res-sub-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; min-height: 28px; }
+.aegis-console .res-sub-title { font-size: 12px; font-weight: 600; color: var(--gray-600); }
+.aegis-console .res-facts { margin: 6px 0 0; display: grid; gap: 6px; }
+.aegis-console .res-fact { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; font-size: 12.5px; }
+.aegis-console .res-fact dt { color: var(--gray-500); }
+.aegis-console .res-fact dd { margin: 0; color: var(--gray-600); }
+.aegis-console .res-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: 12.5px; }
 
 /* 실행 · 토큰 사용량(90일) */
-.usage-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
-.res-page.has-drawer .usage-grid { grid-template-columns: 1fr; }
-@media (max-width: 1280px) { .usage-grid { grid-template-columns: 1fr; } }
-.usage-note { margin: 8px 0 0; }
+.aegis-console .usage-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+.aegis-console .res-page.has-drawer .usage-grid { grid-template-columns: 1fr; }
+@media (max-width: 1280px) { .aegis-console .usage-grid { grid-template-columns: 1fr; } }
+.aegis-console .usage-note { margin: 8px 0 0; }

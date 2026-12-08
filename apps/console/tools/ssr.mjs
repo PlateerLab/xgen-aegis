@@ -11,7 +11,8 @@ export const ssrServer = () =>
  *  설치 데이터가 없으면 제품 예시(화면과 같다). 끼운 판을 돌려준다 */
 export async function putInstallData(server, home = process.env.AEGIS_HOME ?? '.') {
   const file = resolve(home, 'public/data/live.json');
+  const D = await server.ssrLoadModule('/src/site/data.ts');
   const L = await server.ssrLoadModule('/src/cases/live.ts');
-  L.putLive(existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null);
+  D.putSiteLive(existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null);
   return L.LIVE.snap;
 }

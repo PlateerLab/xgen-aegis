@@ -576,13 +576,13 @@ export default function OrbitGraph({ nodes, links, selected, focus, focusLinks, 
           {trail.map((id, i) => (
             <span key={id} style={{ display: 'contents' }}>
               {i > 0 ? <span>›</span> : null}
-              <button className={i === trail.length - 1 ? 'on' : ''} onClick={() => onSelect(id)}>{nodes.find((n) => n.id === id)?.label ?? id}</button>
+              <button data-ui-id="ao-trail-item" className={i === trail.length - 1 ? 'on' : ''} onClick={() => onSelect(id)}>{nodes.find((n) => n.id === id)?.label ?? id}</button>
             </span>
           ))}
         </div>
       )}
       <div className="orbit-foot">
-        <button onClick={() => setPlaying(!playing)}>{playing ? '일시 정지' : '재생'}</button>
+        <button data-ui-id="ao-orbit-play" onClick={() => setPlaying(!playing)}>{playing ? '일시 정지' : '재생'}</button>
         {hoverLabel ? <span>{hoverLabel}</span> : null}
       </div>
     </div>

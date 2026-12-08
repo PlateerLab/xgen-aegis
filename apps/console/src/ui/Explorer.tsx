@@ -6,13 +6,14 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { OT, fmtValue } from '../model/schema';
-import { KIND_LABEL, SEVERITY_LABEL, partialNoteOf } from '../model/rules';
+import { KIND_LABEL, SEVERITY_LABEL, basisNoteOf, partialNoteOf } from '../model/rules';
 import { RESULT_LABEL } from '../model/toolJudge';
 import { COL_TITLE, agentGaps, agentsFor, itemGaps, buildLineage, componentsOf, modelOf, pathTo, type LNode } from '../model/lineage';
 import { deskHash, touched } from '../model/manage';
 import { runners, judge } from '../model/toolJudge';
 import type { Ontology } from '../useOntology';
 import { useManage } from '../custom';
+import { host } from '../host';
 import type { Tone } from '../model/describe';
 import { HubView } from './HubView';
 
@@ -54,14 +55,14 @@ const CardView = memo(({ data }: NodeProps<CardNode>) => (
     <div className="ex-top">
       <span className="ex-type">{data.typeLabel}{data.relation ? ` · ${data.relation}` : ''}</span>
       {data.flagged ? <span className="ex-flag">보완 항목 {data.flagged}</span> : null}
-      {data.onRecenter ? <button className="ex-center" title="이 항목을 중심으로 이동" onClick={(e) => { e.stopPropagation(); data.onRecenter!(); }}>중심 이동</button> : null}
+      {data.onRecenter ? <button data-ui-id="ao-explore-center" className="ex-center" title="이 항목을 중심으로 이동" onClick={(e) => { e.stopPropagation(); data.onRecenter!(); }}>중심 이동</button> : null}
     </div>
     <div className="ex-title" title={data.title}>{data.title}</div>
     {data.sub ? <div className={`ex-sub tone-${data.tone ?? 'none'}`} title={data.sub}>{data.sub}</div> : null}
     {data.chips.length ? <div className="ex-chips">{data.chips.map((c, i) => <span key={i}>{c.text}</span>)}</div> : null}
     {data.lines?.length ? <ul className="ex-lines">{data.lines.map((l, i) => <li key={i}>{l}</li>)}</ul> : null}
     {data.onToggle && data.kind !== 'more' ? (
-      <button className="ex-toggle" onClick={(e) => { e.stopPropagation(); data.onToggle!(); }}>{data.expanded ? '접기' : '구성 · 통제 펼치기'}</button>
+      <button data-ui-id="ao-explore-toggle" className="ex-toggle" onClick={(e) => { e.stopPropagation(); data.onToggle!(); }}>{data.expanded ? '접기' : '구성 · 통제 펼치기'}</button>
     ) : null}
     <Hs />
   </div>
@@ -164,9 +165,9 @@ function Inner({ ont, selected, onSelect, focus, root, onRoot, hubFocus, onHubFo
       }
       if (n.finding) {
         const f = n.finding;
-        // 일부만 읽은 원본으로 낸 공백은 칩으로 함께 보인다
-        const note = partialNoteOf(f);
-        return { ...common, kind: 'gap', title: f.title, typeLabel: '보완 항목', sub: f.fix, chips: [{ text: SEVERITY_LABEL[f.severity], tone: f.severity === 'high' ? 'bad' : f.severity === 'mid' ? 'warn' : 'muted' }, { text: KIND_LABEL[f.kind], tone: 'info' }, ...(note ? [{ text: note, tone: 'muted' as const }] : [])], flagged: 0, hit: false };
+        // 근거 판(코드 사실의 판 확인) · 일부만 읽은 원본으로 낸 보완 항목은 칩으로 함께 보인다
+        const notes = [basisNoteOf(w, f), partialNoteOf(f)].filter((x): x is string => !!x).map((text) => ({ text, tone: 'muted' as const }));
+        return { ...common, kind: 'gap', title: f.title, typeLabel: '보완 항목', sub: f.fix, chips: [{ text: SEVERITY_LABEL[f.severity], tone: f.severity === 'high' ? 'bad' : f.severity === 'mid' ? 'warn' : 'muted' }, { text: KIND_LABEL[f.kind], tone: 'info' }, ...notes], flagged: 0, hit: false };
       }
       const o = w.get(n.objId!)!;
       const t = OT[o.type];
@@ -236,22 +237,24 @@ function Inner({ ont, selected, onSelect, focus, root, onRoot, hubFocus, onHubFo
       <div className="ex-bar">
         <div className="ex-crumbs">
           <span className="muted sm">경로</span>
-          <button className="crumb-btn root" onClick={() => { setSelKey(null); onSelect(null); if (w.get(root)?.type !== 'Agent') onHubFocus(null); }}>{w.get(root)?.title}</button>
+          <button data-ui-id="ao-crumb-root" className="crumb-btn root" onClick={() => { setSelKey(null); onSelect(null); if (w.get(root)?.type !== 'Agent') onHubFocus(null); }}>{w.get(root)?.title}</button>
           {mode === 'hub' && hubFocus && hubFocus !== root ? (
-            <span><span className="crumb-sep">›</span><button className="crumb-btn" onClick={() => onSelect(hubFocus)}>{w.get(hubFocus)?.title}</button></span>
+            <span><span className="crumb-sep">›</span><button data-ui-id="ao-crumb-focus" className="crumb-btn" onClick={() => onSelect(hubFocus)}>{w.get(hubFocus)?.title}</button></span>
           ) : null}
           {mode === 'lineage' && crumbs.slice(1).map((n) => (
-            <span key={n.key}><span className="crumb-sep">›</span><button className="crumb-btn" onClick={() => { setSelKey(n.key); onSelect(n.objId ?? null); }}>{titleOf(n)}</button></span>
+            <span key={n.key}><span className="crumb-sep">›</span><button data-ui-id="ao-crumb-item" className="crumb-btn" onClick={() => { setSelKey(n.key); onSelect(n.objId ?? null); }}>{titleOf(n)}</button></span>
           ))}
         </div>
         <div className="ex-actions">
-          {w.get(root)?.type === 'Person' && <button className="btn-text" onClick={() => { window.location.hash = deskHash(root); }}>사용자별 관리</button>}
-          {mode === 'lineage' && <button className="btn-text" onClick={() => { lastBand.current = null; setExpanded(new Set(lin.agents)); }}>모두 펼치기</button>}
-          {mode === 'lineage' && <button className="btn-text" onClick={() => { lastBand.current = null; setExpanded(new Set()); }}>모두 접기</button>}
+          {w.get(root)?.type === 'Person' && (host().actions === 'product'
+            ? <button type="button" data-ui-id="ao-explore-root-screen" className="btn-text" title="이 사용자를 다루는 제품 관리 화면을 엽니다" onClick={() => mg.open?.({ focus: root })}>관리 화면에서 열기</button>
+            : <button type="button" data-ui-id="ao-explore-root-screen" className="btn-text" onClick={() => { window.location.hash = deskHash(root); }}>사용자별 관리</button>)}
+          {mode === 'lineage' && <button data-ui-id="ao-lineage-expand" className="btn-text" onClick={() => { lastBand.current = null; setExpanded(new Set(lin.agents)); }}>모두 펼치기</button>}
+          {mode === 'lineage' && <button data-ui-id="ao-lineage-collapse" className="btn-text" onClick={() => { lastBand.current = null; setExpanded(new Set()); }}>모두 접기</button>}
           <div className="seg small">
-            <button className={mode === 'hub' ? 'on' : ''} onClick={() => setMode('hub')}>관계도</button>
-            <button className={mode === 'lineage' ? 'on' : ''} onClick={() => { if (hubFocus) { setExpanded(new Set([hubFocus])); lastBand.current = hubFocus; setSelKey(`A:${hubFocus}`); } setMode('lineage'); }}>계보</button>
-            <button className={mode === 'table' ? 'on' : ''} onClick={() => setMode('table')}>목록</button>
+            <button data-ui-id="ao-explore-mode-hub" className={mode === 'hub' ? 'on' : ''} onClick={() => setMode('hub')}>관계도</button>
+            <button data-ui-id="ao-explore-mode-lineage" className={mode === 'lineage' ? 'on' : ''} onClick={() => { if (hubFocus) { setExpanded(new Set([hubFocus])); lastBand.current = hubFocus; setSelKey(`A:${hubFocus}`); } setMode('lineage'); }}>계보</button>
+            <button data-ui-id="ao-explore-mode-table" className={mode === 'table' ? 'on' : ''} onClick={() => setMode('table')}>목록</button>
           </div>
         </div>
       </div>
@@ -297,7 +300,7 @@ function Inner({ ont, selected, onSelect, focus, root, onRoot, hubFocus, onHubFo
                 const cnt = (r: string) => js.filter((j) => j.result === r).length;
                 const model = modelOf(w, id);
                 return (
-                  <tr key={id} className="clickable" onClick={() => onSelect(id)}>
+                  <tr data-ui-id="ao-explore-row" key={id} className="clickable" onClick={() => onSelect(id)}>
                     <td><b>{a.title}</b>{local.has(id) ? <> <span className="chip chip-info">로컬 변경</span></> : null}<div className="muted sm">{w.in(id, 'owns')[0]?.title}</div></td>
                     <td className="sm">{model ? <>{String(model.props.modelId ?? model.title)}{model.props.network === 'external' ? <> <span className="chip chip-warn">외부</span></> : null}</> : '-'}</td>
                     <td className="sm">{relation || '-'}</td>
@@ -350,14 +353,14 @@ export function RootList({ ont, root, onRoot, onCollapse }: { ont: Ontology; roo
   const models = tab === 'model' ? w.ofType('LlmModel').filter((m) => match(m.title)).map((m) => ({ m, users: w.in(m.id, 'uses').length, gaps: findings.filter((f) => f.anchor === m.id).length })).sort((a, b) => b.users - a.users) : [];
   return (
     <aside className="ex-left">
-      {onCollapse ? <button className="ex-fold" onClick={onCollapse} title="목록 접기">‹ 목록 접기</button> : null}
+      {onCollapse ? <button data-ui-id="ao-explore-fold" className="ex-fold" onClick={onCollapse} title="목록 접기">‹ 목록 접기</button> : null}
       <div className="seg small full">
-        <button className={tab === 'person' ? 'on' : ''} onClick={() => setTab('person')}>사용자</button>
-        <button className={tab === 'agent' ? 'on' : ''} onClick={() => setTab('agent')}>Geny</button>
-        <button className={tab === 'control' ? 'on' : ''} onClick={() => setTab('control')}>통제</button>
-        <button className={tab === 'model' ? 'on' : ''} onClick={() => setTab('model')}>모델</button>
+        <button data-ui-id="ao-root-tab-person" className={tab === 'person' ? 'on' : ''} onClick={() => setTab('person')}>사용자</button>
+        <button data-ui-id="ao-root-tab-agent" className={tab === 'agent' ? 'on' : ''} onClick={() => setTab('agent')}>Geny</button>
+        <button data-ui-id="ao-root-tab-control" className={tab === 'control' ? 'on' : ''} onClick={() => setTab('control')}>통제</button>
+        <button data-ui-id="ao-root-tab-model" className={tab === 'model' ? 'on' : ''} onClick={() => setTab('model')}>모델</button>
       </div>
-      <input className="search full" placeholder="이름 검색" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input data-ui-id="ao-root-search" className="search full" placeholder="이름 검색" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="ex-list">
         {tab === 'person' && depts.map((d) => (
           <div key={d}>
@@ -367,7 +370,7 @@ export function RootList({ ont, root, onRoot, onCollapse }: { ont: Ontology; roo
               const own = w.out(p.id, 'owns').filter((x) => x.type === 'Agent').length;
               const g = gapsOfAgents(ag);
               return (
-                <button key={p.id} className={`ex-item ${root === p.id ? 'on' : ''}`} onClick={() => onRoot(p.id)}>
+                <button data-ui-id="ao-root-item" key={p.id} className={`ex-item ${root === p.id ? 'on' : ''}`} onClick={() => onRoot(p.id)}>
                   <span className="ex-item-title">{p.title}{p.props.isSuperuser ? <span className="muted sm"> · 슈퍼유저</span> : null}</span>
                   <span className="ex-item-sub">{w.out(p.id, 'hasRole').map((r) => r.title).join(', ')}</span>
                   <span className="ex-item-meta">Geny {ag.length}{own ? ` (소유 ${own})` : ''}{g ? ` · 보완 항목 ${g}` : null}</span>
@@ -379,7 +382,7 @@ export function RootList({ ont, root, onRoot, onCollapse }: { ont: Ontology; roo
         {tab === 'agent' && agents.map((a) => {
           const g = gapsOfAgents([a.id]);
           return (
-            <button key={a.id} className={`ex-item ${root === a.id ? 'on' : ''}`} onClick={() => onRoot(a.id)}>
+            <button data-ui-id="ao-root-item" key={a.id} className={`ex-item ${root === a.id ? 'on' : ''}`} onClick={() => onRoot(a.id)}>
               <span className="ex-item-title">{a.title}</span>
               <span className="ex-item-sub">{w.in(a.id, 'owns')[0]?.title} · {fmtValue('Agent', 'stage', a.props.stage)} · 실행 가능 사용자 {runners(w, a.id).length}</span>
               {g ? <span className="ex-item-meta">보완 항목 {g}</span> : null}
@@ -389,7 +392,7 @@ export function RootList({ ont, root, onRoot, onCollapse }: { ont: Ontology; roo
         {tab === 'control' && controls.map((c) => {
           const s = ont.summaries.get(c.id);
           return (
-            <button key={c.id} className={`ex-item ${root === c.id ? 'on' : ''}`} onClick={() => onRoot(c.id)}>
+            <button data-ui-id="ao-root-item" key={c.id} className={`ex-item ${root === c.id ? 'on' : ''}`} onClick={() => onRoot(c.id)}>
               <span className="ex-item-title">{c.title} <span className="muted sm">{OT[c.type].label}</span></span>
               <span className={`ex-item-sub tone-${s?.tone ?? 'none'}`}>{s?.sub}</span>
               <span className="ex-item-meta">대상 Geny {agentsFor(w, c.id).length}</span>
@@ -397,7 +400,7 @@ export function RootList({ ont, root, onRoot, onCollapse }: { ont: Ontology; roo
           );
         })}
         {tab === 'model' && models.map(({ m, users, gaps }) => (
-          <button key={m.id} className={`ex-item ${root === m.id ? 'on' : ''}`} onClick={() => onRoot(m.id)}>
+          <button data-ui-id="ao-root-item" key={m.id} className={`ex-item ${root === m.id ? 'on' : ''}`} onClick={() => onRoot(m.id)}>
             <span className="ex-item-title">{m.title}</span>
             <span className="ex-item-sub">{[fmtValue(m.type, 'network', m.props.network), fmtValue(m.type, 'catalog', m.props.catalog)].filter((x) => x !== '-').join(' · ')}</span>
             <span className="ex-item-meta">Geny {users}{gaps ? ` · 보완 항목 ${gaps}` : null}</span>

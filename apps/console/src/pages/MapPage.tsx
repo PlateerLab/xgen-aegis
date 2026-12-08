@@ -9,6 +9,7 @@ import { ResizeHandle, useWidth } from '../ui/resize';
 import { ManageScreen, screenReqOf, type ScreenOpen, type ScreenReq } from '../ui/ManageScreen';
 import type { RunResult } from '../model/manage';
 import { itemGaps } from '../model/lineage';
+import { host } from '../host';
 import '../ui/orbit.css';
 import { Explorer, RootList } from '../ui/Explorer';
 import { GROUP_COLOR, buildView, bundleTypes } from '../ui/graphData';
@@ -25,8 +26,8 @@ interface Props {
   selected: string | null;
   onSelect: (id: string | null) => void;
   /** 개요 등에서 넘어온 통제 공백 질문(대화에 넣고 비운다) */
-  question: Category | 'all' | null;
-  onQuestion: (q: Category | 'all' | null) => void;
+  question?: Category | 'all' | null;
+  onQuestion?: (q: Category | 'all' | null) => void;
   view: MapView;
   onView: (v: MapView) => void;
   /** 왼쪽 메뉴에서 고른 관리 화면(대화에 그 화면의 항목을 넣고 비운다) */
@@ -44,12 +45,16 @@ interface Props {
   /** 대시보드에서 넘어온 역할 층(대화에 그 층의 항목을 넣고 그래프에서 드러낸 뒤 비운다) */
   lens?: { id: number; label: string; ids: string[]; text: string } | null;
   onLens?: () => void;
+  /** 붙인 곳의 조작 단추 · 결재 · 상세가 부른 관리 화면(ManageProvider 의 open) */
+  screenReq?: { id: number; open: ScreenOpen } | null;
+  /** 붙인 곳의 다른 탭 대화가 넘긴 보기 말(이 탭으로 오며 한 번 따른다) */
+  cmd?: { id: number; c: ChatCommand } | null;
 }
 
-const ALL_GROUPS: Group[] = ['subject', 'agent', 'means', 'asset', 'control', 'evidence', 'infra'];
+const ALL_GROUPS: Group[] = GROUPS.map((g) => g.id);
 
 /** 관제: 전체 폭 그래프 하나와 그 위의 대화(아래 입력 막대 · 오른쪽 위 답 카드). 질문의 답을 그래프에서 강조하고, 고른 항목의 이어 묻기 · 조작은 답 카드에서, 상세는 오른쪽 구역에서 한다. */
-export function MapPage({ ont, selected, onSelect, question, onQuestion, view, onView, menuFocus, onMenuFocus, root, onRoot, hubFocus, onHubFocus, full = false, onFull, flash = null, lens = null, onLens }: Props) {
+export function MapPage({ ont, selected, onSelect, question = null, onQuestion, view, onView, menuFocus, onMenuFocus, root, onRoot, hubFocus, onHubFocus, full = false, onFull, flash = null, lens = null, onLens, screenReq = null, cmd = null }: Props) {
   // 사람 목록: 좁은 화면(1360 미만)에서는 접어 두고 그림에 자리를 준다
   const [listOpen, setListOpen] = useState(() => window.innerWidth >= 1360);
   const [groups, setGroups] = useState<Set<Group>>(new Set(ALL_GROUPS));
@@ -59,7 +64,7 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
   // 오른쪽 구역: 대화창 또는 고른 항목의 상세 전체
   const [detail, setDetail] = useState(false);
   const [viewMenu, setViewMenu] = useState(false);
-  // 관리 화면 모달(대화에서 연다)과 그 안에서 끝난 조작(대화에 잇는다)
+  // 관리 화면 모달(대화에서 연다)과 그 안에서 끝난 조작(대화에 잇는다). 붙인 곳에 그 화면의 관리 화면이 있으면 그 화면을 띄운다
   const [screen, setScreen] = useState<ScreenReq | null>(null);
   const [opDone, setOpDone] = useState<{ id: number; r: RunResult } | null>(null);
   const openScreen = (r: ScreenOpen) => {
@@ -69,6 +74,9 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
     setScreen(req);
   };
   const menuBox = useRef<HTMLDivElement>(null);
+  // 붙인 곳의 관리 화면 창 자리(입력 막대 위 · 답 카드 왼쪽). 창은 문서 맨 위에 이 자리 크기로 뜬다
+  const slot = useRef<HTMLDivElement>(null);
+  const Real = host().screen?.Render;
   const side = useWidth('aegis-chat-w', 420, 340, () => Math.max(360, window.innerWidth * 0.55));
   // 대화창 접기: 접으면 그래프가 넓어지고 오른쪽에 펼치기 손잡이만 남는다(접은 상태는 기억한다)
   const { world: w, findings, summaries, data } = ont;
@@ -77,7 +85,7 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
   useEffect(() => {
     if (!question) return;
     setIntent({ id: Date.now(), text: question === 'all' ? '보완 항목 전체' : `${CATEGORY_LABEL[question]} 보완 항목` });
-    onQuestion(null);
+    onQuestion?.(null);
   }, [question]); // eslint-disable-line react-hooks/exhaustive-deps
   // 왼쪽 메뉴의 관리 화면은 그 화면이 다루는 항목을 대화창에 보인다
   useEffect(() => {
@@ -182,8 +190,12 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
       else onView(c.view);
     } else if ('groups' in c) setGroups(new Set(c.groups ?? ALL_GROUPS));
     else if ('full' in c) onFull?.(c.full);
+    else if ('screen' in c) setScreen(null);
     else { setGroups(new Set(ALL_GROUPS)); setOrbit(true); onView('universe'); }
   };
+  // 붙인 곳이 부른 관리 화면 · 다른 탭 대화가 넘긴 보기 말은 한 번씩 따른다
+  useEffect(() => { if (screenReq) openScreen(screenReq.open); }, [screenReq?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (cmd) command(cmd.c); }, [cmd?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // 그래프의 빈 곳을 누르면 선택과 대화의 강조를 함께 끈다. 그래프의 그리기 효과가 이 함수에 걸려 있어 고정해 둔다(바뀌면 시점이 처음으로 돌아간다)
   const pickGraph = useCallback((id: string | null) => { onSelect(id); if (!id) setAskFocus(null); }, [onSelect]);
   const selType = selected?.startsWith('T:') ? selected.slice(2) : null;
@@ -218,27 +230,27 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
   const viewBox = (
     <div className={`ctl-view ${view !== 'universe' ? 'low' : orbit ? '' : 'low right'}`} ref={menuBox}>
       {onFull && (
-        <button type="button" className="ctl-view-btn ctl-full-btn" aria-pressed={full} aria-label={full ? '화면 줄이기' : '전체 화면'} title={full ? '화면 줄이기(Esc)' : '전체 화면: 그래프와 대화만'} onClick={() => { setViewMenu(false); onFull(!full); }}>
+        <button data-ui-id="ao-full" type="button" className="ctl-view-btn ctl-full-btn" aria-pressed={full} aria-label={full ? '화면 줄이기' : '전체 화면'} title={full ? '화면 줄이기(Esc)' : '전체 화면: 그래프와 대화만'} onClick={() => { setViewMenu(false); onFull(!full); }}>
           {full ? <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4v3a2 2 0 0 1-2 2H4M15 4v3a2 2 0 0 0 2 2h3M15 20v-3a2 2 0 0 1 2-2h3M9 20v-3a2 2 0 0 0-2-2H4" /></svg> : <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3" /></svg>}
         </button>
       )}
-      <button type="button" className="ctl-view-btn ctl-menu-btn" aria-expanded={viewMenu} onClick={() => setViewMenu(!viewMenu)}>보기 ▾</button>
+      <button data-ui-id="ao-view-menu" type="button" className="ctl-view-btn ctl-menu-btn" aria-expanded={viewMenu} onClick={() => setViewMenu(!viewMenu)}>보기 ▾</button>
       {viewMenu && (
         <div className="ctl-view-menu" role="menu">
           <div className="ctl-view-sec">그래프</div>
-          <button type="button" role="menuitemradio" aria-checked={view === 'universe' && orbit} onClick={() => { command({ view: 'orbit' }); setViewMenu(false); }}>전체 그래프</button>
-          <button type="button" role="menuitemradio" aria-checked={view === 'universe' && !orbit} onClick={() => { command({ view: 'flat' }); setViewMenu(false); }}>그룹별 그래프</button>
-          <button type="button" role="menuitemradio" aria-checked={view === 'explore'} onClick={() => { onView('explore'); setViewMenu(false); }}>사용자별 탐색</button>
-          <button type="button" role="menuitemradio" aria-checked={view === 'schema'} onClick={() => { onView('schema'); setViewMenu(false); }}>스키마 그래프</button>
+          <button data-ui-id="ao-view-orbit" type="button" role="menuitemradio" aria-checked={view === 'universe' && orbit} onClick={() => { command({ view: 'orbit' }); setViewMenu(false); }}>전체 그래프</button>
+          <button data-ui-id="ao-view-flat" type="button" role="menuitemradio" aria-checked={view === 'universe' && !orbit} onClick={() => { command({ view: 'flat' }); setViewMenu(false); }}>그룹별 그래프</button>
+          <button data-ui-id="ao-view-explore" type="button" role="menuitemradio" aria-checked={view === 'explore'} onClick={() => { onView('explore'); setViewMenu(false); }}>사용자별 탐색</button>
+          <button data-ui-id="ao-view-schema" type="button" role="menuitemradio" aria-checked={view === 'schema'} onClick={() => { onView('schema'); setViewMenu(false); }}>스키마 그래프</button>
           {view === 'universe' && (
             <>
               <div className="ctl-view-sec">그룹</div>
               {GROUPS.map((g) => (
-                <button key={g.id} type="button" role="menuitemcheckbox" aria-checked={groups.has(g.id)} title={g.desc} onClick={() => toggle(g.id)}>
+                <button data-ui-id="ao-view-group" key={g.id} type="button" role="menuitemcheckbox" aria-checked={groups.has(g.id)} title={g.desc} onClick={() => toggle(g.id)}>
                   {!orbit && <span className="legend-dot" style={{ background: GROUP_COLOR[g.id] }} />}{g.label}
                 </button>
               ))}
-              {!orbit && <button type="button" onClick={() => setOpened(collapsed.size ? new Set(bundleTypes(gnodes)) : new Set())}>{collapsed.size ? '묶음 모두 펼치기' : '묶음 모두 접기'}</button>}
+              {!orbit && <button data-ui-id="ao-view-bundles" type="button" onClick={() => setOpened(collapsed.size ? new Set(bundleTypes(gnodes)) : new Set())}>{collapsed.size ? '묶음 모두 펼치기' : '묶음 모두 접기'}</button>}
             </>
           )}
         </div>
@@ -251,22 +263,29 @@ export function MapPage({ ont, selected, onSelect, question, onQuestion, view, o
       <div className="map-body">
         {view === 'explore' && (listOpen
           ? <RootList ont={ont} root={root} onRoot={onRoot} onCollapse={() => setListOpen(false)} />
-          : <button className="ex-rail" onClick={() => setListOpen(true)} title="목록 펼치기"><span>목록</span><b>›</b></button>)}
+          : <button data-ui-id="ao-explore-rail" className="ex-rail" onClick={() => setListOpen(true)} title="목록 펼치기"><span>목록</span><b>›</b></button>)}
         <div className="graph-wrap">
           {graph}
           {viewBox}
-          {screen && (
-            <ManageScreen
-              ont={ont}
-              req={screen}
-              onClose={() => setScreen(null)}
-              onSelect={(id) => onSelect(id)}
-              onDetail={(id) => { onSelect(id); setDetail(true); }}
-              onDone={(r) => setOpDone({ id: Date.now(), r })}
-            />
-          )}
-          {/* 대화: 그래프 아래 입력 막대와 오른쪽 위 답 카드. 관리 화면 창은 답 카드 왼쪽에 뜬다 */}
-          <ChatPanel ont={ont} selected={realSel} onSelect={onSelect} onFocus={setAskFocus} focused={askFocus !== null} onCommand={command} intent={intent} onScreen={openScreen} opDone={opDone} />
+          {screen && (Real && host().screen?.has(screen.route)
+            ? (
+              <>
+                <div ref={slot} className="rs-slot" aria-hidden="true" />
+                <Real ont={ont} req={screen} anchor={slot} over={full} onClose={() => setScreen(null)} onPick={(id) => onSelect(id)} />
+              </>
+            )
+            : (
+              <ManageScreen
+                ont={ont}
+                req={screen}
+                onClose={() => setScreen(null)}
+                onSelect={(id) => onSelect(id)}
+                onDetail={(id) => { onSelect(id); setDetail(true); }}
+                onDone={(r) => setOpDone({ id: Date.now(), r })}
+              />
+            ))}
+          {/* 대화: 그래프 아래 입력 막대와 오른쪽 위 답 카드. 관리 화면 창은 답 카드 왼쪽 · 입력 막대 위에 떠 대화를 가리지 않는다 */}
+          <ChatPanel ont={ont} selected={realSel} onSelect={onSelect} onFocus={setAskFocus} focused={askFocus !== null} onCommand={command} intent={intent} onScreen={openScreen} opDone={opDone} screenOpen={!!screen} />
         </div>
         {/* 오른쪽 구역은 상세 · 종류 설명을 열 때만 */}
         {((view === 'schema' && selType) || (detail && realSel)) && (
@@ -293,7 +312,7 @@ export function TypePanel({ typeId, ont, onClose }: { typeId: string; ont: Ontol
           <div className="panel-type">Object Type <span className="mono">{t.apiName}</span></div>
           <div className="panel-name">{t.label}</div>
         </div>
-        <button className="icon-btn" onClick={onClose} aria-label="닫기">×</button>
+        <button data-ui-id="ao-type-close" className="icon-btn" onClick={onClose} aria-label="닫기">×</button>
       </div>
       <div className="panel-body">
         <p className="muted">{t.desc}. 원천 <span className="mono">{t.source}</span>. 항목 {count}개.</p>
