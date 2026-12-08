@@ -43,7 +43,7 @@ def run(monkeypatch, question: str, steps: list, graph: dict = GRAPH, **kw) -> t
             return {"choices": [{"message": {"content": step}}]}
         name, args = step
         return {"choices": [{"message": {"content": "", "tool_calls": [{"id": f"c{len(seen)}", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}]}}]}
-    monkeypatch.setattr(G, "_chat", chat)
+    monkeypatch.setattr(G, "default_chat", lambda: chat)
     return G.ask(A.AegisIndex(graph), question, **kw), seen
 
 
@@ -205,7 +205,7 @@ def test_proposals_survive_an_empty_late_answer(monkeypatch):
             raise G.Late()
         name, args = steps.pop(0)
         return {"choices": [{"message": {"content": "", "tool_calls": [{"id": name, "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}]}}]}
-    monkeypatch.setattr(G, "_chat", chat)
+    monkeypatch.setattr(G, "default_chat", lambda: chat)
     r = G.ask(A.AegisIndex(GRAPH), "업무 보고 봇 공유 꺼 줘")
     assert r["answer"] == "" and r["late"] and [(p["target"], p["op"]) for p in r["proposals"]] == [("wf-1", "agent.share")]
 

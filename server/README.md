@@ -25,5 +25,23 @@ python -m xgen_aegis_server.http
 | `AEGIS_MAX_BODY` | request body limit in bytes (default 512 KiB). `/search` and `/ask` take an optional `scope`, the item ids a console role view shows, and answer only from those items and their gaps |
 | `AEGIS_SITES` | other installations sharing this server, JSON `{"<site>": {"graph": "<file>", "key": "<at least 24 chars>"}}`. The site's own host forwards `/health`, `/search`, `/ask` with headers `X-Aegis-Site` and `X-Aegis-Key` (and `X-Aegis-Client-IP` for rate limits); a wrong key gets 403. Keep the key on the site's server side (for example a Worker secret) so a site behind a login does not leak its graph through this open address |
 
+## Inside a host console
+
+A console that keeps its own chat backend imports the engine instead of running this server. It indexes the graph its
+admin screen uploads, passes its own model and says how its screens work:
+
+```python
+from xgen_aegis_server import agent, answer, index
+
+idx = index.AegisIndex(graph)                       # the search graph the console built
+chat = agent.LangChainChat(llm, model="provider/model")   # any LangChain chat model with bind_tools
+r = agent.ask(idx, question, chat=chat, name="<menu name>", screenless=False)
+reply = answer.ask_reply(idx, r)                    # the shape the chat panel reads
+```
+
+`name` is what the assistant calls the console's graph (`Aegis` by default). `screenless=False` keeps the assistant from
+proposing actions that have no host screen to open (the Aegis site simulates them, so its default is `True`).
+`answer.search_reply(idx, q, version)` gives the model-free search answer.
+
 The tests run on a graph made from the console's product example (`tests/fixtures/example-graph.json`):
 `cd apps/console && AEGIS_HOME=<a folder without data> node tools/export-search.mjs ../../server/tests/fixtures/example-graph.json`.

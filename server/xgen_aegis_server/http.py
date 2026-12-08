@@ -28,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import agent as G
 from . import index as A
+from .answer import ask_reply, search_reply
 
 # 검색 그래프 파일(콘솔 tools/export-search.mjs 가 만든다). 기본값 없이 환경 변수로만 정한다
 GRAPH = os.getenv("AEGIS_GRAPH", "").strip()
@@ -83,15 +84,6 @@ def allowed(ip: str, kind: str = "search") -> bool:
         return True
 
 
-def focus_of(idx, items: list) -> list:
-    """화면 그래프에 강조할 항목: 통제 공백은 그래프 노드가 아니라 기준 · 대상 항목으로 바꾼다."""
-    out: list = []
-    for it in items:
-        g = it.get("gap")
-        out += ([g["anchor"]] if g and g.get("anchor") else []) + (g["affected"][:10] if g else [it["id"]])
-    return list(dict.fromkeys(x for x in out if x))
-
-
 # 같은 데이터 판에서 앞 대화 없이 같은 질문이면 같은 답(GPT 가 판마다 다른 조건을 골라 수가 바뀌지 않게). 데이터가 바뀌면 판 시각이 달라 새로 답한다
 _ANSWERS: "OrderedDict[tuple, dict]" = OrderedDict()
 
@@ -114,10 +106,7 @@ def ask(body: dict, graph: str = "") -> dict:
         note(f"ask 같은 답 다시 씀 · {str(body['q'])[:30]}")
         return {**_ANSWERS[key], "took": 0}
     r = G.ask(idx, str(body["q"]), selected=body.get("selected"), history=hist, local=body.get("local") or None, local_ids=local_ids, general=bool(body.get("general")))
-    items = [A.item(idx, u) for u in r["ids"]]
-    out = {"engine": r["model"], "model": r["model"], "readAt": idx.read_at, "answer": r["answer"], "found": r["found"], "items": items, "focus": focus_of(idx, items),
-           "named": r["named"], "list": [A.item(idx, u, (r.get("sort") or {}).get("attr", "")) for u in r["list"]], "proposals": r["proposals"], "tools": r["tools"], "took": r["took"],
-           **({"general": True} if r.get("general") else {})}
+    out = ask_reply(idx, r)
     note(f"ask {r['took']}ms · 도구 {len(r['tools'])} · 제안 {len(r['proposals'])}{' · 시간 상한' if r.get('late') else ''} · {str(body['q'])[:30]}")
     # 시간 상한으로 줄인 답은 다시 쓰지 않는다(다음에 같은 질문이면 다시 묻는다)
     if key is not None and out["answer"] and not r.get("late"):
@@ -128,18 +117,7 @@ def ask(body: dict, graph: str = "") -> dict:
 
 
 def search(q: str, graph: str = "", body: "dict | None" = None) -> dict:
-    t0 = time.perf_counter()
-    idx = index_for(graph or GRAPH, body or {})
-    ex = A.explore(idx, q)
-    answer = A.plain_answer(idx, ex)
-    llm = False
-    ids = A.cited(idx, ex, answer)
-    items = [A.item(idx, u) for u in ids[:30]]
-    # 화면 그래프에 강조할 항목: 통제 공백은 그래프 노드가 아니라 기준 · 대상 항목으로 바꾼다
-    return {"engine": "xgen-omnifuse", "version": VERSION, "readAt": idx.read_at, "answer": answer, "llm": llm,
-            "items": items, "focus": focus_of(idx, items), "relations": ex.get("relations", [])[:20],
-            "classes": ex.get("classes", []), "enumerated": len(ex.get("enumerated") or []), "exact": ex.get("exact", []),
-            "took": round((time.perf_counter() - t0) * 1000)}
+    return search_reply(index_for(graph or GRAPH, body or {}), q, VERSION)
 
 
 class Handler(BaseHTTPRequestHandler):
