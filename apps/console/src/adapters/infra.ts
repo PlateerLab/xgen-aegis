@@ -111,8 +111,10 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
   const roles = roleCtx(raw);
   if (!raw || !Array.isArray(raw.workloads)) return;
   const { o, l } = c;
-  // 네트워크 정책을 클러스터 전체에서 읽었는가(ssh 길 kubectl). 아니면 보인 정책만 안다
-  const allPolicies = (raw as J).meta?.routes?.ssh?.ok === true;
+  // 네트워크 정책을 클러스터 전체에서 읽었는가(ssh 길 kubectl, 또는 제품 클러스터 현황 API 의 이름 목록). 아니면 보인 정책만 안다
+  const allPolicies = (raw as J).meta?.routes?.ssh?.ok === true || raw.network?.policyCoverage?.allNamespaces === true;
+  // 선택자를 모르는 정책(이름만 읽음)이 있는 구역은 고르는 정책이 안 보여도 「없음」이라 하지 않는다
+  const blindNs = new Set<string>(((raw.network?.networkPolicies ?? []) as J[]).filter((p) => !Array.isArray(p.policyTypes)).map((p) => String(p.namespace)));
 
   // ── 서버 · GPU ──
   const nodeId = new Map<string, string>();
@@ -202,8 +204,8 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
     wlId.set(w.id, id);
     const cons: J[] = (w.containers ?? []).filter((x: J) => !x.init);
     const types = new Set<string>((w.networkPolicies ?? []).flatMap((p: J) => p.policyTypes ?? []));
-    // 정책이 안 보인 것은 클러스터 전체를 읽었을 때(ssh 길의 kubectl)만 「없음」이다. ArgoCD 길은 ArgoCD 가 관리하는 정책만 보여 「확인 안 됨」
-    const policy = (k: string) => (types.has(k) ? true : allPolicies ? false : undefined);
+    // 정책이 안 보인 것은 클러스터 전체를 읽었을 때만 「없음」이다. ArgoCD 길은 ArgoCD 가 관리하는 정책만 보여 「확인 안 됨」
+    const policy = (k: string) => (types.has(k) ? true : allPolicies && !blindNs.has(String(w.namespace)) ? false : undefined);
     const hostPaths: string[] = (w.volumes ?? []).filter((v: J) => v.type === 'hostPath').map((v: J) => String(v.detail));
     const wide = hostPaths.includes('/') || w.hostNetwork === true || w.hostPID === true
       || cons.some((x) => x.securityContext?.privileged === true || (x.securityContext?.capabilitiesAdd ?? []).includes('SYS_ADMIN'));
@@ -278,12 +280,14 @@ export function addInfra(raw: InfraRaw | undefined, c: InfraCtx): void {
   // ── 네트워크: 정책 · 바깥에서 들어오는 길 ──
   (raw.network?.networkPolicies ?? []).forEach((p: J) => {
     const id = `np-${slug(`${p.namespace}-${p.name}-${p.kind === 'CiliumNetworkPolicy' ? 'c' : 'k'}`)}`;
+    // 이름과 규칙 수만 읽은 정책(제품 클러스터 현황 API)은 정책 종류를 모른다
+    const typed = Array.isArray(p.policyTypes);
     o(id, 'NetPolicy', brand(String(p.name)), filled({
       namespace: brand(String(p.namespace)),
       kind: p.kind === 'CiliumNetworkPolicy' ? 'CiliumNetworkPolicy' : 'NetworkPolicy',
-      ingress: (p.policyTypes ?? []).includes('Ingress'),
-      egress: (p.policyTypes ?? []).includes('Egress'),
-      rules: (p.ingress ?? []).length + (p.egress ?? []).length,
+      ingress: typed ? p.policyTypes.includes('Ingress') : undefined,
+      egress: typed ? p.policyTypes.includes('Egress') : undefined,
+      rules: Array.isArray(p.ingress) || Array.isArray(p.egress) ? (p.ingress ?? []).length + (p.egress ?? []).length : pct((p.ingressRules ?? 0) + (p.egressRules ?? 0)),
     }));
     workloads.filter((w) => w.namespace === p.namespace && (w.networkPolicies ?? []).some((x: J) => x.name === p.name && x.kind === p.kind)).forEach((w) => l('protects', id, wlId.get(w.id)!));
   });

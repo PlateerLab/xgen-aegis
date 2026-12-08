@@ -9,6 +9,7 @@
   argocd   그 설치의 ArgoCD REST API. 저장한 토큰이 살아 있으면 로그인하지 않고(<원본 폴더>/argocd-session.json), 거부되면 로그인 1회 뒤 GET 만. ArgoCD 앱이 관리하는 자원의 live manifest 와 파드.
            ssh 가 됐으면 건너뛴다(kubectl 이 더 넓게 본다). ArgoCD 밖 자원(데이터 서비스가 도는 플랫폼 네임스페이스 등)은 이 길로 보이지 않는다.
   product  그 설치의 XGEN 관리 API. 로그인 1회 뒤 GET 만. 노드 CPU · 메모리 · 디스크, GPU, 제품 모델 서버가 올린 모델, 샌드박스 워커, 모델 주소 설정.
+           클러스터 현황 API 가 있는 판이면 그 설치의 Prometheus 가 모은 노드 상태 · 파드별 사용량 · 전체 네임스페이스의 네트워크 정책 · GPU 사용률도.
 
 주소 · 자격을 찾는 곳 · 네임스페이스 · 회사 도메인은 설치 파일에서 읽는다(tools/install.py). 자격은 출력 · 저장하지 않는다. 인증이 한 번 거절되면 그 길은 다시 시도하지 않는다.
 모델 서빙 · 데이터 서비스 · 샌드박스 러너는 이름으로 찾지 않고 설치가 말하는 것(제품 설정 · 상태 보고 · 샌드박스 응답의 주소와 파드)으로 찾는다.
@@ -444,6 +445,7 @@ PRODUCT_GETS = {
     "llmCatalog": (None, "/api/admin/llm-catalog"),
     "config": ("fetchAllConfigs", "/api/config/persistent"),
     "sandboxes": ("fetchSandboxInventory", "/api/agentflow/geny-resources/sandboxes"),
+    "cluster": (None, "/api/admin/system/cluster"),
 }
 
 
@@ -469,6 +471,81 @@ def collect_product(cred, state_dir):
     route["why"] = "no recent product read from sync-xgen (product-infra.json missing or older than 2 h); infra sync never logs in"
     missing("route", "product admin api", route["why"])
     return {}
+
+
+# 제품 클러스터 현황 API 의 구역 → infra.json 구역
+VIEW_SECTION = {"nodes": "cluster", "nodes.usage": "usage", "pods": "usage", "pods.usage": "usage", "pods.requests": "usage", "pods.limits": "usage",
+                "network_policies": "network", "gpus": "hosts", "all": "cluster"}
+PROM = "product-api (prometheus)"
+
+
+def cluster_view(product):
+    """제품이 그 설치의 Prometheus 에서 읽어 준 클러스터 현황과, 쓸 수 없으면 그 이유."""
+    path = PRODUCT_GETS["cluster"][1]
+    view = product.get("cluster")
+    if not isinstance(view, dict):
+        st = next((m["why"] for m in meta["missing"] if m["section"] == "product" and m["what"] == path), "not read by the data sync yet" if product else "product api not read")
+        return None, f"product cluster api {path}: {st}"
+    for m in view.get("missing") or []:
+        missing(VIEW_SECTION.get(m.get("section"), "cluster"), f"prometheus {m.get('section')}: {m.get('query') or 'all queries'}", f"product cluster api {path}: {m.get('reason')}")
+    if not view.get("available"):
+        return None, f"product cluster api {path}: prometheus not readable ({', '.join(sorted({str(m.get('reason')) for m in view.get('missing') or []})) or 'no reason given'})"
+    return view, None
+
+
+def from_ksm(res):
+    """kube-state-metrics 자원 이름(ephemeral_storage · <회사>_com_gpu)과 수 → 노드 객체의 자원 이름과 수량 글자."""
+    out = {}
+    for k, v in (res or {}).items():
+        if k.endswith("_gpu"):
+            k = k[:-len("_gpu")].replace("_", ".") + "/gpu"
+        elif k == "ephemeral_storage":
+            k = "ephemeral-storage"
+        elif k not in ("cpu", "memory", "pods"):
+            continue
+        out[k] = None if v is None else str(int(v)) if float(v).is_integer() else str(v)
+    return out
+
+
+def view_node(n, c):
+    """노드 한 칸을 Prometheus 의 노드 상태로 채운다(다른 길로 읽은 용량은 그대로)."""
+    n["internalIP"] = c.get("internal_ip") or n.get("internalIP")
+    n["capacity"] = {**from_ksm(c.get("capacity")), **{k: v for k, v in (n.get("capacity") or {}).items() if v is not None}}
+    n["allocatable"] = n.get("allocatable") or from_ksm(c.get("allocatable"))
+    n["taints"] = [{k: v for k, v in t.items() if v} for t in c.get("taints") or []]
+    n["unschedulable"] = c.get("unschedulable")
+    n["conditions"] = [{"type": t, "status": str(s).capitalize(), "reason": None} for t, s in sorted((c.get("conditions") or {}).items())]
+    n["source"] = f"{n['source']} + {PROM}" if n.get("source") else PROM
+
+
+def view_top(view):
+    """Prometheus 사용량 → kubectl top 과 같은 꼴(노드 백분율은 할당 가능량 대비)."""
+    def cores(v):
+        return None if v is None else f"{round(v * 1000)}m"
+
+    def mib(v):
+        return None if v is None else f"{round(v / 2 ** 20)}Mi"
+
+    def pct(v, of):
+        return f"{round(100 * v / float(of))}%" if v is not None and of else None
+
+    nodes = []
+    for n in view.get("nodes") or []:
+        u, a = n.get("usage") or {}, n.get("allocatable") or {}
+        if u.get("cpu_cores") is not None or u.get("memory_bytes") is not None:
+            nodes.append({"name": n["name"], "cpu": cores(u.get("cpu_cores")), "cpuPct": pct(u.get("cpu_cores"), a.get("cpu")),
+                          "memory": mib(u.get("memory_bytes")), "memoryPct": pct(u.get("memory_bytes"), a.get("memory"))})
+    pods = [{"namespace": p["namespace"], "name": p["name"], "cpu": cores(p.get("cpu_cores")), "memory": mib(p.get("memory_bytes"))}
+            for p in view.get("pods") or [] if p.get("cpu_cores") is not None or p.get("memory_bytes") is not None]
+    return {"nodes": nodes or None, "pods": pods or None}
+
+
+def view_policies(view, policies):
+    """다른 길로 읽지 못한 네트워크 정책: Prometheus 의 이름과 규칙 수만(선택자 · 상대 · 정책 종류는 모른다)."""
+    seen = {(p["namespace"], p["name"]) for p in policies if p["kind"] == "NetworkPolicy"}
+    return [{"namespace": p["namespace"], "name": p["name"], "kind": "NetworkPolicy", "selector": None, "policyTypes": None, "ingress": None, "egress": None,
+             "ingressRules": p.get("ingress_rules"), "egressRules": p.get("egress_rules"), "argocdApp": None, "source": PROM}
+            for p in view.get("network_policies") or [] if (p["namespace"], p["name"]) not in seen]
 
 
 # ---------------------------------------------------------------- K8s 객체 → 보기
@@ -809,8 +886,9 @@ def app_view(a):
             "images": (st.get("summary") or {}).get("images")}
 
 
-def build_cluster(k8s, pods, workloads):
+def build_cluster(k8s, pods, workloads, view=None, view_why=None):
     nodes = []
+    seen = {n["name"]: n for n in (view or {}).get("nodes") or []}
     for o in of_kind(k8s["objs"], "Node"):
         md, st = o.get("metadata") or {}, o.get("status") or {}
         ni, labels = st.get("nodeInfo") or {}, md.get("labels") or {}
@@ -838,18 +916,31 @@ def build_cluster(k8s, pods, workloads):
                                     "cpuPctOfCapacity": round(100 * req_cpu / cpu["capacity"], 1) if cpu.get("capacity") else None,
                                     "memoryPctOfCapacity": round(100 * req_mem * 1000 / mem["capacity"], 1) if mem.get("capacity") else None},
                       "swapBytes": (si.get("swap") or {}).get("capacity"), "labels": None, "taints": None, "conditions": None, "source": "argocd resource-tree hosts"})
-        missing("cluster", f"node {h.get('name')}: roles, labels, taints, conditions, allocatable, GPU capacity", "Node objects are not readable through ArgoCD; needs kubectl")
+        if h.get("name") in seen:
+            view_node(nodes[-1], seen[h.get("name")])
+            missing("cluster", f"node {h.get('name')}: roles, labels", "Node objects are not readable through ArgoCD and the product cluster api does not return them; needs kubectl")
+        else:
+            missing("cluster", f"node {h.get('name')}: roles, labels, taints, conditions, allocatable, GPU capacity",
+                    "Node objects are not readable through ArgoCD; needs kubectl" + (f" ({view_why})" if view_why else ""))
+    # 클러스터 길로 읽지 못한 노드는 Prometheus 의 노드 상태만으로
+    for name in sorted(set(seen) - {n["name"] for n in nodes}):
+        c = seen[name]
+        nodes.append({"name": name, "roles": None, "internalIP": None, "kubeletVersion": c.get("kubelet_version"), "osImage": c.get("os_image"), "kernelVersion": c.get("kernel_version"),
+                      "containerRuntime": c.get("container_runtime"), "architecture": None, "capacity": {}, "allocatable": None, "labels": None, "source": None})
+        view_node(nodes[-1], c)
+        missing("cluster", f"node {name}: roles, labels", "no cluster route read Node objects and the product cluster api does not return them; needs kubectl")
     gpu_req = sum(gpu_request(w) * max(len(w["pods"]), 1) for w in workloads)
     return {"name": INSTALL.get("cluster") or INSTALL.get("name"), "serverVersion": k8s.get("serverVersion"), "nodes": nodes, "nodeCount": len(nodes), "gpuRequestedByPods": gpu_req,
             "namespacesSeen": sorted({w["namespace"] for w in workloads if w["namespace"]}),
-            "argocdCache": k8s.get("cache"), "source": "kubectl" if k8s["route"] in FULL_VIEW else "argocd-api"}
+            "argocdCache": k8s.get("cache"), "source": "kubectl" if k8s["route"] in FULL_VIEW else "+".join(x for x in ("argocd-api" if k8s["route"] == "argocd" else None, PROM if seen else None) if x) or None}
 
 
 # ---------------------------------------------------------------- 호스트 · 모델 서빙 · 샌드박스 (product 가 채우는 부분)
 
-def product_host(product, node_name, ip):
+def product_host(product, node_name, ip, view=None):
     """ssh 가 없을 때의 호스트 한 칸: 제품이 보고한 노드 CPU · 메모리 · 디스크와 제품 모델 서버가 본 GPU."""
     ss, sv, be = product.get("systemStatus") or {}, product.get("servingStatus") or {}, product.get("servingBackends") or {}
+    dcgm = {str(g.get("gpu")): g for g in (view or {}).get("gpus") or [] if g.get("node") == node_name}
     if not ss and not sv:
         return None
     cpu, mem = ss.get("cpu") or {}, ss.get("memory") or {}
@@ -862,19 +953,22 @@ def product_host(product, node_name, ip):
     gpus = []
     for i, g in enumerate((sv.get("gpu_info") or {}).get("gpus") or []):
         tot, used = g.get("memory_total_gb"), g.get("memory_used_gb")
-        # 제품의 utilization_pct 는 메모리 사용률과 같은 값으로 온다(연산 사용률이 아니다). 연산 사용률은 이 길로 못 읽는다
+        d = dcgm.get(str(g.get("id"))) or {}
+        # 제품의 utilization_pct 는 메모리 사용률과 같은 값으로 온다(연산 사용률이 아니다). 연산 사용률 · 온도는 클러스터 현황 API(DCGM)에서만
         gpus.append({"index": g.get("id"), "name": g.get("device_name"), "memoryTotalGb": tot, "memoryUsedGb": used, "memoryFreeGb": g.get("memory_free_gb"),
-                     "memoryUsedPct": round(100 * used / tot, 1) if tot and used is not None else None, "utilizationPct": None,
-                     "reportedUtilizationPct": g.get("utilization_pct"), "temperatureC": None, "pciBusId": pci[i] if i < len(pci) else None})
+                     "memoryUsedPct": round(100 * used / tot, 1) if tot and used is not None else None, "utilizationPct": d.get("utilization_pct"),
+                     "reportedUtilizationPct": g.get("utilization_pct"), "temperatureC": d.get("temperature_c"), "pciBusId": pci[i] if i < len(pci) else None})
+    measured = bool(gpus) and all(g["utilizationPct"] is not None for g in gpus)
     up = ss.get("uptime")
-    host = {"name": node_name, "ip": ip, "source": "product admin api (/api/admin/system/status and /api/model-serving/status, as seen from the pods that answer them)",
+    host = {"name": node_name, "ip": ip, "source": "product admin api (/api/admin/system/status and /api/model-serving/status, as seen from the pods that answer them)"
+                                                   + ("; GPU utilization and temperature from the product cluster api (DCGM)" if measured else ""),
             "cpuCount": cpu.get("core_count"), "cpuUsagePct": cpu.get("usage_percent"), "loadAvg": cpu.get("load_average"),
             "memory": {"totalBytes": mem.get("total"), "usedBytes": mem.get("used"), "availableBytes": mem.get("available"), "usedPct": mem.get("percent")} if mem else None,
             "disks": list(disks.values()) if ss else None,
             # 이 칸은 가동 시간이 아니라 시각(epoch 초)으로 온다
             "bootTime": datetime.fromtimestamp(up, timezone.utc).isoformat() if isinstance(up, (int, float)) and up > 1e9 else None,
             "gpus": gpus if sv else None, "gpuProcesses": None, "modelProcesses": None, "listening": None, "interfaces": None}
-    missing("hosts", "per-process GPU memory, GPU compute utilization and temperature, host network interfaces, model-server processes outside Kubernetes",
+    missing("hosts", "per-process GPU memory, " + ("" if measured else "GPU compute utilization and temperature, ") + "host network interfaces, model-server processes outside Kubernetes",
             "needs nvidia-smi / ps on the host (ssh route)")
     return host
 
@@ -1140,7 +1234,7 @@ def node_model_ports(product):
     return out
 
 
-def build_sandbox(objs, workloads, configmaps, policies, product, route, services):
+def build_sandbox(objs, workloads, configmaps, policies, product, route, services, all_policies=False):
     sb = product.get("sandboxes") or {}
     # 러너(제어 워크로드): 이름으로 찾지 않는다. 제품 샌드박스 응답이 말하는 제어 파드가 든 워크로드,
     # 없으면 제품의 샌드박스 주소 설정(설정 이름에 sandbox 가 든 URL: 제품 설정 · 배포 설정)이 가리키는 서비스가 고르는 워크로드
@@ -1206,7 +1300,7 @@ def build_sandbox(objs, workloads, configmaps, policies, product, route, service
         if ns:
             in_ns = [p["name"] for p in policies if p["namespace"] == ns]
             out["networkPoliciesInWorkerNamespace"] = in_ns
-            scope = "" if route in FULL_VIEW else " among the ArgoCD-managed resources read (a policy created outside ArgoCD would not be visible on this route)"
+            scope = "" if all_policies else " among the ArgoCD-managed resources read (a policy created outside ArgoCD would not be visible on this route)"
             out["egressControl"] = (f"no NetworkPolicy in namespace {ns}{scope}" if not in_ns
                                     else f"namespace {ns} has NetworkPolicies {in_ns}; worker pod labels were not readable, so whether they select the workers is unknown")
         else:
@@ -1331,6 +1425,7 @@ def main():
     cred = creds()
     # 제품 판을 먼저 읽는다: 호스트 명령이 모델 주소가 가리키는 노드 포트를 쓴다
     product = collect_product(cred, state)
+    view, view_why = cluster_view(product)
     # 클러스터 길: 설치 파일 infra.routes 순서(없으면 설치 파일에 적힌 길: kubectl · ssh · argocd). 먼저 되는 길 하나를 쓴다.
     # --no-ssh 는 ssh 를 뺀다(손으로 돌릴 때)
     order = INFRA.get("routes") or [r for r, there in (("kubectl", INFRA.get("kubeconfig") or INFRA.get("context")), ("ssh", JUMP_IP or HOST_IP), ("argocd", ARGOCD)) if there]
@@ -1363,31 +1458,44 @@ def main():
                 secrets.append({"namespace": w["namespace"], "name": n, "type": None, "keys": None, "note": "referenced by a workload; the Secret itself was not read"})
         if k8s["route"] == "argocd":
             missing("config", "Secret types and key names", "Secrets are not managed by the ArgoCD apps read; only names referenced by workloads are listed")
-    cluster = build_cluster(k8s, pods, workloads)
+    cluster = build_cluster(k8s, pods, workloads, view, view_why)
     node_names = [n["name"] for n in cluster["nodes"]]
     node_ips = {n["internalIP"] for n in cluster["nodes"] if n["internalIP"]} | {r["hostIP"] for r in pods if r["hostIP"]}
-    host = k8s.get("host") or product_host(product, node_names[0] if node_names else None, next(iter(sorted(node_ips)), None))
+    host = k8s.get("host") or product_host(product, node_names[0] if node_names else None, next(iter(sorted(node_ips)), None), view)
     if host:
         host["documented"] = documented_host()
     network = build_network(objs, workloads, policies, k8s["route"])
+    all_policies = k8s["route"] in FULL_VIEW
+    view_pols = bool(view) and not all_policies and not any(m.get("section") == "network_policies" for m in view.get("missing") or [])
+    if view_pols:
+        network["networkPolicies"] = policies + view_policies(view, policies)
+        network["policyCoverage"]["scope"] = ("policy names and rule counts: all namespaces (product cluster api, kube-state-metrics); "
+                                              "selectors, peers and the workloads they select: resources managed by ArgoCD apps only")
+        all_policies = True
+    network["policyCoverage"]["allNamespaces"] = all_policies
     model_serving = build_model_serving(product, workloads, network["services"], node_names, node_ips, host)
     callers = serving_callers(workloads, model_serving, state)
     storage = build_storage(objs, workloads, configmaps, product, network["services"], node_ips)
-    sandbox = build_sandbox(objs, workloads, configmaps, policies, product, k8s["route"], network["services"])
+    sandbox = build_sandbox(objs, workloads, configmaps, network["networkPolicies"], product, k8s["route"], network["services"], all_policies)
     sb = sandbox.get("workers") or {}
-    usage = {"nodes": (k8s.get("top") or {}).get("nodes"), "pods": (k8s.get("top") or {}).get("pods"),
+    top = k8s.get("top") or {}
+    vtop = view_top(view) if view else {}
+    usage = {"nodes": top.get("nodes") or vtop.get("nodes"), "pods": top.get("pods") or vtop.get("pods"),
              "node": {"cpuUsagePct": (host or {}).get("cpuUsagePct"), "loadAvg": (host or {}).get("loadAvg"), "memoryUsedPct": ((host or {}).get("memory") or {}).get("usedPct"),
                       "diskUsedPct": max((d.get("usedPct") or 0 for d in (host or {}).get("disks") or []), default=None)},
              "gpus": [{k: g.get(k) for k in ("index", "name", "memoryUsedPct", "utilizationPct")} for g in (host or {}).get("gpus") or []],
              "requested": next((n.get("requested") for n in cluster["nodes"] if n.get("requested")), None),
              "sandboxWorkers": {k: sb.get(k) for k in ("countNow", "memoryUsedBytes", "memoryLimitBytes", "coresUsed", "coresLimit")} if sb else None}
     if k8s["route"] not in FULL_VIEW:
-        missing("usage", "kubectl top nodes / pods (per-pod CPU and memory)", "metrics API is not readable through ArgoCD or the product API; needs kubectl")
+        if usage["nodes"] is None or usage["pods"] is None:
+            missing("usage", "kubectl top nodes / pods (per-pod CPU and memory)", "metrics API is not readable through ArgoCD; needs kubectl or "
+                    + (f"the product cluster api ({view_why})" if view_why else "the usage series of the product cluster api (see the prometheus entries)"))
         # 읽지 못한 네임스페이스: 데이터 서비스가 도는 플랫폼 네임스페이스(주소 · 설치 파일에서)와 ArgoCD 자신의 네임스페이스. 이름을 적어 두지 않고 읽은 것에서 댄다
         seen_ns = set(cluster["namespacesSeen"])
         for ns in [x for x in storage["platformNamespaces"] if x not in seen_ns]:
             engines = sorted({d["role"] for d in storage["dataServices"] if d.get("namespace") == ns})
-            missing("workloads", f"namespace {ns} ({', '.join(engines) or 'data services'}): workloads, services, PVCs, NetworkPolicies", "not managed by an ArgoCD app; needs kubectl")
+            missing("workloads", f"namespace {ns} ({', '.join(engines) or 'data services'}): workloads, services, PVCs" + ("" if all_policies else ", NetworkPolicies"),
+                    "not managed by an ArgoCD app; needs kubectl")
         others = sorted({a.get("namespace") for a in (app_view(o) for o in of_kind(objs, "Application")) if a.get("namespace")} - seen_ns)
         missing("workloads", f"namespaces without an ArgoCD app ({', '.join(others + ['kube-system'])} and any other)", "not managed by an ArgoCD app; needs kubectl")
     if not (state / "pg.json").is_file():
@@ -1402,9 +1510,11 @@ def main():
     def src(*parts):
         return "+".join(p for p in parts if p) or None
 
-    sources = {"cluster": kube, "hosts": "host" if k8s.get("host") else (prod if host else None), "workloads": kube,
-               "modelServing": src(kube, prod, "host" if k8s.get("host") else None), "network": kube, "storage": src(kube, prod), "sandbox": src(kube, prod),
-               "argocd": kube, "usage": src("kubectl" if k8s.get("top") else None, "argocd" if usage["requested"] else None, "host" if k8s.get("host") else prod), "config": src(kube, prod),
+    from_view = {"cluster": PROM in str(cluster["source"]), "network": view_pols, "usage": any(not top.get(k) and bool(vtop.get(k)) for k in ("nodes", "pods"))}
+    sources = {"cluster": src(kube, PROM if from_view["cluster"] else None), "hosts": "host" if k8s.get("host") else (prod if host else None), "workloads": kube,
+               "modelServing": src(kube, prod, "host" if k8s.get("host") else None), "network": src(kube, PROM if from_view["network"] else None), "storage": src(kube, prod), "sandbox": src(kube, prod),
+               "argocd": kube, "usage": src("kubectl" if k8s.get("top") else None, "argocd" if usage["requested"] else None, "host" if k8s.get("host") else prod, PROM if from_view["usage"] else None),
+               "config": src(kube, prod),
                "servingCallers": "service repos at the install's image branches" if any(not s.get("kept") and s.get("refs") for s in callers["services"].values()) else None}
     meta["durationSec"] = round(time.time() - t0, 1)
     infra = {"readAt": install.stamp(INSTALL), "source": source, "sources": sources, "cluster": cluster, "hosts": [host] if host else [], "workloads": workloads,
@@ -1422,8 +1532,9 @@ def main():
     for r in ("ssh", "argocd", "product"):
         if r in meta["routes"]:
             print(f"route {r:8s} {'ok' if meta['routes'][r].get('ok') else 'skipped: ' + str(meta['routes'][r].get('why'))}")
+    print(f"product cluster api {'ok' if view else 'skipped: ' + str(view_why)} | filled {', '.join(k for k, v in from_view.items() if v) or 'nothing'}")
     print(f"nodes {cluster['nodeCount']} | gpus {len((host or {}).get('gpus') or [])} | workloads {len(workloads)} | pods {len(pods)} | modelServing {len(model_serving)}")
-    print(f"services {len(network['services'])} | routes {len(network['virtualServices']) + len(network['ingresses'])} | netpol {len(policies)} | without netpol {cov['withoutPolicy']}/{cov['workloads']}")
+    print(f"services {len(network['services'])} | routes {len(network['virtualServices']) + len(network['ingresses'])} | netpol {len(network['networkPolicies'])} | without netpol {cov['withoutPolicy']}/{cov['workloads']}")
     print(f"pvcs {len(storage['pvcs'])} | data services {len(storage['dataServices'])} | sandbox runner {[c['id'] for c in sandbox['control']]} ({sandbox['controlFoundBy']}) | sandbox workers {(sandbox.get('workers') or {}).get('countNow')} | argocd apps {len(infra['argocd'])}")
     print(f"serving callers: keys {len(callers['byKey'])} mapped, unmapped {callers['unmapped']} | catalog {callers['catalog']} | services {[(n, s.get('refs'), 'kept' if s.get('kept') else s.get('why') or 'read') for n, s in callers['services'].items()]}")
     print(f"saved {out_dir / 'infra.json'}")

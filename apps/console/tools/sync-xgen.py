@@ -1037,7 +1037,7 @@ with sync_playwright() as p:
         act_days[day] = {**new, "final": i >= 1, "readAt": install.stamp(INSTALL)}
     status["activity"] = act_st if act_url else "absent"
     data["activity"] = {"days": dict(sorted(act_days.items(), reverse=True)), "windowDays": ACT_DAYS}
-    # 인프라 동기화가 쓸 제품 GET(호스트 · GPU · 모델 서빙 · 샌드박스 워커). 그 스크립트는 직접 로그인하지 못해(브라우저 세션 전용) 이 세션으로 1시간에 한 번 읽어 둔다.
+    # 인프라 동기화가 쓸 제품 GET(호스트 · GPU · 모델 서빙 · 샌드박스 워커 · 클러스터 현황). 그 스크립트는 직접 로그인하지 못해(브라우저 세션 전용) 이 세션으로 1시간에 한 번 읽어 둔다.
     # 목록은 sync-infra 의 PRODUCT_GETS 하나뿐이다(여기서 다시 적지 않는다). 설정 응답은 같은 비밀값 지우기를 거친다
     pinfra = OUT / "product-infra.json"
     if not pinfra.exists() or time.time() - pinfra.stat().st_mtime > 3600:
