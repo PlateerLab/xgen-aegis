@@ -2,7 +2,7 @@
 // 화면의 맨 바깥 요소에 ROOT_CLASS 를 달고 '@xgen-aegis/console/styles.css' 를 불러온다. 화면 없는 일은 '@xgen-aegis/console/engine'.
 export * from './engine';
 export { ROOT_CLASS, host, setHost, type ChatReply, type ChatTransport, type Host, type HostScreen, type HostScreenProps, type SelectProps } from './host';
-export { buildOntology, scopeOntology, useOntology, type Ontology } from './useOntology';
+export { useOntology } from './useOntology';
 export { ManageProvider, useManage } from './custom';
 export { Dashboard } from './pages/Dashboard';
 export { MapPage, type MapView } from './pages/MapPage';
@@ -13,4 +13,3 @@ export { ManageScreen, screenReqOf, type ScreenOpen, type ScreenReq } from './ui
 export { Panel } from './ui/Panel';
 export { agentsFor } from './model/lineage';
 export { fieldsOf, opById, optionsFor, ownerOf } from './model/manage';
-export { OT, fmtValue } from './model/schema';
