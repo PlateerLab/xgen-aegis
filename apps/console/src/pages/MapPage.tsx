@@ -78,6 +78,8 @@ export function MapPage({ ont, selected, onPick: onSelect, question = null, onQu
   const slot = useRef<HTMLDivElement>(null);
   const Real = host().screen?.Render;
   const side = useWidth('aegis-chat-w', 420, 340, () => Math.max(360, window.innerWidth * 0.55));
+  // 답 카드 너비: 카드 왼쪽 가장자리를 끌어 바꾼다. 관리 화면 창 자리도 카드 왼쪽까지로 따라간다(--chat-card-w)
+  const card = useWidth('aegis-chat-card-w', 400, 320, () => Math.max(340, window.innerWidth * 0.5));
   // 대화창 접기: 접으면 그래프가 넓어지고 오른쪽에 펼치기 손잡이만 남는다(접은 상태는 기억한다)
   const { world: w, findings, summaries, data } = ont;
 
@@ -264,7 +266,7 @@ export function MapPage({ ont, selected, onPick: onSelect, question = null, onQu
         {view === 'explore' && (listOpen
           ? <RootList ont={ont} root={root} onRoot={onRoot} onCollapse={() => setListOpen(false)} />
           : <button data-ui-id="ao-explore-rail" className="ex-rail" onClick={() => setListOpen(true)} title="목록 펼치기"><span>목록</span><b>›</b></button>)}
-        <div className="graph-wrap">
+        <div className="graph-wrap" style={{ ['--chat-card-w' as string]: `${card.width}px` }}>
           {graph}
           {viewBox}
           {screen && (Real && host().screen?.has(screen.route)
@@ -285,7 +287,7 @@ export function MapPage({ ont, selected, onPick: onSelect, question = null, onQu
               />
             ))}
           {/* 대화: 그래프 아래 입력 막대와 오른쪽 위 답 카드. 관리 화면 창은 답 카드 왼쪽 · 입력 막대 위에 떠 대화를 가리지 않는다 */}
-          <ChatPanel ont={ont} selected={realSel} onSelect={onSelect} onFocus={setAskFocus} focused={askFocus !== null} onCommand={command} intent={intent} onScreen={openScreen} opDone={opDone} screenOpen={!!screen} />
+          <ChatPanel ont={ont} selected={realSel} onSelect={onSelect} onFocus={setAskFocus} focused={askFocus !== null} onCommand={command} intent={intent} onScreen={openScreen} opDone={opDone} screenOpen={!!screen} cardSize={card} />
         </div>
         {/* 오른쪽 구역은 상세 · 종류 설명을 열 때만 */}
         {((view === 'schema' && selType) || (detail && realSel)) && (

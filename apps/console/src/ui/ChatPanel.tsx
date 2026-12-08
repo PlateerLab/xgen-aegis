@@ -16,6 +16,7 @@ import { World, applyOps, type Obj } from '../model/world';
 import { planFor, replayPlan, type Plan } from '../model/fixPlan';
 import type { ScreenOpen } from './ManageScreen';
 import { host } from '../host';
+import { ResizeHandle, type useWidth } from './resize';
 import './chat.css';
 
 export type ChatCommand =
@@ -85,6 +86,8 @@ interface Props {
   opDone?: { id: number; r: RunResult } | null;
   /** 옆에 붙은 대화(대시보드 오른쪽): 그래프가 없어 답은 이 창과 관리 화면 창에 보인다 */
   side?: boolean;
+  /** 그래프 위 답 카드의 너비(손잡이로 바꾼다). 옆에 붙은 대화는 그 열이 너비를 정한다 */
+  cardSize?: ReturnType<typeof useWidth>;
 }
 
 // 화면을 옮겨도 대화가 남도록 모듈에 둔다(새로 고침하면 비운다)
@@ -158,7 +161,7 @@ function readCommand(text: string): { cmd: ChatCommand; reply: string } | null {
   return null;
 }
 
-export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand, intent = null, onScreen, screenOpen = false, opDone = null, side = false }: Props) {
+export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand, intent = null, onScreen, screenOpen = false, opDone = null, side = false, cardSize }: Props) {
   const { world: w, findings } = ont;
   // 조작의 길: 이 화면 안의 모의 변경(local) 또는 제품 관리 화면 열기(product)
   const product = host().actions === 'product';
@@ -870,6 +873,7 @@ ${more}` : rule.text) : g.answer;
     <div className={`chat ${side ? 'side' : 'dock'}`}>
       {showCard && (
         <div className={side ? 'chat-pane' : 'chat-card'} role="region" aria-label={`${host().name} 답`}>
+          {!side && cardSize && <ResizeHandle size={cardSize} label="답 카드 너비" />}
           <div className="chat-head">
             <b><span className="chat-card-dot" aria-hidden="true" />{!side && focused && active !== null ? '그래프 표시 결과' : host().name}</b>
             <span className="chat-head-acts">
