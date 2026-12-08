@@ -26,7 +26,7 @@ export const VIEWPOINTS: Viewpoint[] = [
   {
     id: 'system',
     label: '시스템 개발자',
-    desc: '서버 · 워크로드 · 모델 서빙 · 네트워크 · 저장소 · 플랫폼 서비스 · 오류 · 장애 알림과 환경 설정',
+    desc: '시스템 · 환경 설정, 서버 · 워크로드 · 모델 서빙 · 네트워크 · 저장소 · 플랫폼 서비스 · 샌드박스 · 모델 · MCP · DB 연결 · 오류 · 장애 알림',
     views: [
       'admin-system-*', 'admin-anomaly-alerts', 'admin-backend-logs', 'admin-sidebar-settings', 'admin-app-*',
       'admin-setting-llm', 'admin-setting-vl', 'admin-setting-embed', 'admin-setting-audio', 'admin-setting-infra', 'admin-setting-vm', 'admin-setting-image-providers',
