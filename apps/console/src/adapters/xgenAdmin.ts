@@ -239,8 +239,12 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   });
   const markStale = (x: Obj) => {
     if (!factResults) return;
-    const stale = parseEvidence(x.props.evidence, EVIDENCE_REPOS, FACT_BASIS.commits).filter((r) => factResults[r.key] !== 'same');
-    if (stale.length) x.props.staleRefs = stale.map((r) => `${r.repo} ${r.path}:${r.key.split(':').pop()}(${factResults[r.key] ?? 'unknown'})`);
+    const refs = parseEvidence(x.props.evidence, EVIDENCE_REPOS, FACT_BASIS.commits);
+    // 근거 줄을 하나도 확인하지 못한 판(붙인 곳: 서버가 자기 커밋을 알려 주지 않는다)이면 근거 줄이 없는 표의 사실도 이 서버 판 미확인이다
+    const stale = refs.length
+      ? refs.filter((r) => factResults[r.key] !== 'same').map((r) => `${r.repo} ${r.path}:${r.key.split(':').pop()}(${factResults[r.key] ?? 'unknown'})`)
+      : Object.keys(factResults).length ? [] : [`${FACT_BASIS.branch} 코드 표(unknown)`];
+    if (stale.length) x.props.staleRefs = stale;
   };
   objects.forEach(markStale);
   // 설치의 배포 값(인프라 원본)과 관리 API 가 알려 주는 배포 값: 배포 값 사실과 사실 글 속 배포 값 자리를 이 값으로 채운다
