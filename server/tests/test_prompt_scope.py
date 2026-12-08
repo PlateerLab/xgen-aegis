@@ -173,6 +173,17 @@ def test_a_new_fingerprint_reads_the_definition_and_asks_the_model():
     assert PROMPT not in json.dumps(res, ensure_ascii=False)
 
 
+def test_the_same_prompt_on_many_agents_is_asked_once():
+    res, reads, judged = run([ag("a"), ag("b")], {"a": {"prompt": fp(PROMPT)}, "b": {"prompt": fp(PROMPT)}}, texts={"a": PROMPT, "b": PROMPT})
+    assert reads == ["a"] and judged == [PROMPT]
+    assert res["agents"]["a"] == res["agents"]["b"] and res["agents"]["b"]["verdict"] == "open" and res["stats"]["reused"] == 1
+    # 지문이 없는 정의(앞 판 수집)는 읽은 뒤 지문으로 묶는다
+    res, reads, judged = run([ag("a"), ag("b")], {"a": {}, "b": {}}, texts={"a": PROMPT, "b": PROMPT})
+    assert reads == ["a", "b"] and judged == [PROMPT] and res["agents"]["b"]["verdict"] == "open"
+    res, _, _ = run([ag("a"), ag("b")], {"a": {"prompt": fp(PROMPT)}, "b": {"prompt": fp(PROMPT)}}, texts={"a": PROMPT}, fail={PROMPT})
+    assert res["agents"]["a"] == res["agents"]["b"] == {"unread": "판정 모델 호출에 실패했습니다(500)."}
+
+
 def test_a_new_model_or_question_asks_again():
     sha = fp(PROMPT)["sha"]
     old = {"verdict": "limited", "reason": "근거", "model": "m0", "at": STAMP, "qv": QV}

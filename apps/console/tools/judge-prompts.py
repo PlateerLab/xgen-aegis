@@ -54,21 +54,39 @@ def judge_all(deployed, defs, prev, read_text, make_chat, judge, *, qv, budget, 
         todo = []
 
     def done(f):
-        wid, sha = jobs.pop(f)
+        sha = jobs.pop(f)
         r = f.result()
         stats["calls"] += r.get("calls", 0)
         stats["inputTokens"] += (r.get("usage") or {}).get("input_tokens", 0)
         stats["outputTokens"] += (r.get("usage") or {}).get("output_tokens", 0)
-        if r.get("verdict") is None:
-            agents[wid] = {"unread": r.get("error") or "판정하지 못했습니다."}
-            return
-        verdicts[sha] = {"verdict": r["verdict"], "reason": r.get("reason") or "", "model": r.get("model") or "", "at": stamp(), "qv": qv}
-        agents[wid] = {"sha": sha, **verdicts[sha]}
+        if r.get("verdict") is not None:
+            verdicts[sha] = {"verdict": r["verdict"], "reason": r.get("reason") or "", "model": r.get("model") or "", "at": stamp(), "qv": qv}
+        else:
+            failed[sha] = r.get("error") or "판정하지 못했습니다."
+        for wid in waiting.pop(sha):
+            agents[wid] = {"sha": sha, **verdicts[sha]} if sha not in failed else {"unread": failed[sha]}
 
-    jobs, stopped = {}, ""
+    def attach(wid, sha):
+        """같은 지문을 이번 판에 판정했거나 판정하는 중이면 그 결과를 함께 쓴다"""
+        if sha in failed:
+            agents[wid] = {"unread": failed[sha]}
+            return True
+        if sha in waiting:
+            waiting[sha].append(wid)
+        elif usable(verdicts.get(sha), model, qv):
+            agents[wid] = {"sha": sha, **verdicts[sha]}
+        else:
+            return False
+        stats["reused"] += 1
+        return True
+
+    jobs, waiting, failed, stopped = {}, {}, {}, ""
     with ThreadPoolExecutor(WORKERS) as pool:
         for a in todo:
             wid = a["workflow_id"]
+            known = ((defs.get(wid) or {}).get("prompt") or {}).get("sha")
+            if known and attach(wid, known):
+                continue
             if stopped or time.perf_counter() >= end:
                 agents[wid] = {"unread": stopped or "이번 주기의 판정 시간 안에 판정하지 못했습니다."}
                 continue
@@ -82,11 +100,10 @@ def judge_all(deployed, defs, prev, read_text, make_chat, judge, *, qv, budget, 
                 agents[wid] = {"unread": "에이전트 정의를 읽지 못했습니다." if st != 200 else "에이전트 노드에 시스템 프롬프트 칸이 없습니다."}
                 continue
             sha = prompt_text.fingerprint(text)["sha"]
-            if usable(verdicts.get(sha), model, qv):
-                agents[wid] = {"sha": sha, **verdicts[sha]}
-                stats["reused"] += 1
+            if attach(wid, sha):
                 continue
-            jobs[pool.submit(judge, text, make_chat(), end)] = (wid, sha)
+            waiting[sha] = [wid]
+            jobs[pool.submit(judge, text, make_chat(), end)] = sha
             for f in [f for f in list(jobs) if f.done()]:
                 done(f)
         while jobs:
