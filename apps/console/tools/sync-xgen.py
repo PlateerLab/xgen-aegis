@@ -30,6 +30,7 @@ from playwright.sync_api import sync_playwright
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import install  # noqa: E402  설치 파일(tools/install.py)
+import prompt_text  # noqa: E402
 OUT = Path(install.args()[0])
 OUT.mkdir(parents=True, exist_ok=True)
 INSTALL = install.load()
@@ -934,7 +935,8 @@ with sync_playwright() as p:
                  for n in content.get("nodes", [])]
         edges = [{"from": (e.get("source") or {}).get("nodeId"), "to": (e.get("target") or {}).get("nodeId"), "port": (e.get("target") or {}).get("portId")}
                  for e in content.get("edges", [])]
-        return s, {"nodes": nodes, "edges": edges}
+        text = prompt_text.system_prompt(content)
+        return s, {"nodes": nodes, "edges": edges, "prompt": prompt_text.fingerprint(text) if text is not None else None}
 
     for a in pick if src("definitions") else ():
         _s, defn = detail("definitions", a["workflow_id"], [a.get("updated_at"), a.get("node_count"), a.get("edge_count")], lambda: definition(a))

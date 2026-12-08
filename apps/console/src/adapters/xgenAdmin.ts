@@ -52,6 +52,8 @@ export interface AdminRaw {
   facts?: J;
   /** 수집 계정: 그 계정의 로그인이 울리는 알림 규칙은 장애 알림에서 뺀다 */
   collector?: { user_id?: string | number | null; loginAlertRules?: string[] };
+  /** 배포된 에이전트의 시스템 프롬프트 판정(tools/judge-prompts.py): workflow_id → 판정 · 근거 · 판정 모델 · 판정 시각, 판정하지 못했으면 unread 에 까닭 */
+  promptJudge?: { agents?: Record<string, { verdict?: string; reason?: string; model?: string; at?: string; unread?: string }> };
 }
 
 export interface AdaptOptions {
@@ -885,6 +887,19 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
       // 모든 공인 주소로 나가는가: 전체 허용은 예, 차단 · 부분 허용은 아니요(플랫폼 주소와 지목한 대상만), 예전 설정은 전역 설정 값
       const pub = mode === 'open' ? true : mode === 'block' || mode === 'allowlist' ? false : mode === 'legacy' ? legacyOpen : undefined;
       if (pub !== undefined) a.props.egressPublic = pub;
+    });
+  }
+  // 배포된 에이전트마다 판정 모델이 시스템 프롬프트를 읽고 낸 조회 · 답변 범위 제한 판정. 판정하지 못한 에이전트는 판정 불가와 그 까닭
+  if (raw.promptJudge?.agents) {
+    const agentById = new Map(objects.filter((x) => x.type === 'Agent').map((x) => [x.id, x]));
+    Object.entries(raw.promptJudge.agents).forEach(([wid, j]) => {
+      const a = agentById.get(`wf-${wid}`);
+      if (!a) return;
+      a.props.promptScope = j.verdict === 'limited' || j.verdict === 'open' ? j.verdict : 'unclear';
+      const why = j.verdict ? j.reason : j.unread;
+      if (why) a.props.promptScopeWhy = opt.agentName ? opt.agentName(why) : why;
+      if (j.model) a.props.promptScopeBy = j.model;
+      if (j.at) a.props.promptScopeAt = String(j.at).slice(0, 10);
     });
   }
   const linked = new Set(links.flatMap((x) => [x.from, x.to]));

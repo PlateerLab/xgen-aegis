@@ -147,6 +147,8 @@ if (existsSync(sidePath('error-sources.json'))) raw.errorSources = JSON.parse(re
 // 제품 사실 근거 줄 확인(tools/scan-facts.mjs)과 설치가 돌리는 가지(tools/branches.py): 어댑터가 사실마다 그 설치에서 확인됐는지 정한다
 if (existsSync(sidePath('facts.json'))) raw.facts = JSON.parse(readFileSync(sidePath('facts.json'), 'utf8'));
 if (existsSync(sidePath('branches.json'))) raw.branches = JSON.parse(readFileSync(sidePath('branches.json'), 'utf8'));
+// 배포된 에이전트의 시스템 프롬프트 판정(tools/judge-prompts.py): 에이전트마다 판정 · 근거 한 줄 · 판정 모델 · 판정 시각
+if (existsSync(sidePath('prompt-judge.json'))) raw.promptJudge = JSON.parse(readFileSync(sidePath('prompt-judge.json'), 'utf8'));
 // 가지별 사실 덮어쓰기: 그 설치가 가진 다시 읽은 사실(설치 파일 facts.overlays, 없으면 설치 파일 옆 fact-overlays.json)
 const overlaysPath = resolve(dirname(installPath), installDoc.facts?.overlays ?? 'fact-overlays.json');
 if (existsSync(overlaysPath)) raw.factOverlays = JSON.parse(readFileSync(overlaysPath, 'utf8'));
