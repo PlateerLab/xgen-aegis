@@ -96,7 +96,8 @@ const SOURCES = (day: (n: number) => string): Record<string, [string | null, str
   toolPermOverview: ['getToolPermissionOverview', '/api/node/tool-permission/overview', ''],
   toolPermExceptions: ['listToolPermissionExceptions', '/api/node/tool-permission/exceptions', ''],
   toolPermLogs: ['listToolPermissionLogs', '/api/node/tool-permission/logs', ''],
-  agents: ['getAllAgentflowMetaAdmin', '/api/admin/agentflow/all-list', 'page_size=500&node_type=geny'],
+  // 에이전트는 엔진을 가리지 않고 전부(Geny · 캔버스). 엔진은 어댑터가 정의의 노드와 목록의 has_agent_geny 로 정한다
+  agents: ['getAllAgentflowMetaAdmin', '/api/admin/agentflow/all-list', 'page_size=500'],
   config: ['fetchAllConfigs', '/api/config/persistent', ''],
   users: ['getAllUsers', '/api/admin/user/all-users', 'page_size=500'],
   roles: ['getAllRoles', '/api/admin/roles', ''],
@@ -588,7 +589,7 @@ function trimAct(x: J): Dict {
 // 모델 칸은 제공사 이름을 적지 않고 모양으로 고른다(<제공사>_model · <제공사>_deployment · model_name 등, 값이 글자인 칸)
 const DEF_KEEP = new Set<J>(['provider', 'enable_memory', 'enable_self_evolution', 'tool_exposure', 'max_iterations', 'cli_max_budget_usd',
   'context_window', 'enable_compaction', 'max_tokens', 'output_length_mode',
-  'collection_name', 'tool_id', 'connection_id', 'session_id', 'host', 'database', 'smtp_host', 'preset', 'search_method']);
+  'collection_name', 'tool_id', 'connection_id', 'session_id', 'host', 'database', 'smtp_host', 'preset', 'search_method', 'use_guarder']);
 const MODEL_FIELD = /(^|_)(model|deployment)(_name|_id)?$/iu;
 const DEF_SECRET = /(password|passwd|api_key|apikey|secret|token)$/iu;
 
@@ -615,7 +616,8 @@ function definitionOf(body: J) {
     return { id: g(n, 'id'), fn: g(d, 'id'), name: g(d, 'nodeName'), params: pickParams(arr(or(g(d, 'parameters'), []))) };
   });
   const edges = arr(g(content, 'edges')).map((e) => ({ from: g(or(g(e, 'source'), {}), 'nodeId'), to: g(or(g(e, 'target'), {}), 'nodeId'), port: g(or(g(e, 'target'), {}), 'portId') }));
-  return { nodes, edges };
+  // kept: 남긴 칸 이름. 칸이 없는 노드는 그 칸을 저장하지 않은 것이고(노드 기본값으로 실행), 앞 판 수집본은 그 칸을 남기지 않았을 수 있다
+  return { nodes, edges, kept: [...DEF_KEEP].map(String).sort() };
 }
 
 // ── 시각 ──
@@ -932,18 +934,18 @@ export async function collect(opt: CollectOptions): Promise<AdminRaw & { failed:
     return [st, { users, days: 90 }];
   })();
 
-  // 모델 → 그 모델을 쓰는 Geny(사용 수 큰 순 60개까지). 색인에는 모든 워크플로가 있어 Geny 목록에 있는 것만 남긴다
+  // 모델 → 그 모델을 쓰는 에이전트(사용 수 큰 순 60개까지). 색인의 워크플로 가운데 에이전트 관리 목록에 있는 것만 남긴다
   const wf = arr(g(or(data.agents, {}), 'workflows'));
-  const genyIds = new Set<J>(wf.map((a) => g(a, 'workflow_id')));
+  const listedIds = new Set<J>(wf.map((a) => g(a, 'workflow_id')));
   const count = (x: J) => pyInt(or(g(x, 'workflow_count'), 0)) || 0;
   const used = src('llmCatalogWorkflows') ? arr(g(or(data.llmCatalog, {}), 'items')).filter((x) => count(x) > 0 && g(x, 'id') !== null) : [];
   const usedTop = [...used].sort((a, b) => count(b) - count(a)).slice(0, 60);
   const modelReads = Promise.all(usedTop.map(async (it): Promise<[St, J[] | null]> => {
     const [s, body] = await read(src('llmCatalogWorkflows', [it.id]) as string, 'llmCatalogWorkflows');
-    return [s, isDict(body) ? sortedSet(arr(or(body.workflows, [])).map((w) => g(w, 'workflow_id')).filter((w) => genyIds.has(w))) : null];
+    return [s, isDict(body) ? sortedSet(arr(or(body.workflows, [])).map((w) => g(w, 'workflow_id')).filter((w) => listedIds.has(w))) : null];
   }));
 
-  // 결재 · 공유 · 도구 판정에 걸리는 Geny 만 정의를 읽는다(쓰는 모델 · 연결된 도구 노드 · 기억 사용). 결재 로그를 읽은 뒤에
+  // 결재 · 공유 · 도구 판정에 걸리는 에이전트만 정의를 읽는다(엔진 · 쓰는 모델 · 연결된 도구 노드 · 기억 사용). 결재 로그를 읽은 뒤에
   const definitions = approvalLog.then(async ([, log]) => {
     const seen = new Set<J>();
     arr(g(or(data.toolPermLogs, {}), 'logs')).forEach((x) => seen.add(g(x, 'workflow_id')));
@@ -956,7 +958,7 @@ export async function collect(opt: CollectOptions): Promise<AdminRaw & { failed:
       if (m) seen.add(m[1] ?? m[2]);
     });
     // 한도 초과 · 임박 · 개별 한도 · 보류 파일이 있는 Geny(40개까지)
-    const hot = arr(g(or(data.genyLimits, {}), 'items')).filter((x) => genyIds.has(g(x, 'workflow_id'))
+    const hot = arr(g(or(data.genyLimits, {}), 'items')).filter((x) => listedIds.has(g(x, 'workflow_id'))
       && (['over', 'near'].includes(g(x, 'status')) || truthy(g(x, 'workspace_custom')) || truthy(g(x, 'sandbox_custom')) || (pyInt(or(g(x, 'held_files'), 0)) || 0) > 0)).map((x) => g(x, 'workflow_id'));
     hot.slice(0, 40).forEach((id) => seen.add(id));
     const pick = src('definitions') ? wf.filter((a) => truthy(g(a, 'workflow_id'))
@@ -1050,7 +1052,7 @@ export async function collect(opt: CollectOptions): Promise<AdminRaw & { failed:
   [status.tokenUsage, data.tokenUsage] = usage;
   data.llmCatalogWorkflows = {};
   const modelCodes: St[] = src('llmCatalogWorkflows') ? [] : ['absent'];
-  modelRes.forEach(([s, ids], i) => { modelCodes.push(s); if (ids !== null) data.llmCatalogWorkflows[pyStr(usedTop[i].id)] = ids.filter((w) => genyIds.has(w)); });
+  modelRes.forEach(([s, ids], i) => { modelCodes.push(s); if (ids !== null) data.llmCatalogWorkflows[pyStr(usedTop[i].id)] = ids.filter((w) => listedIds.has(w)); });
   status.llmCatalogWorkflows = firstBad(modelCodes);
   data.definitions = defs;
   const failedOf = () => Object.entries(status).filter(([, s]) => s !== 200 && s !== 'absent' && s !== 'quiet').map(([k]) => k);

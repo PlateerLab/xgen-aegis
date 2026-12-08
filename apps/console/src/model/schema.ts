@@ -121,7 +121,7 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'maxIterations', label: '최대 도구 반복', type: 'int', readonly: true, source: '에이전트 노드 max_iterations' },
       { key: 'contextWindow', label: '컨텍스트 창(토큰)', type: 'int', readonly: true, source: '에이전트 노드 context_window', desc: '0 은 자동 감지' },
       { key: 'compaction', label: '컨텍스트 자동 압축', type: 'bool', readonly: true, source: 'Geny 노드 enable_compaction' },
-      { key: 'promptScope', label: '조회 · 답변 범위 제한', type: 'enum', readonly: true, options: { limited: '제한함', open: '제한 없음', unclear: '판정 불가' }, source: '에이전트 노드 system_prompt(판정 모델)', desc: '판정 모델이 시스템 프롬프트를 읽고 조회 · 답변 대상을 정한 업무 · 데이터 범위로 한정하는 지시가 있는지 판정합니다. 배포된 에이전트만 판정합니다' },
+      { key: 'promptScope', label: '조회 · 답변 범위 제한', type: 'enum', readonly: true, options: { limited: '제한함', open: '제한 없음', unclear: '판정 불가' }, source: '에이전트 노드 시스템 프롬프트 칸(system_prompt, 옛 캔버스 Agent 는 default_prompt)(판정 모델)', desc: '판정 모델이 시스템 프롬프트를 읽고 조회 · 답변 대상을 정한 업무 · 데이터 범위로 한정하는 지시가 있는지 판정합니다. 배포된 에이전트만 판정합니다' },
       { key: 'promptScopeWhy', label: '범위 판정 근거', type: 'string', observed: true, readonly: true, source: '판정 모델', desc: '판정 모델이 쓴 근거 한 문장. 판정하지 못한 경우 그 까닭' },
       { key: 'promptScopeBy', label: '범위 판정 모델', type: 'string', observed: true, readonly: true, source: '판정 모델' },
       { key: 'promptScopeAt', label: '범위 판정일', type: 'date', observed: true, readonly: true, source: '판정 모델' },

@@ -6,7 +6,7 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 
-import { activityCarry, collect, CollectError, type Get, type ScreensDoc } from '../src/engine';
+import { activityCarry, collect, CollectError, systemPrompt, type Get, type ScreensDoc } from '../src/engine';
 
 type Reply = { status: number; body?: unknown };
 type Route = Reply | ((q: URLSearchParams) => Reply);
@@ -168,6 +168,27 @@ test('정의는 결재 · 공유 · 배포 · 한도에 걸리는 에이전트�
   assert.equal(raw.urls?.definitions?.startsWith('/api/admin/agentflow/load/'), true);
 });
 
+test('에이전트 목록은 엔진을 가리지 않고 읽고, 정의에는 캔버스 노드의 안전 필터 칸과 남긴 칸 이름(kept)을 둔다', async () => {
+  const { get, calls } = fake({
+    '/api/admin/agentflow/all-list': ok({ workflows: [
+      { workflow_id: 'wf-geny', user_id: 1, deployment_stage: 'deployed', has_agent_geny: true },
+      { workflow_id: 'wf-canvas', user_id: 2, deployment_stage: 'deployed', has_agent_geny: false },
+    ], pagination: { total_count: 2 } }),
+    '/api/admin/agentflow/load/wf-geny': ok({ content: { nodes: [], edges: [] } }),
+    '/api/admin/agentflow/load/wf-canvas': ok({ content: { nodes: [{ id: 'n1', data: { id: 'agents/xgen', nodeName: 'Agent', parameters: [
+      { id: 'use_guarder', value: true }, { id: 'default_prompt', value: '프롬프트 글' }] } }], edges: [] } }),
+  });
+  const raw = await collect({ get, now: NOW });
+  const list = calls.filter((c) => c.startsWith('/api/admin/agentflow/all-list'));
+  assert.ok(list.length > 0 && list.every((c) => !new URL(c, 'http://x.invalid').searchParams.has('node_type')));
+  assert.deepEqual(Object.keys(raw.data.definitions).sort(), ['wf-canvas', 'wf-geny']);
+  const def = raw.data.definitions['wf-canvas'];
+  assert.equal(def.nodes[0].params.use_guarder, true);
+  assert.ok(def.kept.includes('use_guarder'));
+  // 프롬프트 글은 정의에 남지 않는다
+  assert.ok(!JSON.stringify(def).includes('프롬프트 글'));
+});
+
 test('활동 기록은 오늘부터 30일을 하루씩 읽고, 넘친 날은 분류별로 다시 읽는다', async () => {
   const capped = dayBefore(3);
   const { get, calls } = fake({
@@ -301,4 +322,17 @@ test('동시 요청은 concurrency 를 넘지 않고, 진행은 끝에 done === 
   await collect({ get, now: NOW, concurrency: 3, onProgress: (d, t) => { last = [d, t]; } });
   assert.ok(peak <= 3 && peak > 1, `peak ${peak}`);
   assert.equal(last[0], last[1]);
+});
+
+test('시스템 프롬프트: 에이전트 노드의 default_prompt(옛 캔버스 Agent) 또는 system_prompt 를 노드 순서대로 잇는다(tools/prompt_text.py 와 같은 규칙)', () => {
+  const body = (nodes: unknown[]) => ({ content: { nodes } });
+  const agent = (parameters: unknown[]) => ({ data: { functionId: 'agents', parameters } });
+  assert.equal(systemPrompt(body([agent([{ id: 'system_prompt', value: ' 가 ' }, { id: 'x', value: 'y' }]),
+    { data: { functionId: 'tools', parameters: [{ id: 'system_prompt', value: '도구' }] } }, agent([{ id: 'system_prompt', value: '나' }])])), '가\n\n나');
+  assert.equal(systemPrompt(body([agent([{ id: 'system_prompt', value: null }])])), '');
+  assert.equal(systemPrompt(body([agent([{ id: 'model', value: 'x' }])])), null);
+  assert.equal(systemPrompt({}), null);
+  assert.equal(systemPrompt(body([agent([{ id: 'default_prompt', value: ' 다 ' }])])), '다');
+  assert.equal(systemPrompt(body([agent([{ id: 'system_prompt', value: '라' }, { id: 'default_prompt', value: '마' }])])), '마');
+  assert.equal(systemPrompt(body([agent([{ id: 'system_prompt', value: '바' }, { id: 'system_prompt', value: '사' }])])), '사');
 });

@@ -247,6 +247,11 @@ def test_drops_verdicts_no_definition_uses_any_more():
     ({"nodes": [{"data": {"functionId": "agents", "parameters": [{"id": "system_prompt", "value": None}]}}]}, ""),
     ({"nodes": [{"data": {"functionId": "agents", "parameters": [{"id": "model", "value": "x"}]}}]}, None),
     ({}, None),
+    # 옛 캔버스 Agent 저장본: default_prompt 가 실행 때 system_prompt 를 대신한다
+    ({"nodes": [{"data": {"functionId": "agents", "id": "agents/xgen_2512", "parameters": [{"id": "default_prompt", "value": " 다 "}]}}]}, "다"),
+    ({"nodes": [{"data": {"functionId": "agents", "parameters": [{"id": "system_prompt", "value": "라"}, {"id": "default_prompt", "value": "마"}]}}]}, "마"),
+    # 실행기는 칸 목록을 {id: 값} 으로 받는다: 같은 id 가 둘이면 뒤의 것
+    ({"nodes": [{"data": {"functionId": "agents", "parameters": [{"id": "system_prompt", "value": "바"}, {"id": "system_prompt", "value": "사"}]}}]}, "사"),
 ])
 def test_takes_the_system_prompt_of_agent_nodes_only(content, expect):
     assert jp.prompt_text.system_prompt(content) == expect
