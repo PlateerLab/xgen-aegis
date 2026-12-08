@@ -121,7 +121,7 @@ export const INFRA_RULES: Rule[] = [
       return [{
         id: `serving-unmanaged-host:${n.id}`, rule: 'serving-unmanaged-host', title: `${n.title}: 용량과 통신 제한이 수집되지 않는 서빙 서버`, severity: agents > 0 ? 'mid' as const : 'low' as const, kind: 'ops' as const, category: 'evidence' as const,
         affected: ids([n, ...served, ...users]), anchor: n.id,
-        detail: `클러스터 밖 내부망 서버에서 모델을 서빙합니다${agents > 0 ? `(사용 Geny ${cnt(agents)}개)` : ''}. 이 서버의 GPU · 메모리 사용량, 접속 제한, 배포 이력은 배포 저장소와 시스템 상태에서 확인할 수 없습니다.`,
+        detail: `클러스터 밖 내부망 서버에서 모델을 서빙합니다${agents > 0 ? `(사용 에이전트 ${cnt(agents)}개)` : ''}. 이 서버의 GPU · 메모리 사용량, 접속 제한, 배포 이력은 배포 저장소와 시스템 상태에서 확인할 수 없습니다.`,
         fix: '서빙 서버를 수집 대상에 넣거나, 클러스터의 모델 서빙으로 옮깁니다.',
         where: placeOfType('LlmModel'),
       }];

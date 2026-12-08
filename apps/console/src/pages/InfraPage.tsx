@@ -238,7 +238,7 @@ function ServingSection({ ont, gaps, selected, onPick, onCenter }: CardProps) {
   return (
     <TableCard title="모델 서빙" count={rows.length} empty="조건에 맞는 서빙 주소가 없습니다."
       actions={<div className="seg small res-seg">{SERVING_FILTERS.map(([k, label]) => <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{label}</button>)}</div>}
-      cols={[['서빙 주소'], ['용도'], ['위치'], ['사용 중'], ['모델 적재'], ['실행 위치'], ['사용 Geny', 'num'], ['보완 항목', 'num'], ['', 'ops']]}
+      cols={[['서빙 주소'], ['용도'], ['위치'], ['사용 중'], ['모델 적재'], ['실행 위치'], ['사용 에이전트', 'num'], ['보완 항목', 'num'], ['', 'ops']]}
       rows={rows.flatMap(({ o, models, agents, host }) => {
         const v = (key: string) => (o.props[key] === undefined ? '-' : fmtValue(o.type, key, o.props[key]));
         const row = (
@@ -250,7 +250,7 @@ function ServingSection({ ont, gaps, selected, onPick, onCenter }: CardProps) {
             <td>{o.props.loaded && o.props.loaded !== 'yes' ? flag(v('loaded')) : v('loaded')}</td>
             <td>{host ? <button className="btn-text inf-link" onClick={stop(() => onPick(host.id))}>{host.title}</button> : DASH}</td>
             <td className="res-num">
-              {agents.length ? <button type="button" className="btn-text inf-link" aria-expanded={open.has(o.id)} aria-label={`사용 Geny ${cnt(agents.length)}개 ${open.has(o.id) ? '접기' : '펼치기'}`} title={open.has(o.id) ? '접기' : '펼치기'} onClick={stop(() => toggle(o.id))}>{cnt(agents.length)}</button>
+              {agents.length ? <button type="button" className="btn-text inf-link" aria-expanded={open.has(o.id)} aria-label={`사용 에이전트 ${cnt(agents.length)}개 ${open.has(o.id) ? '접기' : '펼치기'}`} title={open.has(o.id) ? '접기' : '펼치기'} onClick={stop(() => toggle(o.id))}>{cnt(agents.length)}</button>
                 : num(o.props.agents) ? <span title="설치 전체 기준">{cnt(num(o.props.agents)!)}<span className="muted sm"> (설치 전체)</span></span> : DASH}
             </td>
             <td className="res-num"><GapCount list={gaps.get(o.id)} /></td>
@@ -260,7 +260,7 @@ function ServingSection({ ont, gaps, selected, onPick, onCenter }: CardProps) {
         if (!open.has(o.id)) return [row];
         return [row, (
           <tr key={`${o.id}:agents`} className="res-sub">
-            <td colSpan={9}>{links('모델', models)}{links('Geny', agents)}</td>
+            <td colSpan={9}>{links('모델', models)}{links('에이전트', agents)}</td>
           </tr>
         )];
       })} />

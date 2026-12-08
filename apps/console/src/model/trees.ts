@@ -110,7 +110,7 @@ export const TREES: TreeDef[] = [
         { link: 'authenticates', dir: 'in', label: '인증 토큰 · 키' },
         { link: 'logs', dir: 'out', label: '기록' },
       ],
-      [{ link: 'routesTo', dir: 'out', label: '결재선' }, { link: 'callsTool', dir: 'in', label: '사용 Geny' }],
+      [{ link: 'routesTo', dir: 'out', label: '결재선' }, { link: 'callsTool', dir: 'in', label: '사용 에이전트' }],
     ],
   },
 ];

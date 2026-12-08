@@ -8,7 +8,7 @@ import '@xyflow/react/dist/style.css';
 import { OT, fmtValue } from '../model/schema';
 import { KIND_LABEL, SEVERITY_LABEL, basisNoteOf, partialNoteOf } from '../model/rules';
 import { RESULT_LABEL } from '../model/toolJudge';
-import { COL_TITLE, agentGaps, agentsFor, itemGaps, buildLineage, componentsOf, modelOf, pathTo, type LNode } from '../model/lineage';
+import { COL_TITLE, agentGaps, agentKind, agentsFor, itemGaps, kindCounts, buildLineage, componentsOf, modelOf, pathTo, type LNode } from '../model/lineage';
 import { deskHash, touched } from '../model/manage';
 import { runners, judge } from '../model/toolJudge';
 import type { Ontology } from '../useOntology';
@@ -289,7 +289,7 @@ function Inner({ ont, selected, onSelect, focus, root, onRoot, hubFocus, onHubFo
       ) : (
         <div className="ex-table card">
           <table className="table">
-            <thead><tr><th>Geny</th><th>모델</th><th>관계</th><th>배포</th><th>위험</th><th>결재 대상 행위</th><th>도구 권한{runner ? `(${w.get(runner)?.title} 기준)` : '(소유자 기준)'}</th><th>적용 통제 정책</th><th>보완 항목</th></tr></thead>
+            <thead><tr><th>에이전트</th><th>모델</th><th>관계</th><th>배포</th><th>위험</th><th>결재 대상 행위</th><th>도구 권한{runner ? `(${w.get(runner)?.title} 기준)` : '(소유자 기준)'}</th><th>적용 통제 정책</th><th>보완 항목</th></tr></thead>
             <tbody>
               {tableRows.map(({ id, relation, fs }) => {
                 const a = w.get(id)!;
@@ -301,7 +301,7 @@ function Inner({ ont, selected, onSelect, focus, root, onRoot, hubFocus, onHubFo
                 const model = modelOf(w, id);
                 return (
                   <tr data-ui-id="ao-explore-row" key={id} className="clickable" onClick={() => onSelect(id)}>
-                    <td><b>{a.title}</b>{local.has(id) ? <> <span className="chip chip-info">로컬 변경</span></> : null}<div className="muted sm">{w.in(id, 'owns')[0]?.title}</div></td>
+                    <td><b>{a.title}</b>{local.has(id) ? <> <span className="chip chip-info">로컬 변경</span></> : null}<div className="muted sm">{[agentKind(a), w.in(id, 'owns')[0]?.title].filter(Boolean).join(' · ')}</div></td>
                     <td className="sm">{model ? <>{String(model.props.modelId ?? model.title)}{model.props.network === 'external' ? <> <span className="chip chip-warn">외부</span></> : null}</> : '-'}</td>
                     <td className="sm">{relation || '-'}</td>
                     <td className="sm">{fmtValue('Agent', 'stage', a.props.stage)}</td>
@@ -330,7 +330,7 @@ export function Explorer(props: Props) {
   );
 }
 
-/** 왼쪽 목록: 사람 · Geny · 통제 · 모델 중 하나를 뿌리로 고른다. 처음 탭은 지금 뿌리의 타입을 따른다. */
+/** 왼쪽 목록: 사람 · 에이전트 · 통제 · 모델 중 하나를 뿌리로 고른다. 처음 탭은 지금 뿌리의 타입을 따른다. 에이전트는 종류별로 묶는다. */
 export function RootList({ ont, root, onRoot, onCollapse }: { ont: Ontology; root: string; onRoot: (id: string) => void; onCollapse?: () => void }) {
   const { world: w, findings } = ont;
   const [tab, setTab] = useState<'person' | 'agent' | 'control' | 'model'>(() => {
@@ -339,24 +339,25 @@ export function RootList({ ont, root, onRoot, onCollapse }: { ont: Ontology; roo
   });
   const [q, setQ] = useState('');
   const match = (s: string) => !q.trim() || s.toLowerCase().includes(q.trim().toLowerCase());
-  // Geny 공백은 구성 포함(모아 보기 · 상세 · 표와 같은 수)
+  // 에이전트 공백은 구성 포함(모아 보기 · 상세 · 표와 같은 수)
   const gapsOfAgents = (ids: string[]) => new Set(ids.flatMap((a) => agentGaps(w, findings, a).map((f) => f.id))).size;
   const people = w.ofType('Person').filter((p) => match(p.title + (p.props.department ?? '')));
-  // 부서가 없는 데이터(실데이터)는 Geny 를 실행할 수 있는 사람과 그렇지 않은 사람으로 나눈다
-  const grp = (p: (typeof people)[number]) => (p.props.department ? String(p.props.department) : agentsFor(w, p.id).length ? 'Geny 실행 가능 사용자' : '결재 · 역할만 연결된 사용자');
+  // 부서가 없는 데이터(실데이터)는 에이전트를 실행할 수 있는 사람과 그렇지 않은 사람으로 나눈다
+  const grp = (p: (typeof people)[number]) => (p.props.department ? String(p.props.department) : agentsFor(w, p.id).length ? '에이전트 실행 가능 사용자' : '결재 · 역할만 연결된 사용자');
   const depts = [...new Set(people.map(grp))].sort((a, b) => (a.startsWith('결재') ? 1 : 0) - (b.startsWith('결재') ? 1 : 0));
   const p0 = (p: { id: string }) => (w.ofType('Person').length > 30 ? agentsFor(w, p.id).length : 0);
-  const agents = w.ofType('Agent').filter((a) => match(a.title));
+  const agents = w.ofType('Agent').filter((a) => match(a.title + agentKind(a)));
+  const kinds = kindCounts(agents);
   // 통제: 스키마 분류가 「통제」 인 종류 전부(설치가 가진 설정 · 권한까지 숨기지 않는다)
   const controls = w.objects.filter((o) => OT[o.type]?.group === 'control' && match(o.title));
-  // 모델: 사용 Geny 많은 순. 통제 공백은 그 모델이 기준인 것
+  // 모델: 사용 에이전트 많은 순. 통제 공백은 그 모델이 기준인 것
   const models = tab === 'model' ? w.ofType('LlmModel').filter((m) => match(m.title)).map((m) => ({ m, users: w.in(m.id, 'uses').length, gaps: findings.filter((f) => f.anchor === m.id).length })).sort((a, b) => b.users - a.users) : [];
   return (
     <aside className="ex-left">
       {onCollapse ? <button data-ui-id="ao-explore-fold" className="ex-fold" onClick={onCollapse} title="목록 접기">‹ 목록 접기</button> : null}
       <div className="seg small full">
         <button data-ui-id="ao-root-tab-person" className={tab === 'person' ? 'on' : ''} onClick={() => setTab('person')}>사용자</button>
-        <button data-ui-id="ao-root-tab-agent" className={tab === 'agent' ? 'on' : ''} onClick={() => setTab('agent')}>Geny</button>
+        <button data-ui-id="ao-root-tab-agent" className={tab === 'agent' ? 'on' : ''} onClick={() => setTab('agent')}>에이전트</button>
         <button data-ui-id="ao-root-tab-control" className={tab === 'control' ? 'on' : ''} onClick={() => setTab('control')}>통제</button>
         <button data-ui-id="ao-root-tab-model" className={tab === 'model' ? 'on' : ''} onClick={() => setTab('model')}>모델</button>
       </div>
@@ -373,29 +374,34 @@ export function RootList({ ont, root, onRoot, onCollapse }: { ont: Ontology; roo
                 <button data-ui-id="ao-root-item" key={p.id} className={`ex-item ${root === p.id ? 'on' : ''}`} onClick={() => onRoot(p.id)}>
                   <span className="ex-item-title">{p.title}{p.props.isSuperuser ? <span className="muted sm"> · 슈퍼유저</span> : null}</span>
                   <span className="ex-item-sub">{w.out(p.id, 'hasRole').map((r) => r.title).join(', ')}</span>
-                  <span className="ex-item-meta">Geny {ag.length}{own ? ` (소유 ${own})` : ''}{g ? ` · 보완 항목 ${g}` : null}</span>
+                  <span className="ex-item-meta">에이전트 {ag.length}{own ? ` (소유 ${own})` : ''}{g ? ` · 보완 항목 ${g}` : null}</span>
                 </button>
               );
             })}
           </div>
         ))}
-        {tab === 'agent' && agents.map((a) => {
-          const g = gapsOfAgents([a.id]);
-          return (
-            <button data-ui-id="ao-root-item" key={a.id} className={`ex-item ${root === a.id ? 'on' : ''}`} onClick={() => onRoot(a.id)}>
-              <span className="ex-item-title">{a.title}</span>
-              <span className="ex-item-sub">{w.in(a.id, 'owns')[0]?.title} · {fmtValue('Agent', 'stage', a.props.stage)} · 실행 가능 사용자 {runners(w, a.id).length}</span>
-              {g ? <span className="ex-item-meta">보완 항목 {g}</span> : null}
-            </button>
-          );
-        })}
+        {tab === 'agent' && kinds.map(([k, n]) => (
+          <div key={k}>
+            <div className="ex-group">{k} {n}</div>
+            {agents.filter((a) => agentKind(a) === k).map((a) => {
+              const g = gapsOfAgents([a.id]);
+              return (
+                <button data-ui-id="ao-root-item" key={a.id} className={`ex-item ${root === a.id ? 'on' : ''}`} onClick={() => onRoot(a.id)}>
+                  <span className="ex-item-title">{a.title}</span>
+                  <span className="ex-item-sub">{w.in(a.id, 'owns')[0]?.title} · {fmtValue('Agent', 'stage', a.props.stage)} · 실행 가능 사용자 {runners(w, a.id).length}</span>
+                  {g ? <span className="ex-item-meta">보완 항목 {g}</span> : null}
+                </button>
+              );
+            })}
+          </div>
+        ))}
         {tab === 'control' && controls.map((c) => {
           const s = ont.summaries.get(c.id);
           return (
             <button data-ui-id="ao-root-item" key={c.id} className={`ex-item ${root === c.id ? 'on' : ''}`} onClick={() => onRoot(c.id)}>
               <span className="ex-item-title">{c.title} <span className="muted sm">{OT[c.type].label}</span></span>
               <span className={`ex-item-sub tone-${s?.tone ?? 'none'}`}>{s?.sub}</span>
-              <span className="ex-item-meta">대상 Geny {agentsFor(w, c.id).length}</span>
+              <span className="ex-item-meta">대상 에이전트 {agentsFor(w, c.id).length}</span>
             </button>
           );
         })}
@@ -403,7 +409,7 @@ export function RootList({ ont, root, onRoot, onCollapse }: { ont: Ontology; roo
           <button data-ui-id="ao-root-item" key={m.id} className={`ex-item ${root === m.id ? 'on' : ''}`} onClick={() => onRoot(m.id)}>
             <span className="ex-item-title">{m.title}</span>
             <span className="ex-item-sub">{[fmtValue(m.type, 'network', m.props.network), fmtValue(m.type, 'catalog', m.props.catalog)].filter((x) => x !== '-').join(' · ')}</span>
-            <span className="ex-item-meta">Geny {users}{gaps ? ` · 보완 항목 ${gaps}` : null}</span>
+            <span className="ex-item-meta">에이전트 {users}{gaps ? ` · 보완 항목 ${gaps}` : null}</span>
           </button>
         ))}
       </div>

@@ -299,3 +299,53 @@ test('가드레일: 에이전트별 관리 목록을 읽지 못했으면 모르�
   const part = fromAdminApis(guardRaw(BY_ADMIN, { items: [{ workflow_id: 'g1', guarder_enabled: false }], total: 9 }, true), ADAPT);
   assert.deepEqual(guardOf(part), { a1: undefined, a2: undefined, g1: false });
 });
+
+// 에이전트 종류: 정의의 에이전트 노드를 설치의 노드 목록(이름 · 상태)으로 부른다. 목록을 못 읽은 설치는 저장된 노드 이름 가운데 가장 많은 것
+function kindRaw(catalog?: unknown): AdminRaw {
+  const one = (fn: string, name: string) => ({ id: `n-${fn}`, fn, name, params: {} });
+  const data: Record<string, unknown> = {
+    agents: { workflows: ['x1', 'x2', 'p1', 'g1', 'h1', 'r1', 'm1'].map((w) => ({ workflow_id: w, workflow_name: `데모 ${w}`, user_id: 1, deployment_stage: 'deployed' })) },
+    users: { users: [{ id: 1, username: 'demo', status: '1', roles: [] }] },
+    definitions: {
+      // 사용자가 노드 이름을 바꾼 x2(「상담 에이전트」)가 있어도 저장된 이름 가운데 가장 많은 것은 「Agent Xgen」
+      x1: { nodes: [one('agents/xgen', 'Agent Xgen')], edges: [] },
+      x2: { nodes: [one('agents/xgen', '상담 에이전트')], edges: [] },
+      m1: { nodes: [one('agents/xgen', 'Agent Xgen'), one('agents/harness', 'Agent Harness')], edges: [] },
+      p1: { nodes: [one('agents/planflow', 'Agent Planflow')], edges: [] },
+      g1: geny(),
+      h1: { nodes: [one('agents/harness', 'Agent Harness')], edges: [] },
+      r1: { nodes: [{ id: 'n1', fn: 'retrieval/search', name: '검색', params: {} }], edges: [] },
+    },
+  };
+  const status: Record<string, number | string> = { agents: 200, users: 200, definitions: 200 };
+  if (catalog !== undefined) { data.nodeCatalog = catalog; status.nodeCatalog = 200; }
+  return { readAt: '2026-01-15T10:30:00+09:00', base: '', data, status, branches: { default: { branch: 'develop', from: '시험' } } };
+}
+const CATALOG = { items: [
+  { id: 'agents/geny', nodeName: 'Agent Geny', nodeNameKo: '에이전트 Geny', catalogStatus: 'recommended', disable: false },
+  { id: 'agents/xgen', nodeName: 'Agent Xgen', nodeNameKo: '에이전트 Xgen', catalogStatus: 'legacy', disable: false },
+  { id: 'agents/planflow', nodeName: 'Agent Planflow', nodeNameKo: '에이전트 Planflow', catalogStatus: null, disable: true },
+] };
+const kindsOf = (c: CaseData) => Object.fromEntries(c.objects.filter((o) => o.type === 'Agent').map((o) => [o.id.slice(3), [o.props.kind, o.props.kindStatus ?? null]]));
+
+test('에이전트 종류: 노드 목록의 이름 · 상태를 그대로 쓰고, 목록에 없는 노드 · 끈 노드 · 에이전트 노드가 없는 흐름을 가른다', () => {
+  const c = fromAdminApis(kindRaw(CATALOG), ADAPT);
+  assert.deepEqual(kindsOf(c), {
+    x1: ['에이전트 Xgen', 'legacy'], x2: ['에이전트 Xgen', 'legacy'], p1: ['에이전트 Planflow', 'disabled'], g1: ['에이전트 Geny', 'recommended'],
+    // 목록에 없는 노드는 노드 id 에 「노드 목록에 없음」, 두 노드를 쓰는 흐름은 두 이름과 낮은 상태
+    h1: ['agents/harness', 'missing'], m1: ['agents/harness · 에이전트 Xgen', 'missing'],
+    r1: ['에이전트 노드 없음', null],
+  });
+  assert.deepEqual(c.objects.find((o) => o.id === 'wf-m1')?.props.kindNodes, ['agents/harness', 'agents/xgen']);
+  // 엔진(Geny 런타임 판정)은 그대로
+  assert.equal(c.objects.find((o) => o.id === 'wf-g1')?.props.engine, 'geny');
+  assert.equal(c.objects.find((o) => o.id === 'wf-x1')?.props.engine, 'canvas');
+});
+
+test('에이전트 종류: 노드 목록을 읽지 못한 설치는 저장된 노드 이름으로 부르고 상태는 비운다', () => {
+  const c = fromAdminApis(kindRaw(), ADAPT);
+  assert.deepEqual(kindsOf(c), {
+    x1: ['Agent Xgen', null], x2: ['Agent Xgen', null], p1: ['Agent Planflow', null], g1: ['Geny', null],
+    h1: ['Agent Harness', null], m1: ['Agent Harness · Agent Xgen', null], r1: ['에이전트 노드 없음', null],
+  });
+});

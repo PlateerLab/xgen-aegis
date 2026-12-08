@@ -446,6 +446,39 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const genyNode = (wid: string) => ((defs[wid]?.nodes ?? []) as J[]).find((n) => n.fn === 'agents/geny' || n.fn === 'agents/geny-rsi');
   // 엔진은 정의의 노드로 정한다. Geny 노드가 없는 워크플로는 캔버스 에이전트(agents/xgen · agents/planflow 같은 캔버스 노드로 만든 것)
   const engineOf = (wid: string) => { const g = genyNode(wid)?.fn; return g === 'agents/geny-rsi' ? 'geny_rsi' : g ? 'geny' : 'canvas'; };
+  // 에이전트 종류: 정의의 에이전트 노드(agents/…)를 이 설치의 노드 목록(관리자가 끈 노드 포함)의 이름 · 상태로 부른다.
+  // 노드 목록에 없는 노드는 노드 id 로 부른다(저장된 이름은 목록의 다른 노드와 같을 수 있다).
+  // 노드 목록을 읽지 못한 설치는 정의에 저장된 그 노드의 이름 가운데 가장 많이 쓰인 것을 이름으로 쓰고 상태는 비운다
+  const nodeCat = read('nodeCatalog') ? new Map<string, J>(rowsOf(d.nodeCatalog, 'items').filter((n: J) => n?.id).map((n: J) => [String(n.id), n])) : null;
+  const savedName = new Map<string, string>();
+  const nameCount = new Map<string, Map<string, number>>();
+  Object.values(defs).forEach((df: J) => ((df?.nodes ?? []) as J[]).forEach((n) => {
+    const fn = String(n.fn ?? ''), nm = String(n.name ?? '').trim();
+    if (!fn.startsWith('agents/') || !nm) return;
+    const m = nameCount.get(fn) ?? new Map<string, number>();
+    m.set(nm, (m.get(nm) ?? 0) + 1);
+    nameCount.set(fn, m);
+  }));
+  nameCount.forEach((m, fn) => savedName.set(fn, [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0]));
+  // 여러 에이전트 노드를 쓰는 흐름의 상태는 가장 낮은 것(목록에 없음 → 비활성 → 지원 종료 → 베타 → 권장, 모르는 값은 그 뒤)
+  const KIND_RANK = ['missing', 'disabled', 'legacy', 'beta', 'recommended'];
+  const rankOf = (s: string) => (KIND_RANK.includes(s) ? KIND_RANK.indexOf(s) : KIND_RANK.length);
+  const agentKindOf = (wid: string) => {
+    const ids = [...new Set(((defs[wid]?.nodes ?? []) as J[]).map((n) => String(n.fn ?? '')).filter((fn) => fn.startsWith('agents/')))].sort();
+    if (!ids.length) return { kind: '에이전트 노드 없음', kindNodes: [] as string[] };
+    const name = (fn: string) => {
+      if (nodeCat && !nodeCat.has(fn)) return fn;
+      const c = nodeCat?.get(fn);
+      return String(c?.nodeNameKo || c?.nodeName || savedName.get(fn) || fn);
+    };
+    const status = (fn: string) => {
+      if (!nodeCat) return undefined;
+      const c = nodeCat.get(fn);
+      return !c ? 'missing' : c.disable === true ? 'disabled' : c.catalogStatus ? String(c.catalogStatus) : undefined;
+    };
+    const st = ids.map(status).filter((s): s is string => !!s).sort((a, b) => rankOf(a) - rankOf(b));
+    return { kind: ids.map(name).join(' · '), kindNodes: ids, ...(st.length ? { kindStatus: st[0] } : {}) };
+  };
   // 만들기를 마친 고정본(metadata.frozen, pending 아님)과 그 원본. 원본의 엔진은 같은 그래프를 복사한 고정본의 노드로 정한다
   const frozenOf = (a: J) => { const f = metaOf(a)?.frozen; return a.is_frozen && f && typeof f === 'object' && !f.pending ? f : undefined; };
   // 관리 목록에는 같은 workflow_id 의 줄이 여럿 있을 수 있다(배포 정보가 없는 중복 저장 줄 · 같은 id 를 가진 다른 사용자의 사본). 정의 · 사용 색인이 workflow_id 로 묶이므로
@@ -470,7 +503,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     if (!defs[wid]) {
       // 정의를 읽지 않은 고정본의 원본: 주인 · 단계만 가진 오브젝트로 두어 사본과 잇는다(규칙 copy-owner-shift 가 사본 전부를 본다)
       if (origCopy[wid] || appCount.has(wid)) {
-        o(id, 'Agent', agentTitle(a.workflow_name, a.id), { engine: origCopy[wid] ? engineOf(origCopy[wid]) : 'geny', stage, riskGrade: risk[wid] ?? 'none', shared: !!a.is_shared, variant: a.is_frozen ? 'frozen' : 'original', ...filled({ apps: appCount.get(wid), sharePermission: sharePerm(a) }) });
+        o(id, 'Agent', agentTitle(a.workflow_name, a.id), { engine: origCopy[wid] ? engineOf(origCopy[wid]) : 'geny', ...(origCopy[wid] ? agentKindOf(origCopy[wid]) : {}), stage, riskGrade: risk[wid] ?? 'none', shared: !!a.is_shared, variant: a.is_frozen ? 'frozen' : 'original', ...filled({ apps: appCount.get(wid), sharePermission: sharePerm(a) }) });
         l('owns', `u-${a.user_id}`, id);
         // 앱을 만드는 Geny 는 앱 도구를 쓰고 러너 샌드박스에서 실행된다(정의를 읽지 않아 다른 구성은 비운다)
         if (appCount.has(wid)) { l('callsTool', id, 'gt-app'); l('runsIn', id, 'sbx'); }
@@ -490,7 +523,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     const agentNodes = geny ? [geny] : nodes.filter((n) => String(n.fn ?? '').startsWith('agents/'));
     const gp: J = agentNodes[0]?.params ?? {};
     o(id, 'Agent', agentTitle(a.workflow_name, a.id), {
-      engine, stage,
+      engine, ...agentKindOf(wid), stage,
       riskGrade: risk[wid] ?? 'none', shared: !!a.is_shared, variant: a.is_frozen ? 'frozen' : 'original',
       // 노드 값: 모델 주소를 직접 지정했는가(값은 읽지 않는다), 최대 도구 반복, 컨텍스트 창(0 은 자동), 자동 압축
       // 모델 주소는 Geny 노드만: 캔버스 노드는 제공사에 따라 그 칸을 쓰지 않는다(agent_xgen.py:1040-1088)

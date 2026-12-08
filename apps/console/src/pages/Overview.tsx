@@ -1,6 +1,7 @@
 import { partialLabel, usageState } from '../model/schema';
 import { KIND_LABEL, SEVERITY_LABEL, type Category } from '../model/rules';
 import { coverage } from '../model/tokenJudge';
+import { kindCounts } from '../model/lineage';
 import { useMemo } from 'react';
 import { useManage } from '../custom';
 import { allStrict, buildOntology, levelName, type Applied, type Ontology } from '../useOntology';
@@ -65,7 +66,7 @@ export function Overview({ ont, onGo, onSelect }: Props) {
         <div className="tile">
           <div className="tile-label">에이전트</div>
           <div className="tile-value">{agents.length}</div>
-          <div className="tile-sub">배포 {deployed}</div>
+          <div className="tile-sub" title={kindCounts(agents).map(([k, c]) => `${k} ${c}`).join(' · ')}>배포 {deployed} · 종류 {kindCounts(agents).length}</div>
         </div>
         <div className="tile">
           <div className="tile-label">결재 필수 행위</div>

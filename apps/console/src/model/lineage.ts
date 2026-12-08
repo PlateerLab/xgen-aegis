@@ -2,11 +2,12 @@
 // 데이터 계보 화면처럼 한 점을 가운데(뿌리)에 두고 왼쪽에서 오른쪽으로 펼친다. Geny 는 하나씩 펼친다.
 
 import type { Finding } from './rules';
+import { fmtValue } from './schema';
 import { dbAccess, judge, judgeDeploy, runners, type Judgement } from './toolJudge';
 import type { Obj, World } from './world';
 
 export type Col = 0 | 1 | 2 | 3;
-export const COL_TITLE = ['사용자', 'Geny', '구성', '통제 · 보완 항목'];
+export const COL_TITLE = ['사용자', '에이전트', '구성', '통제 · 보완 항목'];
 
 export interface LNode {
   key: string;
@@ -51,6 +52,18 @@ export function componentsOf(w: World, agentId: string): { obj: Obj; rel: string
     out.push({ obj: o, rel: t });
   }));
   return out;
+}
+
+/** 에이전트 종류의 표시 이름: 설치가 알려 준 에이전트 노드 이름(kind), 없으면 엔진. 권장이 아닌 노드 상태는 괄호로 붙인다. */
+export function agentKind(o: Obj): string {
+  const base = o.props.kind ? String(o.props.kind) : o.props.engine ? fmtValue('Agent', 'engine', o.props.engine) : '종류 확인 안 됨';
+  const st = o.props.kindStatus && o.props.kindStatus !== 'recommended' ? fmtValue('Agent', 'kindStatus', o.props.kindStatus) : '';
+  return st ? `${base}(${st})` : base;
+}
+
+/** 에이전트 종류별 수(많은 종류부터). */
+export function kindCounts(agents: Obj[]): [string, number][] {
+  return [...agents.reduce((m, a) => m.set(agentKind(a), (m.get(agentKind(a)) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
 }
 
 /** 이 Geny 가 쓰는 모델(정의의 모델 하나). */

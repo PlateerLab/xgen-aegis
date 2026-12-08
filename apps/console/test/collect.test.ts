@@ -360,3 +360,27 @@ test('에이전트별 통제: 그 화면이 있는 판만 끝까지 읽고 에�
   assert.equal(none.status?.agentPolicies, 'absent');
   assert.ok(!none.failed.includes('agentPolicies'));
 });
+
+test('노드 목록: 그 화면이 있는 판만 관리자가 끈 노드까지 읽고, 에이전트 노드의 id · 이름 · 상태만 남긴다', async () => {
+  const P = '/api/node/get';
+  const body = [{ categoryId: 'xgen', functions: [
+    { functionId: 'agents', functionName: 'Agents', nodes: [
+      { id: 'agents/geny', nodeName: 'Agent Geny', nodeNameKo: '에이전트 Geny', catalogStatus: 'recommended', disable: false, usageLabelKo: '범용', parameters: [{ id: 'system_prompt', value: '비밀 지시' }], description_ko: '설명' },
+      { id: 'agents/planflow', nodeName: 'Agent Planflow', nodeNameKo: '에이전트 Planflow', disable: true },
+    ] },
+    { functionId: 'tools', nodes: [{ id: 'tools/send_email', nodeName: 'Send Email', disable: false }] },
+  ] }];
+  const nodeScreen: ScreensDoc = { screens: [{ id: 'nodes', title: '노드 관리', scope: 'admin', menu: ['설정', '노드 관리'], apis: [{ method: 'GET', path: P, operation: 'getNodes', role: 'table' }] }] };
+  const a = fake({ [P]: (q) => (q.get('include_disabled') === 'true' ? ok(body) : ok([])) });
+  const raw = await collect({ get: a.get, now: NOW, screens: nodeScreen });
+  assert.equal(raw.status?.nodeCatalog, 200);
+  assert.deepEqual(raw.data.nodeCatalog, { items: [
+    { id: 'agents/geny', nodeName: 'Agent Geny', nodeNameKo: '에이전트 Geny', catalogStatus: 'recommended', disable: false, usageLabelKo: '범용' },
+    { id: 'agents/planflow', nodeName: 'Agent Planflow', nodeNameKo: '에이전트 Planflow', disable: true },
+  ] });
+  const noticeScreen: ScreensDoc = { screens: [{ id: 'notices', title: '공지', scope: 'admin', menu: ['운영', '공지'], apis: [{ method: 'GET', path: '/api/admin/notice/list', operation: 'listDemoNotices', role: 'table' }] }] };
+  const b = fake({ [P]: () => ok(body) });
+  const none = await collect({ get: b.get, now: NOW, screens: noticeScreen });
+  assert.ok(!pathsOf(b.calls).includes(P));
+  assert.equal(none.status?.nodeCatalog, 'absent');
+});

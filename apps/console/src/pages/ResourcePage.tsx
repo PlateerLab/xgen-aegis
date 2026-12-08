@@ -401,7 +401,7 @@ function SettingTable({ ont, settings, selected, onPick }: { ont: Ontology; sett
 // ── 모델 ──
 
 type ModelSort = 'gaps' | 'agents' | 'usage';
-const MODEL_SORTS: [ModelSort, string][] = [['gaps', '보완 항목 많은 순'], ['agents', '사용 Geny 많은 순'], ['usage', '사용량 많은 순']];
+const MODEL_SORTS: [ModelSort, string][] = [['gaps', '보완 항목 많은 순'], ['agents', '사용 에이전트 많은 순'], ['usage', '사용량 많은 순']];
 
 function ModelCard({ ont, gaps, selected, onPick, onCenter, onMade }: { ont: Ontology; gaps: Gaps; selected: string | null; onPick: Pick; onCenter: (id: string) => void; onMade: Made }) {
   const w = ont.world;
@@ -437,7 +437,7 @@ function ModelCard({ ont, gaps, selected, onPick, onCenter, onMade }: { ont: Ont
       {rows.length === 0 ? <div className="muted res-empty">등록된 모델이 없습니다.</div> : (
         <div className="res-table-wrap">
           <table className="table res-table" data-res="models">
-            <thead><tr><th>모델</th><th className="res-num">보완 항목</th><th>제공사</th><th>내부 · 외부</th><th>카탈로그</th><th>허용 역할</th><th className="res-num">사용 Geny</th><th>모델별 한도 정책</th><th className="res-num">30일 토큰</th><th className="res-ops" /></tr></thead>
+            <thead><tr><th>모델</th><th className="res-num">보완 항목</th><th>제공사</th><th>내부 · 외부</th><th>카탈로그</th><th>허용 역할</th><th className="res-num">사용 에이전트</th><th>모델별 한도 정책</th><th className="res-num">30일 토큰</th><th className="res-ops" /></tr></thead>
             <tbody>
               {rows.flatMap(({ o, agents, policies, tokens, gaps: n }) => {
                 const v = (key: string) => fmtValue(o.type, key, o.props[key]);
@@ -467,7 +467,7 @@ function ModelCard({ ont, gaps, selected, onPick, onCenter, onMade }: { ont: Ont
                   <tr key={`${o.id}:agents`} className="res-sub">
                     <td colSpan={10}>
                       <div className="res-links">
-                        <span className="res-sub-title">사용 Geny {cnt(agents.length)}개</span>
+                        <span className="res-sub-title">사용 에이전트 {cnt(agents.length)}개</span>
                         {agents.map((a) => <button key={a.id} className={`link-btn ${selected === a.id ? 'on' : ''}`} onClick={() => onPick(a.id)}>{a.title}</button>)}
                       </div>
                     </td>

@@ -146,7 +146,7 @@ function readCommand(text: string): { cmd: ChatCommand; reply: string } | null {
   const t = plain(text);
   if (/^(평면|평면으로|평면보기|그룹별(그래프)?)(로)?(보여줘|바꿔줘|봐)?$/.test(t)) return { cmd: { view: 'flat' }, reply: '그룹별 그래프로 바꿨습니다. 같은 데이터를 그룹별 군집으로 보여 줍니다.' };
   if (/^(궤도|궤도로|궤도보기|전체그래프)(로)?(보여줘|바꿔줘|봐)?$/.test(t)) return { cmd: { view: 'orbit' }, reply: '전체 그래프로 바꿨습니다.' };
-  if (/^사용자별(탐색|관계도)?(로)?(보여줘|바꿔줘)?$/.test(t)) return { cmd: { view: 'explore' }, reply: '사용자별 탐색으로 바꿨습니다. 왼쪽 목록에서 사용자를 선택하면 그 사용자가 실행할 수 있는 Geny 가 표시됩니다.' };
+  if (/^사용자별(탐색|관계도)?(로)?(보여줘|바꿔줘)?$/.test(t)) return { cmd: { view: 'explore' }, reply: '사용자별 탐색으로 바꿨습니다. 왼쪽 목록에서 사용자를 선택하면 그 사용자가 실행할 수 있는 에이전트가 표시됩니다.' };
   if (/^스키마(그래프)?(로)?(보여줘|바꿔줘)?$/.test(t)) return { cmd: { view: 'schema' }, reply: 'Object Type 과 Link Type 의 스키마 그래프입니다.' };
   if (/^전체화면(닫기|끄기|나가기)$/.test(t)) return { cmd: { full: false }, reply: '전체 화면을 닫았습니다.' };
   if (/^전체화면(으로)?(보여줘|켜줘)?$/.test(t)) return { cmd: { full: true }, reply: '전체 화면입니다. Esc 로 닫습니다.' };

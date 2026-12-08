@@ -1597,7 +1597,7 @@ export const OPS: OpDef[] = [
     id: 'model.toggle', area: 'asset', types: ['LlmModel'], label: (c) => (c.target?.props.catalog === 'enabled' ? '모델 끄기' : '모델 켜기'),
     when: (c) => c.target?.props.catalog === 'enabled' || c.target?.props.catalog === 'disabled',
     confirm: (c) => (c.target?.props.catalog === 'enabled' ? 'plain' : null),
-    confirmText: (c) => `${tgt(c).title}을(를) 끕니다. 이 모델을 쓰는 Geny 는 ${usersOf(c).length}개입니다.`,
+    confirmText: (c) => `${tgt(c).title}을(를) 끕니다. 이 모델을 쓰는 에이전트는 ${usersOf(c).length}개입니다.`,
     build: (_v, c) => {
       const next = tgt(c).props.catalog === 'enabled' ? 'disabled' : 'enabled';
       return { ops: [set(tgt(c).id, 'catalog', next)], summary: `카탈로그 ${fmtValue('LlmModel', 'catalog', tgt(c).props.catalog)} → ${fmtValue('LlmModel', 'catalog', next)}` };

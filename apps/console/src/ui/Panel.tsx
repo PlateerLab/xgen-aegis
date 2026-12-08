@@ -14,7 +14,7 @@ import type { Ontology } from '../useOntology';
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { RESULT_LABEL, judge, judgeDeploy, runners } from '../model/toolJudge';
 import { TOKEN_RESULT_LABEL, judgeToken, membersOf, personQuota, usedTokens, type TokenResult, type TokenRoute } from '../model/tokenJudge';
-import { itemGaps, kindInstances, modelOf, resourcesOf } from '../model/lineage';
+import { agentKind, itemGaps, kindInstances, modelOf, resourcesOf } from '../model/lineage';
 import { ChangeRow, DecideBar, OpBar, OpButton, ProductRef, StateChip, decisionsFor } from './ManageKit';
 import { ResizeHandle, useWidth } from './resize';
 
@@ -118,7 +118,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
   const toDesk = !hosted && o.type === 'Person' && actor !== id;
   const SEV = { high: 0, mid: 1, low: 2 } as const;
   const mine: Finding[] = itemGaps(w, findings, id).slice().sort((a, b) => SEV[a.severity] - SEV[b.severity]);
-  const gapHead = o.type === 'Agent' ? '보완 항목(구성 포함)' : o.type === 'Person' ? '관련 보완 항목' : wideGaps(o.type) ? '보완 항목(전체 Geny)' : '보완 항목';
+  const gapHead = o.type === 'Agent' ? '보완 항목(구성 포함)' : o.type === 'Person' ? '관련 보완 항목' : wideGaps(o.type) ? '보완 항목(전체 에이전트)' : '보완 항목';
   const outs = w.outLinks(id);
   const ins = w.inLinks(id);
   const groups = new Map<string, { dir: 'out' | 'in'; ids: string[] }>();
@@ -160,7 +160,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
       {fill ? null : <ResizeHandle size={size} label="상세 너비" />}
       <div className="panel-head">
         <div className="panel-title">
-          <div className="panel-type">{[...ancestors(o.type)].reverse().slice(1).filter((a) => a.label !== t.label).map((a) => a.label + ' › ').join('')}{t.label} <span className="mono">{t.apiName}</span></div>
+          <div className="panel-type">{[...ancestors(o.type)].reverse().slice(1).filter((a) => a.label !== t.label).map((a) => a.label + ' › ').join('')}{t.label}{o.type === 'Agent' ? ` · ${agentKind(o)}` : ''} <span className="mono">{t.apiName}</span></div>
           <div className="panel-name">{o.title}{local ? <> <span className="chip chip-info">로컬 변경</span></> : null}</div>
         </div>
         <button type="button" data-ui-id="ao-panel-close" className="icon-btn" onClick={onClose} aria-label="닫기">×</button>
@@ -171,7 +171,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
         {(hosted || onRecenter || toDesk) && (
           <div className="panel-actions">
             {hosted ? <button type="button" data-ui-id="ao-panel-screen" className="btn small" title="이 항목을 다루는 제품 관리 화면을 그래프 위에 엽니다" onClick={() => mg.open?.({ focus: o.id })}>관리 화면에서 열기</button> : null}
-            {onRecenter ? <button type="button" data-ui-id="ao-panel-recenter" className="btn small" onClick={() => onRecenter(id)}>{o.type === 'Person' ? 'Geny 관계도 보기' : '중심 이동'}</button> : null}
+            {onRecenter ? <button type="button" data-ui-id="ao-panel-recenter" className="btn small" onClick={() => onRecenter(id)}>{o.type === 'Person' ? '에이전트 관계도 보기' : '중심 이동'}</button> : null}
             {toDesk ? <> <button className="btn small" onClick={() => { window.location.hash = deskHash(id); }}>사용자별 관리</button></> : null}
           </div>
         )}
@@ -546,7 +546,7 @@ function PersonUsage({ w, person, onSelect }: { w: World; person: Obj; onSelect:
           <dt>실행 에이전트</dt>
           <dd className="chips">
             {ran.slice(0, 4).map((a) => <button data-ui-id="ao-panel-link" key={a.id} className="link-btn" onClick={() => onSelect(a.id)}>{a.title}</button>)}
-            <span className="muted sm">{ran.length > 4 ? `외 ${ran.length - 4}개 · ` : ''}작업 중 Geny 포함 {all.toLocaleString('ko-KR')}개</span>
+            <span className="muted sm">{ran.length > 4 ? `외 ${ran.length - 4}개 · ` : ''}작업 중 에이전트 포함 {all.toLocaleString('ko-KR')}개</span>
           </dd>
         </div>
         {workers.length > 0 && <div className="kv-row"><dt>샌드박스 워커</dt><dd className="chips">{workers.map((x) => <button data-ui-id="ao-panel-link" key={x.id} className="link-btn" onClick={() => onSelect(x.id)}>{x.title}</button>)}</dd></div>}
@@ -808,7 +808,7 @@ function ModelBox({ w, modelId, onSelect }: { w: World; modelId: string; onSelec
   const policies = w.in(modelId, 'forModel');
   return (
     <>
-      <Sec k="model-geny" title={`사용 Geny ${agents.length}`}>
+      <Sec k="model-geny" title={`사용 에이전트 ${agents.length}`}>
         {agents.length ? (
           <div className="rel-items">
             {(all ? agents : agents.slice(0, GENY_LIMIT)).map((a) => (

@@ -141,6 +141,8 @@ const SOURCES = (day: (n: number) => string): Record<string, [string | null, str
   dataCategories: ['getDataCategories', '/api/admin/data-categories', ''],
   // 관리자가 에이전트별로 정하는 통제(가드레일 적용 여부). 이 화면이 없는 판은 계약 · 코드가 부르지 않아 「이 설치에 없음」
   agentPolicies: ['listAgentPolicyAgents', '/api/admin/governance/agentflow-approval/agent-policies/agents', ''],
+  // 노드 목록(관리자가 끈 노드 포함): 에이전트 종류의 이름 · 권장 여부 · 비활성 여부
+  nodeCatalog: ['getNodes', '/api/node/get', 'include_disabled=true'],
 });
 // 위 목록 다음에 따로 읽는 원본(쪽 · 건 단위로 읽어 쿼리 · 경로 변수를 그때 붙인다)
 const MORE: Record<string, [string | null, string]> = {
@@ -400,6 +402,11 @@ const TRIM: Record<string, (b: J) => J> = {
   }),
   // 에이전트 id 와 가드레일 적용 여부만(에이전트 이름 · 주인 · 예외 수는 버린다)
   agentPolicies: (b) => ({ items: each(G(b, 'items')).map((x) => only(x, 'workflow_id', 'guarder_enabled')), ...only(b, 'total') }),
+  // 에이전트 노드(기능 묶음 agents)만: id · 이름 · 권장 여부 · 비활성 여부 · 용도(입출력 · 칸 정의 · 설명은 버린다)
+  nodeCatalog: (b) => ({
+    items: rowsOf(b).flatMap((c) => rowsOf(g(c, 'functions'))).filter((f) => g(f, 'functionId') === 'agents').flatMap((f) => rowsOf(g(f, 'nodes')))
+      .map((n) => only(n, 'id', 'nodeName', 'nodeNameKo', 'catalogStatus', 'disable', 'usageLabelKo')),
+  }),
   // 관리자 기본 나가는 통신 정책의 방식, 템플릿마다 기본 제공인지(템플릿의 대상 주소는 버린다)
   genyVmNetwork: (b) => ({
     default: only(G(b, 'default'), 'mode'), legacy_open: G(b, 'legacy_open'),

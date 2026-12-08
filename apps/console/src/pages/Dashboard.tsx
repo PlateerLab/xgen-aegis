@@ -3,6 +3,7 @@ import type { LiveSnapshot } from '../adapters/xgenAdmin';
 import { KIND_LABEL, SEVERITY_LABEL, basisNoteOf, partialNoteOf } from '../model/rules';
 import { roleLayer, rolesOf, type RoleLayer } from '../model/roleLayer';
 import { OT } from '../model/schema';
+import { kindCounts } from '../model/lineage';
 import { VIEWPOINTS, viewpointOf } from '../model/viewpoint';
 import type { Obj } from '../model/world';
 import { host } from '../host';
@@ -138,7 +139,7 @@ export function Dashboard({ ont, live, roleView = true, role, onRole, view: scop
             <div className="tiles">
               <div className="tile"><div className="tile-label">사용자</div><div className="tile-value">{n(people.length)}</div><div className="tile-sub">역할 미지정 {n(noRole)}</div></div>
               <div className="tile"><div className="tile-label">역할</div><div className="tile-value">{n(roles.length)}</div><div className="tile-sub">감독 관계 {n(w.links.filter((x) => x.type === 'supervises').length)}</div></div>
-              <div className="tile"><div className="tile-label">에이전트</div><div className="tile-value">{n(agents.length)}</div><div className="tile-sub">배포됨 {n(deployed)}</div></div>
+              <div className="tile"><div className="tile-label">에이전트</div><div className="tile-value">{n(agents.length)}</div><div className="tile-sub" title={kindCounts(agents).map(([k, c]) => `${k} ${n(c)}`).join(' · ')}>배포됨 {n(deployed)} · 종류 {n(kindCounts(agents).length)}</div></div>
               <button data-ui-id="ao-dash-gaps" type="button" className="tile tile-btn" title="대화에서 보완 항목과 조치를 봅니다" onClick={() => ask('보완 항목 전체')}>
                 <div className="tile-label">보완 항목</div><div className={`tile-value ${findings.length ? 'bad' : 'ok'}`}>{n(findings.length)}</div>
                 <div className="tile-sub">위험 높음 {n(high)}{unjudged.length ? ` · 판정 불가 ${n(unjudged.length)}` : ''}</div>

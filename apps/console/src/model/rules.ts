@@ -1608,7 +1608,7 @@ export const RULES: Rule[] = [
   },
   {
     id: 'turn-budget', title: '실행 한 번의 토큰 · 비용 한도', category: 'budget',
-    when: '제공사 분류의 실행당 비용 상한 설정(…_MAX_BUDGET_USD)이 0 이고 그 제공사 모델을 쓰는 Geny 가 있는 경우, 또는 0 이 무제한인 한 턴 한도 설정이 제품에 있고 값이 0 인 경우',
+    when: '제공사 분류의 실행당 비용 상한 설정(…_MAX_BUDGET_USD)이 0 이고 그 제공사 모델을 쓰는 에이전트가 있는 경우, 또는 0 이 무제한인 한 턴 한도 설정이 제품에 있고 값이 0 인 경우',
     run: (w) => {
       const out: Finding[] = [];
       // 실행당 비용 상한: 설정이 속한 설치 분류가 곧 제공사다(설정 카탈로그의 분류)
@@ -1657,7 +1657,7 @@ export const RULES: Rule[] = [
   // ── 모델: 외부 모델의 허용 범위 · 모델별 한도 · 카탈로그 · 주소 직접 지정 · LLM 키 ──
   {
     id: 'model-external', title: '외부 모델 사용 범위', category: 'isolation',
-    when: 'LLM 모델.내부 · 외부 = 외부 이고 허용 역할 = 모든 역할 이며 그 모델을 쓰는 Geny 가 있는 경우',
+    when: 'LLM 모델.내부 · 외부 = 외부 이고 허용 역할 = 모든 역할 이며 그 모델을 쓰는 에이전트가 있는 경우',
     run: (w) => w.ofType('LlmModel').filter((m) => m.props.network === 'external' && m.props.roleScope === 'all').flatMap((m) => {
       const users = modelUsers(w, m);
       if (!users.length) return [];
@@ -1672,7 +1672,7 @@ export const RULES: Rule[] = [
   },
   {
     id: 'model-no-quota', title: '모델별 한도 없음', category: 'budget',
-    when: '외부 모델을 쓰는 Geny 가 있고 그 모델에만 적용되는 활성 차단 정책이 없는 경우',
+    when: '외부 모델을 쓰는 에이전트가 있고 그 모델에만 적용되는 활성 차단 정책이 없는 경우',
     run: (w) => {
       // 토큰 한도 정책을 싣지 않은 데이터에서는 내지 않는다
       if (!w.ofType('TokenDepth').length) return [];
@@ -1691,7 +1691,7 @@ export const RULES: Rule[] = [
   },
   {
     id: 'model-unlisted', title: '카탈로그 밖 모델', category: 'evidence',
-    when: 'LLM 모델.카탈로그 = 꺼짐 · 지원 종료 · 미등록 이고 그 모델을 쓰는 Geny 가 있는 경우',
+    when: 'LLM 모델.카탈로그 = 꺼짐 · 지원 종료 · 미등록 이고 그 모델을 쓰는 에이전트가 있는 경우',
     run: (w) => w.ofType('LlmModel').filter((m) => ['disabled', 'deprecated', 'unlisted'].includes(String(m.props.catalog))).flatMap((m) => {
       const users = modelUsers(w, m);
       if (!users.length) return [];
@@ -1822,7 +1822,7 @@ export const RULES: Rule[] = [
   // ── 공유 권한 · 용도 구분 · 에이전트 컴퓨터 ──
   {
     id: 'share-write', title: '읽기 · 쓰기 공유', category: 'approval',
-    when: '설정 SHARE_PERMISSION_MODE = READ_WRITE_ALLOWED 이고 공유된 Geny 가 있는 경우',
+    when: '설정 SHARE_PERMISSION_MODE = READ_WRITE_ALLOWED 이고 공유된 에이전트가 있는 경우',
     run: (w) => {
       const s = w.setting('SHARE_PERMISSION_MODE');
       if (!s || s.props.exists === false || s.props.value !== 'READ_WRITE_ALLOWED') return [];
@@ -1830,9 +1830,9 @@ export const RULES: Rule[] = [
       if (!shared.length) return [];
       const rw = shared.filter((a) => a.props.sharePermission === 'read_write');
       return [{
-        id: 'share-write', rule: 'share-write', title: rw.length ? `읽기 · 쓰기로 공유된 Geny ${rw.length}개` : '공유에 읽기 · 쓰기 권한을 줄 수 있음', severity: rw.length ? 'high' : 'mid', kind: 'setting', category: 'approval',
+        id: 'share-write', rule: 'share-write', title: rw.length ? `읽기 · 쓰기로 공유된 에이전트 ${rw.length}개` : '공유에 읽기 · 쓰기 권한을 줄 수 있음', severity: rw.length ? 'high' : 'mid', kind: 'setting', category: 'approval',
         affected: ids([...(rw.length ? rw : shared), ...w.out(s.id, 'configures')]), anchor: s.id,
-        detail: '읽기 · 쓰기 공유를 받은 사용자는 워크플로 내용을 수정할 수 있고 그 Geny 의 기억 노트 · 작업 파일 · 도구가 함께 바뀝니다. 배포된 에이전트를 수정하면 배포가 해제될 수 있습니다.',
+        detail: '읽기 · 쓰기 공유를 받은 사용자는 워크플로 내용을 수정할 수 있습니다. Geny 는 기억 노트 · 작업 파일 · 도구도 함께 바뀝니다. 배포된 에이전트를 수정하면 배포가 해제될 수 있습니다.',
         fix: '공유 권한 범위를 읽기만으로 둡니다.',
         where: placeOfType('Setting'),
       }];
@@ -1840,7 +1840,7 @@ export const RULES: Rule[] = [
   },
   {
     id: 'agent-scope', title: '에이전트 용도 구분', category: 'approval',
-    when: '설정 AGENT_USAGE_SCOPE 가 적용 중이고, 배포 · 공유된 Geny 의 용도 구분이 미지정이거나 개인형 Geny 가 배포 · 공유되어 있는 경우',
+    when: '설정 AGENT_USAGE_SCOPE 가 적용 중이고, 배포 · 공유된 에이전트의 용도 구분이 미지정이거나 개인형 에이전트가 배포 · 공유되어 있는 경우',
     run: (w) => {
       if (controlState(w, 'AGENT_USAGE_SCOPE') !== 'closed') return [];
       const s = w.setting('AGENT_USAGE_SCOPE');
@@ -1849,14 +1849,14 @@ export const RULES: Rule[] = [
       const personal = open.filter((a) => a.props.usageScope === 'personal');
       const out: Finding[] = [];
       if (unset.length) out.push({
-        id: 'agent-scope:unset', rule: 'agent-scope', title: `용도 구분이 미지정인 배포 · 공유 Geny ${unset.length}개`, severity: 'mid', kind: 'ops', category: 'approval',
+        id: 'agent-scope:unset', rule: 'agent-scope', title: `용도 구분이 미지정인 배포 · 공유 에이전트 ${unset.length}개`, severity: 'mid', kind: 'ops', category: 'approval',
         affected: ids(unset), anchor: s?.id,
         detail: '부서용 · 개인형 구분이 없어 구분별 결재선과 공유 범위를 적용할 수 없습니다.',
         fix: '에이전트마다 용도 구분을 지정합니다.',
         where: placeOfType('Agent'),
       });
       if (personal.length) out.push({
-        id: 'agent-scope:personal', rule: 'agent-scope', title: `배포 · 공유된 개인형 Geny ${personal.length}개`, severity: 'high', kind: 'ops', category: 'approval',
+        id: 'agent-scope:personal', rule: 'agent-scope', title: `배포 · 공유된 개인형 에이전트 ${personal.length}개`, severity: 'high', kind: 'ops', category: 'approval',
         affected: ids(personal), anchor: s?.id,
         detail: '개인형 에이전트는 소유자만 사용하는 용도인데 배포되거나 공유되어 다른 사용자가 실행할 수 있습니다.',
         fix: '부서용으로 변경해 결재를 거치거나 공유 · 배포를 해제합니다.',

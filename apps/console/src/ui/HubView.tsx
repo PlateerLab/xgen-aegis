@@ -9,7 +9,7 @@ import '@xyflow/react/dist/style.css';
 import { OT, fmtValue, usageState } from '../model/schema';
 import type { Finding } from '../model/rules';
 import { RESULT_LABEL } from '../model/toolJudge';
-import { agentGaps, agentsFor, modelOf } from '../model/lineage';
+import { agentGaps, agentKind, agentsFor, modelOf } from '../model/lineage';
 import type { Ontology } from '../useOntology';
 import { buildHub, type HubNode } from './hubLayout';
 
@@ -149,26 +149,26 @@ function Inner({ ont, root, focus, onFocus, selected, onSelect, onRoot }: Props)
         const ag = agentsFor(w, o.id).map((x) => x.id);
         const fs = findings.filter((f) => ag.some((a) => agentGaps(w, [f], a).length));
         v = { ...v, badge: '사용자', typeLabel: '사용자', sub: [o.props.department, w.out(o.id, 'hasRole').map((r) => r.title).join(', ')].filter(Boolean).join(' · ') || '역할 없음',
-          stats: [`Geny ${ag.length}`, `보완 항목 ${fs.length}`, ...(o.props.isSuperuser ? ['슈퍼유저'] : [])] };
+          stats: [`에이전트 ${ag.length}`, `보완 항목 ${fs.length}`, ...(o.props.isSuperuser ? ['슈퍼유저'] : [])] };
       } else if (o.type === 'Agent') {
         const fs = agentGaps(w, findings, o.id);
         const model = modelOf(w, o.id);
         const modelName = model ? `${model.props.modelId || model.title}${model.props.network === 'external' ? '(외부)' : ''}` : '';
-        v = { ...v, typeLabel: 'Geny', sub: [w.in(o.id, 'owns')[0]?.title, fmtValue('Agent', 'stage', o.props.stage), fmtValue('Agent', 'riskGrade', o.props.riskGrade), modelName].filter(Boolean).join(' · '),
+        v = { ...v, typeLabel: agentKind(o), sub: [w.in(o.id, 'owns')[0]?.title, fmtValue('Agent', 'stage', o.props.stage), fmtValue('Agent', 'riskGrade', o.props.riskGrade), modelName].filter(Boolean).join(' · '),
           stats: [`구성 ${hub.compTotal}`, `통제 ${hub.ctrlTotal}`, `보완 항목 ${fs.length}(구성 포함)`] };
       } else {
         const mineAll = findings.filter((f) => f.anchor === o.id);
-        v = { ...v, sub: summaries.get(o.id)?.sub, stats: [`${o.type === 'LlmModel' ? '사용' : '대상'} Geny ${hub.agents.length}`, `보완 항목 ${mineAll.length}`] };
+        v = { ...v, sub: summaries.get(o.id)?.sub, stats: [`${o.type === 'LlmModel' ? '사용' : '대상'} 에이전트 ${hub.agents.length}`, `보완 항목 ${mineAll.length}`] };
       }
     } else if (n.kind === 'agent' && o) {
       const fs = n.gaps ?? [];
       const owner = w.in(o.id, 'owns')[0]?.title;
       const isCtrlRoot = n.scoped !== undefined;
-      v = { ...v, typeLabel: n.relation || (owner ? `소유자 ${owner}` : 'Geny'),
-        sub: `${fmtValue('Agent', 'stage', o.props.stage)}${o.props.shared ? ' · 공유' : ''}${isCtrlRoot ? ` · 전체 보완 항목 ${fs.length}` : ''}`,
+      v = { ...v, typeLabel: n.relation || (owner ? `소유자 ${owner}` : '에이전트'),
+        sub: `${agentKind(o)} · ${fmtValue('Agent', 'stage', o.props.stage)}${o.props.shared ? ' · 공유' : ''}${isCtrlRoot ? ` · 전체 보완 항목 ${fs.length}` : ''}`,
         pill: isCtrlRoot ? gapPill(n.scoped ?? 0, '해당 보완 항목') : gapPill(fs.length) };
     } else if (n.kind === 'back' && o) {
-      v = { ...v, typeLabel: n.relation === '통제' ? '이전 단계 · 통제 대상 Geny' : n.relation === '모델' ? '이전 단계 · 모델 사용 Geny' : n.relation === '소유' ? '이전 단계 · 소유자' : '이전 단계 · 실행 사용자', title: `← ${o.title}` };
+      v = { ...v, typeLabel: n.relation === '통제' ? '이전 단계 · 통제 대상 에이전트' : n.relation === '모델' ? '이전 단계 · 모델 사용 에이전트' : n.relation === '소유' ? '이전 단계 · 소유자' : '이전 단계 · 실행 사용자', title: `← ${o.title}` };
     } else if ((n.kind === 'comp' || n.kind === 'ctrl') && o) {
       const s = summaries.get(o.id);
       const via = n.kind === 'comp' ? VIA[n.via ?? ''] : n.via;
@@ -275,14 +275,14 @@ function Inner({ ont, root, focus, onFocus, selected, onSelect, onRoot }: Props)
       {hub.pages > 1 && (
         <div className="hub-pager">
           <button data-ui-id="ao-hub-prev" disabled={hub.page === 0} onClick={() => setPage(hub.page - 1)} aria-label="앞 12개">‹</button>
-          <span>Geny {hub.page * 12 + 1}~{Math.min(hub.agents.length, hub.page * 12 + 12)} / {hub.agents.length}</span>
+          <span>에이전트 {hub.page * 12 + 1}~{Math.min(hub.agents.length, hub.page * 12 + 12)} / {hub.agents.length}</span>
           <button data-ui-id="ao-hub-next" disabled={hub.page + 1 >= hub.pages} onClick={() => setPage(hub.page + 1)} aria-label="다음 12개">›</button>
         </div>
       )}
       <div className="hub-legend" ref={legendRef}>
         {hub.mode === 'ring' ? (
           <>
-            <b>{rootObj?.type === 'Person' ? '실행 가능한 Geny' : rootObj?.type === 'LlmModel' ? '사용 Geny' : '통제 대상 Geny'}</b>
+            <b>{rootObj?.type === 'Person' ? '실행 가능한 에이전트' : rootObj?.type === 'LlmModel' ? '사용 에이전트' : '통제 대상 에이전트'}</b>
             {relsUsed.has('소유') && <span><i className="ln own" />소유</span>}
             {relsUsed.has('공유받음') && <span><i className="ln shared" />공유받음</span>}
             {relsUsed.has('예외') && <span><i className="ln exc" />예외</span>}

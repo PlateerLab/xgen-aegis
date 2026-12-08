@@ -3,7 +3,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Tone } from '../model/describe';
-import { agentGaps, agentsFor, modelOf } from '../model/lineage';
+import { agentGaps, agentKind, agentsFor, modelOf } from '../model/lineage';
 import { createOpFor, opsFor, presetFor, requestsOf, type OpDef } from '../model/manage';
 import { KIND_LABEL, SEVERITY_LABEL, type Finding } from '../model/rules';
 import { LT, OT, fmtTokens, fmtValue } from '../model/schema';
@@ -103,6 +103,8 @@ interface AssetRow {
   id: string;
   title: string;
   sub: string;
+  /** 에이전트 종류(에이전트 줄만, 이름 아래에 보인다) */
+  kind?: string;
   chips: { text: string; tone: Tone }[];
   gaps: number;
   /** 줄을 누르면 상세에 열리는 항목(없으면 id). 외부 노출 경로는 경로를 연다 */
@@ -131,7 +133,7 @@ function assetKinds(ont: Ontology, touch: Touch, userId: string): AssetKind[] {
     const [stage, ...rest] = (summaries.get(a.id)?.chips ?? []).filter((c) => !GAP_CHIP.test(c.text));
     const mark: AssetRow['chips'] = relation ? [{ text: relation, tone: 'info' }] : a.props.shared === true ? [{ text: '공유', tone: 'info' }] : [];
     return {
-      key: a.id, id: a.id, title: a.title,
+      key: a.id, id: a.id, title: a.title, kind: agentKind(a),
       sub: [owner ? `소유자 ${owner.title}` : '', model ? `모델 ${String(model.props.modelId || model.title)}` : '모델 없음', typeof runs === 'number' ? `90일 실행 ${cnt(runs)}회` : ''].filter(Boolean).join(' · '),
       chips: relation ? [...mark, ...(stage ? [stage] : [])] : [...(stage ? [stage] : []), ...mark, ...rest.slice(0, 1)],
       gaps: agentGaps(w, findings, a.id).length,
@@ -150,8 +152,8 @@ function assetKinds(ont: Ontology, touch: Touch, userId: string): AssetKind[] {
   })).sort(byGaps);
 
   return [
-    { key: 'own', label: '소유 Geny', rows: mine },
-    { key: 'shared', label: '공유받은 Geny', rows: s.others.map((x) => agentRow(x.agent, x.relation)).sort(byGaps) },
+    { key: 'own', label: '소유 에이전트', rows: mine },
+    { key: 'shared', label: '공유받은 에이전트', rows: s.others.map((x) => agentRow(x.agent, x.relation)).sort(byGaps) },
     { key: 'app', label: '앱', rows: s.apps.map((x) => plainRow(x)).sort(byGaps) },
     { key: 'exposure', label: '외부 노출 경로', rows: exposures },
     ...SHARED_TYPES.map(([key, label, type], i) => ({
@@ -197,6 +199,7 @@ function AssetLine({ ont, row, actor, state, on, onSelect }: { ont: Ontology; ro
       <td>
         <button type="button" className="link-btn" title={row.sub ? `${row.title}
 ${row.sub}` : row.title}>{row.title}</button>
+        {row.kind ? <div className="muted sm">{row.kind}</div> : null}
       </td>
       {state ? <td className="desk-state">{row.chips.length ? row.chips.map((c, i) => <Fragment key={c.text}>{i ? ' · ' : ''}<span>{c.text}</span></Fragment>) : '-'}</td> : null}
       <td className={`num ${row.gaps ? '' : 'zero'}`}>{cnt(row.gaps)}</td>
@@ -463,7 +466,7 @@ function Board({ ont, touch, user, row, selected, onSelect }: { ont: Ontology; t
     user.props.status ? fmtValue('Person', 'status', user.props.status) : '',
     user.props.isSuperuser === true ? '슈퍼유저' : '',
     dept,
-    `Geny ${cnt(row?.genies ?? 0)}개`,
+    `에이전트 ${cnt(row?.genies ?? 0)}개`,
     `보완 항목 ${cnt(gaps.length)}건`,
   ].filter(Boolean);
   return (
@@ -554,7 +557,7 @@ export function DeskPage({ ont, view, onView, user, onUser, selected, onSelect, 
                 {listed.length ? listed.map((r) => (
                   <button key={r.p.id} ref={user === r.p.id ? active : undefined} className={`ex-item ${user === r.p.id ? 'on' : ''}`} data-user={r.p.id} onClick={() => onUser(r.p.id)}>
                     <span className="ex-item-title"><span className="desk-ellipsis">{r.p.title}</span>{r.p.props.isSuperuser === true ? <span className="desk-tag">슈퍼유저</span> : null}</span>
-                    <span className="ex-item-meta">{sort === 'assets' ? `자산 ${cnt(r.assets)}` : `Geny ${cnt(r.genies)}`} · 보완 항목 {cnt(r.gaps)}</span>
+                    <span className="ex-item-meta">{sort === 'assets' ? `자산 ${cnt(r.assets)}` : `에이전트 ${cnt(r.genies)}`} · 보완 항목 {cnt(r.gaps)}</span>
                   </button>
                 )) : <div className="muted sm desk-empty">{EMPTY}</div>}
               </div>
