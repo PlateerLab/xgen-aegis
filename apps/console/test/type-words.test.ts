@@ -1,0 +1,49 @@
+/**
+ * 종류를 가리키는 말(src/model/search.ts): 손으로 만든 별칭 표 없이 스키마의 종류 이름 · id 로만 종류를 정하고,
+ * 그 밖의 말로는 틀린 확정 답을 내지 않고 대화 모델에 넘긴다(generic). 이름 · 값은 모두 지어낸 것이다.
+ */
+
+import { strict as assert } from 'node:assert';
+import test from 'node:test';
+
+import { ask, GROUPS, type Link, type Obj, World } from '../src/engine';
+
+const o = (id: string, type: string, title: string, props: Obj['props'] = {}): Obj => ({ id, type, title, props });
+const uses = (from: string, to: string): Link => ({ type: 'uses', from, to });
+
+const w = new World([
+  o('ag-1', 'Agent', '보고서 도우미'),
+  o('ag-2', 'Agent', '일정 비서'),
+  o('mcp-1', 'McpServer', '사내 문서 MCP'),
+  // 「MCP 서버」 안의 「mcp」 와 같은 키 · 이름의 항목
+  o('tb-mcp', 'ToolBundle', '외부 MCP 서버', { key: 'mcp' }),
+  o('rk-mcp', 'ResourceKind', 'MCP', { key: 'mcp' }),
+  o('aa-1', 'ApprovalAction', '에이전트 배포', { exists: true }),
+  o('aa-2', 'ApprovalAction', '데이터 반출', { exists: false }),
+], [uses('ag-1', 'mcp-1')]);
+const a = (q: string) => ask(w, [], q);
+
+test('여러 낱말 종류 이름 안의 항목 이름 · 종류 이름의 한 낱말은 항목으로 읽지 않는다', () => {
+  const r = a('MCP 서버를 쓰는 에이전트');
+  assert.equal(r?.generic, undefined);
+  assert.deepEqual(r?.rows.map((x) => x.id), ['ag-1']);
+  assert.deepEqual(a('MCP 서버를 쓰지 않는 에이전트')?.rows.map((x) => x.id), ['ag-2']);
+});
+
+test('「제품에 없는 · 기능이 없는」 조건은 속성 이름표가 아니라 키(exists)로 찾는다', () => {
+  for (const q of ['제품에 없는 결재 대상 행위', '기능이 없는 결재 대상 행위']) {
+    const r = a(q);
+    assert.ok(r && !r.generic, q);
+    assert.deepEqual(r.rows.map((x) => x.id), ['aa-2'], q);
+  }
+});
+
+test('그룹 지표는 그룹 이름으로 답하고, 그룹의 예전 이름으로 물어도 같은 지표로 읽는다', () => {
+  const asset = GROUPS.find((g) => g.id === 'asset')!;
+  assert.ok(asset.former?.includes('자산'));
+  const now = a(`${asset.label}이 가장 많은 에이전트`);
+  const old = a('자산이 가장 많은 에이전트');
+  assert.ok(now && !now.generic && old && !old.generic);
+  assert.equal(now.text, old.text);
+  assert.ok(now.text.startsWith(`${asset.label}이 가장 많은 에이전트는`));
+});

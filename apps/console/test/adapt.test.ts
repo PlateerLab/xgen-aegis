@@ -1,0 +1,244 @@
+/**
+ * 설치에 맞춰 읽기(수집 · 어댑터 · 규칙): 코드 사실의 판 미확인 표시, 에이전트별 일하는 곳과 나가는 통신, 판정 모델이 읽은 범위 제한 문구,
+ * 끝까지 읽지 못한 원본의 「일부만 읽음」. 이름 · 값은 모두 지어낸 것이다.
+ */
+
+import { strict as assert } from 'node:assert';
+import test from 'node:test';
+
+import { type AdminRaw, basisNoteOf, buildSnapshot, type CaseData, collect, exportSearch, fromAdminApis, type Get, judge, LT, OT, partialNoteOf, RULES, World } from '../src/engine';
+
+// 관리자가 자기 권한으로 읽은 판이라 이름을 가리지 않는다(제품과 같다)
+const ADAPT = { mask: false };
+
+type Reply = { status: number; body?: unknown };
+type Route = Reply | ((q: URLSearchParams) => Reply);
+
+function fake(routes: Record<string, Route>, fallback = 404) {
+  const calls: string[] = [];
+  const get: Get = async (url) => {
+    calls.push(url);
+    const u = new URL(url, 'http://fake.invalid');
+    const r = routes[u.pathname];
+    const res = typeof r === 'function' ? r(u.searchParams) : r;
+    return res ? { status: res.status, body: res.body ?? null } : { status: fallback, body: null };
+  };
+  return { get, calls };
+}
+const ok = (body: unknown): Reply => ({ status: 200, body });
+const NOW = new Date(2026, 0, 15, 10, 30, 0);
+
+// 정의를 읽은 Geny 두 개(배포됨): 하나는 기존 샌드박스, 하나는 에이전트 컴퓨터. 어댑터는 수집이 줄인 정의(collect 의 nodes · edges)를 받는다
+const geny = () => ({ nodes: [{ id: 'n1', fn: 'agents/geny', name: 'Geny', params: { provider: 'demo' } }], edges: [] });
+// stage: 두 에이전트의 배포 단계(배포된 에이전트 컴퓨터 에이전트는 배포 대화가 기존 샌드박스에서 돈다)
+function rawOf(vm?: unknown, vmStatus = 200, stage = 'deployed'): AdminRaw {
+  const data: Record<string, unknown> = {
+    agents: { workflows: [
+      { workflow_id: 'a1', workflow_name: '데모 일', user_id: 1, deployment_stage: stage },
+      { workflow_id: 'a2', workflow_name: '데모 둘', user_id: 1, deployment_stage: stage },
+    ] },
+    users: { users: [{ id: 1, username: 'demo', status: '1', roles: [] }] },
+    definitions: { a1: geny(), a2: geny() },
+  };
+  const status: Record<string, number | string> = { agents: 200, users: 200, definitions: 200 };
+  if (vm !== undefined) { data.genyVmAgents = vm; status.genyVmAgents = vmStatus; }
+  // 사실을 읽은 가지와 같은 설치(가지를 모르면 코드 사실이 판 확인 안 됨이라 규칙이 판정하지 않는다)
+  return { readAt: '2026-01-15T10:30:00+09:00', base: '', data, status, branches: { default: { branch: 'develop', from: '시험' } } };
+}
+const vmList = { items: [{ workflow_id: 'a1', use: 'sandbox', network: { mode: 'legacy' } }, { workflow_id: 'a2', use: 'vm', network: { mode: 'allowlist' } }], total: 2 };
+// 에이전트 컴퓨터에 닿지 못할 때 기존 샌드박스로 넘기는가(XGEN_VM_FALLBACK). 설정 목록을 읽은 설치처럼 설정 항목을 둔다
+const withFallback = (c: CaseData, value: string) => {
+  c.objects.push({ id: 'set-vmfallback', type: 'Setting', title: '에이전트 컴퓨터 넘김', props: { key: 'XGEN_VM_FALLBACK', value } });
+  return c;
+};
+const gapsOf = (raw: AdminRaw, fallback?: string) => {
+  const c = fromAdminApis(raw, ADAPT);
+  if (fallback !== undefined) withFallback(c, fallback);
+  return judge(new World(c.objects, c.links));
+};
+
+test('나가는 통신: 기존 샌드박스 에이전트와 배포된 에이전트 컴퓨터 에이전트(배포 대화는 기존 샌드박스)가 대상이고, 넘기지 않는 개발 중 에이전트 컴퓨터 에이전트는 빠진다', () => {
+  const c = fromAdminApis(rawOf(vmList), ADAPT);
+  const a1 = c.objects.find((o) => o.id === 'wf-a1')!;
+  const a2 = c.objects.find((o) => o.id === 'wf-a2')!;
+  assert.equal(a1.props.workPlace, 'sandbox');
+  assert.equal(a2.props.workPlace, 'vm');
+  assert.equal(a2.props.egressMode, 'allowlist');
+  const sbx = c.objects.find((o) => o.id === 'sbx')!;
+  assert.equal(sbx.props.egressDeny, undefined, '빈 차단 목록을 박아 두지 않는다');
+  assert.equal(sbx.props.egressControl, 'none');
+  const { findings, unjudged } = judge(new World(c.objects, c.links));
+  const corp = findings.find((f) => f.id === 'sandbox-corpdb:sbx');
+  const internal = findings.find((f) => f.id === 'sandbox-internal:sbx');
+  assert.ok(corp && internal);
+  // 부분 허용이라 넘기지는 않지만 배포 대화(chat:)는 동결본이 아니면 늘 기존 샌드박스다(제품 vm_sandbox.choose_backend). 근거 rk-vm 이 대상에 든다
+  assert.ok(['wf-a1', 'wf-a2', 'rk-vm'].every((id) => corp.affected.includes(id)));
+  assert.ok(['wf-a1', 'wf-a2', 'rk-vm'].every((id) => internal.affected.includes(id)));
+  assert.match(corp.detail, /배포 대화는 기존 샌드박스에서 돌아/);
+  assert.ok(!unjudged.some((u) => u.rule === 'sandbox-egress'));
+  // 개발 중이면 배포 대화가 없고, 부분 허용은 넘기지 않으니 기존 샌드박스에 닿지 않는다
+  const dev = gapsOf(rawOf(vmList, 200, 'development'));
+  const corpDev = dev.findings.find((f) => f.id === 'sandbox-corpdb:sbx');
+  assert.ok(corpDev && corpDev.affected.includes('wf-a1') && !corpDev.affected.includes('wf-a2') && !corpDev.affected.includes('rk-vm'));
+  assert.doesNotMatch(corpDev.detail, /에이전트 컴퓨터에서 일하는/);
+  assert.ok(!dev.unjudged.some((u) => u.rule === 'sandbox-egress'));
+});
+
+test('나가는 통신: 개발 중 에이전트 컴퓨터 에이전트는 넘기지 않을 때만 빠지고, 전체 허용 · 예전 설정이면 넘기기가 켜진 동안 대상이다', () => {
+  const allVm = { items: [{ workflow_id: 'a1', use: 'vm', network: { mode: 'block', templates: [], added: 0 } }, { workflow_id: 'a2', use: 'vm', network: { mode: 'open', templates: [], added: 0 } }], total: 2 };
+  const dev = rawOf(allVm, 200, 'development');
+  // 넘기지 않음(off): 차단 · 전체 허용 모두 에이전트 컴퓨터에만 머문다
+  const off = gapsOf(dev, 'off');
+  assert.ok(!off.findings.some((f) => f.rule === 'sandbox-egress'));
+  assert.ok(!off.unjudged.some((u) => u.rule === 'sandbox-egress'));
+  // 넘김(on): 전체 허용인 a2 는 에이전트 컴퓨터에 닿지 못할 때 기존 샌드박스로 넘어가 대상이 되고, 그 근거(rk-vm)가 대상에 들어간다. 차단인 a1 은 넘기지 않는다
+  const on = gapsOf(dev, 'on');
+  const corp = on.findings.find((f) => f.id === 'sandbox-corpdb:sbx');
+  assert.ok(corp, '넘어가는 에이전트가 있으면 공백');
+  assert.ok(corp.affected.includes('wf-a2') && !corp.affected.includes('wf-a1'));
+  assert.ok(corp.affected.includes('rk-vm'));
+  assert.match(corp.detail, /에이전트 컴퓨터에 닿지 못할 때/);
+  // 넘김 설정을 모르면 그 에이전트는 모르는 채로 둔다(공백이 없으면 판정 불가)
+  const unknown = gapsOf(dev);
+  assert.ok(!unknown.findings.some((f) => f.rule === 'sandbox-egress'));
+  assert.ok(unknown.unjudged.some((u) => u.rule === 'sandbox-egress'));
+  // 에이전트 컴퓨터 목록을 읽지 못했거나 없는 설치: 일하는 곳을 모르는 에이전트만 모른다
+  for (const raw of [rawOf(), rawOf(null, 500)]) {
+    const r = gapsOf(raw);
+    assert.ok(!r.findings.some((f) => f.rule === 'sandbox-egress'));
+    const u = r.unjudged.find((x) => x.rule === 'sandbox-egress');
+    assert.ok(u, '판정 불가로 남는다');
+    assert.ok(u.missing?.some((m) => m.includes('에이전트별 일하는 곳')));
+  }
+});
+
+test('나가는 통신: 에이전트 컴퓨터는 전체 허용이거나 예전 설정이 모든 공인 주소를 열 때만 공백이고, 차단 · 부분 허용은 지목한 대상만 열려 통제된 것으로 본다', () => {
+  const vm = (network: Record<string, unknown>) => ({ items: [{ workflow_id: 'a1', use: 'vm', network }, { workflow_id: 'a2', use: 'vm', network: { mode: 'allowlist', templates: ['pypi'], added: 2 } }], total: 2 });
+  const withNet = (list: unknown, net?: Record<string, unknown>) => {
+    const r = rawOf(list);
+    if (net !== undefined) { r.data.genyVmNetwork = net; r.status = { ...r.status, genyVmNetwork: 200 }; }
+    return r;
+  };
+  const open = gapsOf(withNet(vm({ mode: 'open' })));
+  assert.deepEqual(open.findings.find((f) => f.id === 'vm-egress-public')?.affected, ['wf-a1']);
+  // 부분 허용에 직접 적은 대상이 있어도 관리자가 지목하거나 결재로 연 대상이라 공백 · 판정 불가로 두지 않는다
+  const narrow = gapsOf(withNet(vm({ mode: 'block' })));
+  assert.ok(!narrow.findings.some((f) => f.rule === 'vm-egress'));
+  assert.ok(!narrow.unjudged.some((u) => u.rule === 'vm-egress'));
+  // 예전 설정: 기본 통신 설정이 모든 공인 주소를 열면 공백, 닫으면 없음, 읽지 못하면 판정 불가
+  assert.ok(gapsOf(withNet(vm({ mode: 'legacy' }), { legacy_open: true })).findings.some((f) => f.id === 'vm-egress-public'));
+  assert.ok(!gapsOf(withNet(vm({ mode: 'legacy' }), { legacy_open: false })).findings.some((f) => f.rule === 'vm-egress'));
+  assert.ok(gapsOf(withNet(vm({ mode: 'legacy' }))).unjudged.some((u) => u.rule === 'vm-egress'));
+});
+
+test('범위 제한: 판정 모델이 시스템 프롬프트를 읽고 낸 판정으로 배포된 에이전트를 보고, 판정하지 못한 에이전트는 그 에이전트만 모른다', () => {
+  assert.ok(RULES.some((r) => r.id === 'prompt-scope'));
+  const withJudge = (agents: NonNullable<AdminRaw['promptJudge']>['agents']): AdminRaw => ({ ...rawOf(vmList), promptJudge: { agents } });
+  const open = { verdict: 'open', reason: '범위를 한정하는 지시가 없습니다', model: 'judge-model', at: '2026-01-15T10:00:00+09:00' };
+  const r = gapsOf(withJudge({ a1: open, a2: { verdict: 'limited', reason: '사내 규정 질문만 답합니다', model: 'judge-model', at: '2026-01-14T09:00:00+09:00' } }));
+  const f = r.findings.find((x) => x.id === 'prompt-scope');
+  assert.deepEqual(f?.affected, ['wf-a1']);
+  assert.match(f!.detail, /판정 모델 judge-model · 판정일 2026-01-15/);
+  assert.ok(!r.unjudged.some((u) => u.rule === 'prompt-scope'));
+  // 판정 까닭 · 모델 · 날짜는 그 에이전트 항목에 남는다
+  const a1 = fromAdminApis(withJudge({ a1: open }), ADAPT).objects.find((o) => o.id === 'wf-a1')!;
+  assert.deepEqual([a1.props.promptScope, a1.props.promptScopeWhy, a1.props.promptScopeBy, a1.props.promptScopeAt], ['open', open.reason, 'judge-model', '2026-01-15']);
+  // 판정하지 못한 에이전트만 남으면 판정 불가, 판정이 없는 설치도 판정 불가(코드가 문구를 읽어 정하지 않는다)
+  const unclear = gapsOf(withJudge({ a1: { unread: '시스템 프롬프트를 읽지 못했습니다' }, a2: { verdict: 'limited' } }));
+  assert.ok(!unclear.findings.some((x) => x.rule === 'prompt-scope'));
+  assert.ok(unclear.unjudged.some((u) => u.rule === 'prompt-scope'));
+  assert.ok(gapsOf(rawOf(vmList)).unjudged.some((u) => u.rule === 'prompt-scope'));
+});
+
+test('판 확인: 제품 안 판은 develop 코드 기준으로 판정하고, 코드 사실에 기대는 공백에는 「이 서버 판 미확인」을 단다', () => {
+  const { snap } = buildSnapshot({ raw: rawOf(vmList), screens: null });
+  const w = new World(snap.objects, snap.links);
+  const { findings } = judge(w);
+  const corp = findings.find((f) => f.id === 'sandbox-corpdb:sbx');
+  assert.ok(corp, '보완 항목은 그대로 나온다');
+  assert.equal(basisNoteOf(w, corp), '근거: develop 코드 기준, 이 서버 판 미확인');
+  const sbx = w.get('sbx')!;
+  assert.ok((sbx.props.staleRefs as string[]).every((r) => r.endsWith('(unknown)')));
+  assert.equal(sbx.props.unverified, undefined, '판정은 막지 않는다');
+  assert.match(String(snap.structure?.front), /이 서버 판 미확인/);
+});
+
+test('일부만 읽음: 건 단위 목록은 끝까지 넘겨 읽고, 상한에 걸리거나 넘기지 못하면 읽은 수 · 전체 수를 남긴다', async () => {
+  const logs = Array.from({ length: 450 }, (_, i) => ({ id: i, workflow_id: 'a1', decision: 'allow' }));
+  const vmItems = Array.from({ length: 230 }, (_, i) => ({ workflow_id: `v${i}`, use: 'sandbox', network: { mode: 'legacy' } }));
+  const { get, calls } = fake({
+    '/api/node/tool-permission/logs': (q) => { const o = Number(q.get('offset')), n = Number(q.get('limit')); return ok({ total: logs.length, logs: logs.slice(o, o + n) }); },
+    '/api/agentflow/geny-resources/vm/agents': (q) => { const o = Number(q.get('offset')), n = Number(q.get('limit')); return ok({ items: vmItems.slice(o, o + n), total: vmItems.length, offset: o, limit: n }); },
+    // offset 을 돌려주지 않는 서버: 더 있어도 넘기지 못한다
+    '/api/admin/database-connection/list': ok({ success: true, data: [{ id: 1, user_id: 1, db_type: 'pg' }], count: 1, has_more: true }),
+    '/api/admin/base/backend/logs': ok({ logs: [{ created_at: '2026-01-15', message: 'x' }], pagination: { total: 9 } }),
+  });
+  const raw = await collect({ get, now: NOW });
+  assert.equal(raw.data.toolPermLogs.logs.length, 450);
+  assert.equal(raw.data.genyVmAgents.items.length, 230);
+  assert.ok(calls.some((u) => u.includes('/vm/agents') && u.includes('offset=200')));
+  assert.ok(!raw.partial?.toolPermLogs && !raw.partial?.genyVmAgents);
+  assert.deepEqual(raw.partial?.dbConnections, { kept: 1, total: null });
+  assert.deepEqual(raw.partial?.errorLogs, { kept: 1, total: 9 });
+});
+
+test('일부만 읽음: 일부만 읽은 원본의 종류를 훑은 규칙은 공백에 그 종류를 적고, 공백이 없으면 판정 불가', () => {
+  const c = fromAdminApis(rawOf(vmList), ADAPT);
+  // 사람 원본을 일부만 읽었다고 둔다(build.ts 가 그 원본이 만드는 종류의 항목에 단다)
+  c.objects.filter((o) => o.type === 'Person').forEach((o) => { o.props.partialRead = true; });
+  const w = new World(c.objects, c.links);
+  const { findings, unjudged } = judge(w);
+  const touched = [...findings.filter((f) => f.partial?.includes('Person')).map((f) => f.rule), ...unjudged.filter((u) => u.missing?.includes('partial:Person')).map((u) => u.rule)];
+  assert.ok(touched.length > 0, '사람을 훑는 규칙이 일부만 읽음을 남긴다');
+  // 표시가 없으면 같은 그래프에서 아무 규칙도 사람을 일부만 읽었다고 적지 않는다
+  c.objects.forEach((o) => { delete o.props.partialRead; });
+  const clean = judge(new World(c.objects, c.links));
+  assert.ok(!clean.findings.some((f) => f.partial?.length));
+});
+
+// 도구 권한 기록: 판정 기록(ToolDecision)과 에이전트 → 도구 묶음 연결(callsTool)을 만든다
+const withLogs = (partial?: Record<string, { kept: number; total: number | null }>): AdminRaw => {
+  const r = rawOf(vmList);
+  return {
+    ...r, data: { ...r.data, toolPermOverview: { kinds: [{ id: 'web', name: '웹 검색' }], roles: [] }, toolPermLogs: { logs: [{ id: 1, workflow_id: 'a1', kind: 'web', decision: 'pass' }], total: 5 } },
+    status: { ...r.status, toolPermOverview: 200, toolPermLogs: 200 }, ...(partial ? { partial } : {}),
+  };
+};
+
+test('일부만 읽음: 그 원본이 만드는 항목 · 연결 종류에만 달고, 값만 보태는 원본(에이전트 컴퓨터 목록)은 에이전트 전체에 달지 않는다', () => {
+  const { snap } = buildSnapshot({ raw: withLogs({ toolPermLogs: { kept: 1, total: 5 }, genyVmAgents: { kept: 1000, total: 1193 } }), screens: null });
+  const objs = (t: string) => snap.objects.filter((o) => o.type === t);
+  assert.ok(objs('ToolDecision').length && objs('ToolDecision').every((o) => o.props.partialRead === true));
+  assert.ok(objs('Agent').every((o) => o.props.partialRead === undefined), '에이전트는 그대로 다 읽었다');
+  // 그 원본에서만 생기는 연결(도구 권한 설정 → 판정 기록)만 단다. 다른 원본으로도 생기는 연결(에이전트 → 도구 묶음)은 그대로다
+  assert.ok(snap.links.some((x) => x.type === 'logs' && x.partial));
+  assert.ok(snap.links.filter((x) => x.partial).every((x) => x.type === 'logs'));
+  const w = new World(snap.objects, snap.links);
+  const { findings, unjudged } = judge(w);
+  assert.ok(![...findings.flatMap((f) => f.partial ?? []), ...unjudged.flatMap((u) => u.missing ?? [])].includes('partial:Agent'));
+  // 연결 종류를 골라 읽으면 그 연결 종류를 일부만 읽음으로 남기고, 화면에는 연결 이름으로 적는다
+  assert.ok(w.track(() => w.out('set-toolperm', 'logs')).missing.includes('partial:logs'));
+  assert.ok(!w.track(() => w.out('wf-a1', 'callsTool')).missing.some((m) => m.startsWith('partial:')));
+  assert.equal(partialNoteOf({ partial: ['logs', 'ToolDecision'] } as never), `일부만 읽음(${LT.logs.label}, ${OT.ToolDecision.label})`);
+  // 원본 키는 화면 이름 · 종류 이름 뒤에 숨는다(원본 키 그대로 쓰는 곳은 내부 기록뿐)
+  const p = snap.unread?.partial?.find((x) => x.source === 'toolPermLogs');
+  assert.equal(p?.type, 'ToolDecision');
+});
+
+test('일부만 읽음 · 판 확인 표시는 통제 변경이 아니다: 전체 수가 늘어도 「바뀐 것」 이력을 더하지 않는다', () => {
+  const first = buildSnapshot({ raw: withLogs({ toolPermLogs: { kept: 1, total: 5 } }), screens: null }).snap;
+  const again = buildSnapshot({ raw: withLogs({ toolPermLogs: { kept: 1, total: 9 } }), screens: null, prev: first }).snap;
+  assert.equal(again.changes.length, first.changes.length);
+  // 일부만 읽음이 풀려도(끝까지 읽음) 이력에 세지 않는다
+  const full = buildSnapshot({ raw: withLogs(), screens: null, prev: first }).snap;
+  assert.equal(full.changes.length, first.changes.length);
+});
+
+test('대화 서버로 보내는 보완 항목에도 근거 판 · 일부만 읽음을 싣고, 손으로 만든 별칭은 싣지 않는다', () => {
+  const { snap } = buildSnapshot({ raw: withLogs({ toolPermLogs: { kept: 1, total: 5 } }), screens: null });
+  const g = exportSearch(snap);
+  const corp = (g.gaps as Record<string, unknown>[]).find((x) => x.id === 'gap:sandbox-corpdb:sbx');
+  assert.equal(corp?.basis, '근거: develop 코드 기준, 이 서버 판 미확인');
+  assert.ok(Object.values(g.types).every((t) => !('aliases' in t)));
+  assert.ok(Object.values(g.types).some((t) => t.desc));
+});

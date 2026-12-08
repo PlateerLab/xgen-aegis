@@ -1,5 +1,5 @@
-// 관점: 관제를 보는 담당자(시스템 개발자 · 플랫폼 개발자 · 거버넌스 담당자 · 정보보호 담당자, 고르지 않으면 전체).
-// 설치마다 다른 제품 역할로 고르지 않고 이 넷으로 고른다. 제품 역할은 그래프의 항목과 대시보드 「역할별 층」 표로 본다.
+// 관점: 대시보드를 보는 담당자(시스템 개발자 · 플랫폼 개발자 · 거버넌스 담당자 · 정보보호 담당자, 고르지 않으면 전체).
+// 설치마다 다른 제품 역할로 고르지 않고 이 넷으로 고른다. 제품 역할은 그래프의 항목과 대시보드 「제품 역할별 층」 표로 본다.
 //   화면  그 담당자가 맡는 제품 관리설정 화면(화면 주소의 view 이름). 제품 코드의 이름이라 설치가 달라도 같다. 끝이 * 이면 그 이름으로 시작하는 화면 전부
 //   종류  그 담당자가 다루는 항목 종류. 관리설정 화면이 없는 서버 · 워크로드 · 오류 같은 것도 여기서 정한다
 // 항목은 이렇게 가른다:
@@ -37,7 +37,7 @@ export const VIEWPOINTS: Viewpoint[] = [
   {
     id: 'platform',
     label: '플랫폼 개발자',
-    desc: '에이전트와 그 재료: 노드 · 도구 · MCP · 모델 · 지식 · 샌드박스 · 작업 공간 · 보관본 · 기억 · 예약 · 외부 노출 · 자원',
+    desc: '에이전트, 노드 · 도구 · MCP · 모델 · 지식 · 샌드박스 · 작업 공간 · 보관본 · 기억 · 예약 · 외부 노출 · 자원',
     views: [
       'admin-agentflow-management', 'admin-agent-resources', 'admin-node-management', 'admin-prompt-store', 'admin-agentflow-tester', 'admin-agent-dev-plan',
       'admin-board-config', 'admin-terminal-link', 'admin-chat-label', 'admin-tool-permission', 'agent-apps', 'admin-mcp-*',
@@ -49,7 +49,7 @@ export const VIEWPOINTS: Viewpoint[] = [
   {
     id: 'governance',
     label: '거버넌스 담당자',
-    desc: '결재 · 통제 정책 · 위험도 평가 · 점검 · 변경 이력 · 품질 · 토큰 한도와 그 대상 에이전트',
+    desc: '결재 · 통제 정책 · 위험도 평가 · 점검 · 변경 이력 · 품질 · 토큰 한도 · 대상 에이전트',
     views: [
       'gov-*', 'admin-approval-*', 'admin-agentflow-management', 'admin-chat-monitoring', 'admin-feedback-monitoring', 'admin-agentflow-tester',
       'admin-agent-retention', 'admin-user-token-dashboard', 'admin-dashboard', 'admin-setting-guarder', 'admin-tool-permission',
@@ -59,7 +59,7 @@ export const VIEWPOINTS: Viewpoint[] = [
   {
     id: 'security',
     label: '정보보호 담당자',
-    desc: '사람 · 역할 · 관리 권한 · 인증 키 · 로그인 · 데이터 분류와 데이터 연결 · 외부 전송 · 외부 노출 · 네트워크 · 감사 기록',
+    desc: '사용자 · 역할 · 관리 권한 · 인증 키 · 로그인 · 데이터 분류 · 데이터 연결 · 외부 전송 · 외부 노출 · 네트워크 · 감사 기록',
     views: [
       'admin-users', 'admin-role-management', 'admin-active-sessions', 'admin-data-access-control', 'admin-privacy-*', 'admin-db-audit',
       'admin-setting-guarder', 'gov-control-policy', 'admin-tool-permission',

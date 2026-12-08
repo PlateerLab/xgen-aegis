@@ -165,6 +165,19 @@ const inSandbox = (w: World, a: Obj): boolean | undefined => {
   return chat === false && fallback === false ? false : undefined;
 };
 
+/** 기존 샌드박스에 닿는 에이전트 가운데 에이전트 컴퓨터에서 일하는 에이전트: 그 근거(코드 사실 rk-vm)와, 어느 길로 닿는지 적는 말 */
+const vmVia = (w: World, here: Obj[]): { kind?: Obj; via: string } => {
+  const vm = here.filter((a) => a.props.workPlace === 'vm');
+  if (!vm.length) return { via: '' };
+  const chat = vm.filter((a) => a.props.stage === 'deployed' && a.props.variant !== 'frozen').length;
+  const fallback = vm.length - chat;
+  const via = [
+    chat ? ` 에이전트 컴퓨터에서 일하는 에이전트 ${chat}개도 배포 대화는 기존 샌드박스에서 돌아 같은 경로가 열립니다.` : '',
+    fallback ? ` 에이전트 컴퓨터에서 일하는 에이전트 ${fallback}개는 에이전트 컴퓨터에 닿지 못할 때 기존 샌드박스로 넘어가 같은 경로가 열립니다.` : '',
+  ].join('');
+  return { kind: kindOf(w, 'vm'), via };
+};
+
 /** 외부 노출 경로 하위 판정: 조건 · 등급 · 분류 · 제목 · 설명 · 조치. */
 const EXPOSURE_CHECKS: { id: string; hit: (e: Obj, auth: string[]) => boolean; severity: Severity; category: Category; title: string; detail: string; fix: string }[] = [
   {
@@ -611,7 +624,8 @@ export const RULES: Rule[] = [
         const sbs = ids([...w.out(a.id, 'runsIn'), ...tools.flatMap((t) => w.out(t.id, 'runsIn'))].filter((x) => x.type === 'Sandbox')).map((id) => w.get(id)!);
         const open = sbs.filter((x) => x.props.egressControl === 'none' && !list(x.props.egressDeny).includes('corp_db'));
         if (!open.length || !runners(w, a.id).some((pid) => !dbAllowed(pid))) return [];
-        return [a, ...tools, ...open];
+        const vk = vmVia(w, [a]).kind;
+        return [a, ...tools, ...open, ...(vk ? [vk] : [])];
       });
       if (rows.length) out.push({
         id: 'unjudged-db', rule: 'unjudged-db', title: '회사 DB 를 허용받지 않은 사용자가 셸 · 만든 도구로 DB 에 접근 가능', severity: 'high', kind: 'product', category: 'tool',
@@ -1031,19 +1045,21 @@ export const RULES: Rule[] = [
           return;
         }
         const egressSet = w.setting('SANDBOX_EGRESS_POLICY')?.id;
+        // 에이전트 컴퓨터 에이전트가 들어 있으면 그 근거(rk-vm)를 대상에 넣고 어느 길로 닿는지 적는다
+        const { kind: vmKind, via } = vmVia(w, here);
         // 대상 목록에 붙이는 DB 연결은 공백이 있는지 가르는 데 쓰지 않는다(그 원본을 일부만 읽어도 이 공백의 판정은 그대로다)
         const dbs = w.listing(() => here.flatMap((a) => w.out(a.id, 'uses').filter((x) => x.type === 'DbConnection')));
         if (!deny.includes('corp_db')) out.push({
           id: `sandbox-corpdb:${s.id}`, rule: 'sandbox-egress', title: '샌드박스에서 회사 DB 대역 연결 가능', severity: 'high', kind: 'product', category: 'isolation',
-          affected: ids([s, ...here, ...dbs]), anchor: egressSet,
-          detail: `노드는 역할 · 연결 공유로 통제되지만 샌드박스 코드는 네트워크로 막아야 같은 자산에 가는 두 경로의 통제가 일치합니다. 셸 · 파이썬이 회사 DB 에 직접 연결해 역할 통제를 우회합니다.${placeNote(unknown.length)}`,
+          affected: ids([s, ...here, ...(vmKind ? [vmKind] : []), ...dbs]), anchor: egressSet,
+          detail: `노드는 역할 · 연결 공유로 통제되지만 샌드박스 코드는 네트워크로 막아야 같은 자산에 가는 두 경로의 통제가 일치합니다. 셸 · 파이썬이 회사 DB 에 직접 연결해 역할 통제를 우회합니다.${via}${placeNote(unknown.length)}`,
           fix: '샌드박스 워커 파드에 회사 DB 대역 차단 네트워크 정책을 적용합니다.',
           where: '제품 보강',
         });
         if (!deny.includes('platform_internal')) out.push({
           id: `sandbox-internal:${s.id}`, rule: 'sandbox-egress', title: '샌드박스에서 플랫폼 내부 서비스 연결 가능', severity: 'high', kind: 'product', category: 'isolation',
-          affected: ids([s, ...here]), anchor: egressSet,
-          detail: `샌드박스 코드가 core · Redis · 플랫폼 DB · MCP 스테이션에 직접 연결할 수 있습니다(구조 판독, 시험 전). core · workflow 는 서명된 신원만 믿지만, MCP 스테이션은 호출자가 보낸 슈퍼유저 값으로 검증을 생략하는 것으로 읽힙니다(7월 버전 기준).${placeNote(unknown.length)}`,
+          affected: ids([s, ...here, ...(vmKind ? [vmKind] : [])]), anchor: egressSet,
+          detail: `샌드박스 코드가 core · Redis · 플랫폼 DB · MCP 스테이션에 직접 연결할 수 있습니다(구조 판독, 시험 전). core · workflow 는 서명된 신원만 믿지만, MCP 스테이션은 호출자가 보낸 슈퍼유저 값으로 검증을 생략하는 것으로 읽힙니다(7월 버전 기준).${via}${placeNote(unknown.length)}`,
           fix: '샌드박스 워커 파드에서 플랫폼 내부 서비스 연결을 차단합니다.',
           where: '제품 보강',
         });

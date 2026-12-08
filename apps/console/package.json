@@ -18,8 +18,9 @@
   ],
   "scripts": {
     "dev": "vite --port 7731 --host 127.0.0.1",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
     "check": "node tools/check.mjs",
+    "test": "node --import jiti/register --test test/*.test.ts",
     "build": "tsc --noEmit && node tools/check.mjs && vite build",
     "preview": "vite preview --port 7731 --host 127.0.0.1"
   },
@@ -36,6 +37,7 @@
     "@types/react": "19.3.1",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "jiti": "2.7.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "5.9.3",
