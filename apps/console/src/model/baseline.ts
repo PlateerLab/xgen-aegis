@@ -17,7 +17,7 @@ export interface OrgValues {
 export const STRICT_OPTIONS: StrictOption[] = [
   { id: 'upload-approval', label: '파일 업로드 결재', desc: '파일 저장소 업로드 · 임베딩을 결재 필수 · 결재선 고정으로 두고 에이전트 결과물 저장에도 같은 결재를 적용합니다.' },
   { id: 'toolperm-enforce', label: '도구 권한 막기', desc: '역할과 기본 적용 방식을 막기로 둡니다.' },
-  { id: 'content', label: '내용 통제 확대', desc: '개인정보 · 금칙어 통제를 모델 입력 · 업로드까지 적용하고, 가드레일이 실패한 경우 막습니다.' },
+  { id: 'content', label: '내용 통제 확대', desc: '개인정보 · 금칙어 통제를 모델 입력 · 업로드까지 적용하고, 가드레일을 캔버스 에이전트 노드에도 켜며 가드레일이 실패한 경우 막습니다.' },
   { id: 'sandbox', label: '샌드박스 강화', desc: '셸 격리를 필수로 두고 바깥 인터넷 · 공용 패키지 저장소 연결을 차단하며 패키지는 허용 목록과 사내 미러로만 설치합니다.' },
   { id: 'toolperm-fine', label: '도구 권한 세분화', desc: '읽기 · 쓰기 묶음을 나누고, 회사 상한을 둡니다.' },
   { id: 'outbound-confirm', label: '외부 전송 확인', desc: '메시지 보내기 도구는 실행 전 사용자 확인을 거칩니다.' },
@@ -400,6 +400,8 @@ export function buildBaseline(objects: Obj[], links: Link[], org: OrgValues = {}
   const guardOpts = (Array.isArray(guard?.props.optionValues) ? (guard!.props.optionValues as string[]) : []).filter((v) => v && v !== 'none');
   const guardPick = guardOpts[0] ?? (factsOk ? GUARD_PROVIDER : undefined);
   if (guard && guardPick && ['', 'none'].includes(String(guard.props.value ?? ''))) set(guard, 'value', guardPick, GD, 'setting');
+  // 캔버스 에이전트는 노드의 안전 필터 적용을 켜야 가드레일을 거친다
+  w.ofType('Agent').filter((a) => a.props.engine === 'canvas' && a.props.guarder === false).forEach((a) => set(a, 'guarder', true, '캔버스 에이전트 노드', 'setting'));
   policies('pii').forEach((p) => set(p, 'points', union(piiSet.get(p.id), ['sandbox', 'device', 'memory']), PR, 'product'));
   policies('guarder').forEach((g) => set(g, 'onGeny', true, PR, 'product'));
   policies('prompt').filter((p) => p.props.exists === false).forEach((p) => {

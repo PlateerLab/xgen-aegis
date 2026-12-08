@@ -90,7 +90,8 @@ SOURCES = {
     "toolPermOverview": ("getToolPermissionOverview", "/api/node/tool-permission/overview", ""),
     "toolPermExceptions": ("listToolPermissionExceptions", "/api/node/tool-permission/exceptions", ""),
     "toolPermLogs": ("listToolPermissionLogs", "/api/node/tool-permission/logs", ""),
-    "agents": ("getAllAgentflowMetaAdmin", "/api/admin/agentflow/all-list", "page_size=500&node_type=geny"),
+    # 에이전트는 엔진을 가리지 않고 전부(Geny · 캔버스). 엔진은 어댑터가 정의의 노드와 목록의 has_agent_geny 로 정한다
+    "agents": ("getAllAgentflowMetaAdmin", "/api/admin/agentflow/all-list", "page_size=500"),
     "config": ("fetchAllConfigs", "/api/config/persistent", ""),
     "users": ("getAllUsers", "/api/admin/user/all-users", "page_size=500"),
     "roles": ("getAllRoles", "/api/admin/roles", ""),
@@ -871,24 +872,24 @@ with sync_playwright() as p:
     else:
         usage_at = time.time()
     wf = (data.get("agents") or {}).get("workflows", [])
-    # 모델 → 그 모델을 쓰는 Geny(사용 수 큰 순 60개까지). 색인에는 모든 워크플로가 있어 Geny 목록에 있는 것만 남긴다
-    geny_ids = {a.get("workflow_id") for a in wf}
+    # 모델 → 그 모델을 쓰는 에이전트(사용 수 큰 순 60개까지). 색인의 워크플로 가운데 에이전트 관리 목록에 있는 것만 남긴다
+    listed_ids = {a.get("workflow_id") for a in wf}
     data["llmCatalogWorkflows"], codes = {}, [] if src("llmCatalogWorkflows") else ["absent"]
     used = [x for x in (data.get("llmCatalog") or {}).get("items", []) if int(x.get("workflow_count") or 0) > 0 and x.get("id") is not None and src("llmCatalogWorkflows")]
 
     def model_agents(it):
         s, body = fetch(src("llmCatalogWorkflows", it["id"]), "llmCatalogWorkflows")
-        return s, sorted({w.get("workflow_id") for w in body.get("workflows") or [] if w.get("workflow_id") in geny_ids}) if isinstance(body, dict) else None
+        return s, sorted({w.get("workflow_id") for w in body.get("workflows") or [] if w.get("workflow_id") in listed_ids}) if isinstance(body, dict) else None
 
     cut("llmCatalogWorkflows", min(len(used), 60), len(used))
     for it in sorted(used, key=lambda x: -int(x.get("workflow_count") or 0))[:60]:
         s, ids = detail("llmCatalogWorkflows", it["id"], [it.get("workflow_count")], lambda: model_agents(it))
         codes.append(s)
         if ids is not None:
-            # 앞 판 값이면 지금 Geny 목록에 없는 것은 뺀다
-            data["llmCatalogWorkflows"][str(it["id"])] = [w for w in ids if w in geny_ids]
+            # 앞 판 값이면 지금 관리 목록에 없는 것은 뺀다
+            data["llmCatalogWorkflows"][str(it["id"])] = [w for w in ids if w in listed_ids]
     status["llmCatalogWorkflows"] = next((c for c in codes if c != 200), 200)
-    # 결재 · 공유 · 도구 판정에 걸리는 Geny 만 정의를 읽는다(쓰는 모델 · 연결된 도구 노드 · 기억 사용)
+    # 결재 · 공유 · 도구 판정에 걸리는 에이전트만 정의를 읽는다(엔진 · 쓰는 모델 · 연결된 도구 노드 · 기억 사용)
     seen = {x.get("workflow_id") for x in (data.get("toolPermLogs") or {}).get("logs", [])}
     seen |= {x.get("workflow_id") for x in (data.get("toolPermExceptions") or {}).get("exceptions", [])}
     seen |= {x.get("workflowId") for x in (data.get("inspections") or {}).get("inspections", [])}
@@ -897,7 +898,7 @@ with sync_playwright() as p:
     seen |= {m.group(1) or m.group(2) for r in (data.get("approvalLog") or {}).get("rows", []) for m in [re.search(r"workflow_id=([^,|]+)|workflow:([^,|]+)", str(r.get("target_ref") or ""))] if m}
     # 한도 초과 · 임박 · 개별 한도 · 보류 파일이 있는 Geny(40개까지): 화면의 자원 숫자가 설치 전체와 맞도록 그래프에 올린다
     hot = [x.get("workflow_id") for x in (data.get("genyLimits") or {}).get("items", [])
-           if x.get("workflow_id") in geny_ids and (x.get("status") in ("over", "near") or x.get("workspace_custom") or x.get("sandbox_custom") or int(x.get("held_files") or 0) > 0)]
+           if x.get("workflow_id") in listed_ids and (x.get("status") in ("over", "near") or x.get("workspace_custom") or x.get("sandbox_custom") or int(x.get("held_files") or 0) > 0)]
     cut("genyLimits", min(len(hot), 40), len(hot))
     seen |= set(hot[:40])
     pick = [a for a in wf if a.get("workflow_id") and (a.get("deployment_stage") != "idle" or a.get("is_shared") or a.get("is_frozen") or a.get("workflow_id") in seen)]
@@ -913,7 +914,7 @@ with sync_playwright() as p:
         # 모델 칸은 제공사 이름을 적지 않고 모양으로 고른다(<제공사>_model · <제공사>_deployment · model_name 등, 값이 글자인 칸): 새 제공사 노드의 모델 칸도 남는다
         keep = ("provider", "enable_memory", "enable_self_evolution", "tool_exposure", "max_iterations", "cli_max_budget_usd",
                 "context_window", "enable_compaction", "max_tokens", "output_length_mode",
-                "collection_name", "tool_id", "connection_id", "session_id", "host", "database", "smtp_host", "preset", "search_method")
+                "collection_name", "tool_id", "connection_id", "session_id", "host", "database", "smtp_host", "preset", "search_method", "use_guarder")
         model_field = re.compile(r"(^|_)(model|deployment)(_name|_id)?$", re.I)
         secret = re.compile(r"(password|passwd|api_key|apikey|secret|token)$", re.I)
 
@@ -934,7 +935,8 @@ with sync_playwright() as p:
                  for n in content.get("nodes", [])]
         edges = [{"from": (e.get("source") or {}).get("nodeId"), "to": (e.get("target") or {}).get("nodeId"), "port": (e.get("target") or {}).get("portId")}
                  for e in content.get("edges", [])]
-        return s, {"nodes": nodes, "edges": edges}
+        # kept: 남긴 칸 이름. 칸이 없는 노드는 그 칸을 저장하지 않은 것이고(노드 기본값으로 실행), 앞 판 수집본은 그 칸을 남기지 않았을 수 있다
+        return s, {"nodes": nodes, "edges": edges, "kept": sorted(keep)}
 
     for a in pick if src("definitions") else ():
         _s, defn = detail("definitions", a["workflow_id"], [a.get("updated_at"), a.get("node_count"), a.get("edge_count")], lambda: definition(a))
@@ -1112,7 +1114,7 @@ raw = {"readAt": install.stamp(INSTALL), "usageReadAt": usage_at, "details": det
 (OUT / "raw.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
 for k, s in status.items():
     print(f"{k:20s} {s}")
-print("forms", len(data["formDetails"]), "| geny", len(wf), "| definitions", len(data["definitions"]), "| saved", OUT / "raw.json")
+print("forms", len(data["formDetails"]), "| agents", len(wf), "| definitions", len(data["definitions"]), "| saved", OUT / "raw.json")
 print("login", "this run" if logged_in_at else "reused session", "| collector id", "found" if me is not None else "not found")
 print("sources", {f: sum(1 for w in WHERE.values() if w["from"] == f) for f in sorted({w["from"] for w in WHERE.values()})},
       "| absent", [k for k, w in WHERE.items() if w["from"] == "absent"], "| quiet learned now", new_quiet)

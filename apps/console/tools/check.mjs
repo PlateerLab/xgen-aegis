@@ -782,6 +782,63 @@ engine('일부만 읽은 원본은 그 원본이 만드는 항목 · 연결 종�
   return [td && agents && logs && madeBy && noAgent && observed,
     `판정 기록 ${td ? '표시' : '잘못'} · 에이전트 ${agents ? '그대로' : '잘못 표시'} · 연결 ${logs ? '그 원본 것만' : '잘못'} · 원본 종류 ${madeBy ? 'toolPermLogs → 판정 기록, 에이전트 컴퓨터 목록 → 없음' : '잘못'} · 에이전트 일부만 읽음 ${noAgent ? '없음' : '잘못'} · 관측값 ${observed ? '예' : '아니요'}`];
 });
+engine('엔진은 정의의 노드로 정함: Geny 런타임 사실 · 자원은 Geny 에만, 캔버스 노드의 안전 필터는 캔버스 에이전트에 닿음', () => {
+  // 이름 · 값은 지어낸 것이다. 정의는 수집기(sync-xgen.py definition)가 남기는 모양(노드 fn · params)
+  const node = (fn, params) => ({ id: fn, fn, name: fn, params: { plain_secrets: [], ...params } });
+  const def = (...nodes) => ({ nodes, edges: [], kept: ['provider', 'use_guarder'] });
+  const wf = (id, stage, more = {}) => ({ workflow_id: id, workflow_name: `데모 ${id}`, user_id: 1, deployment_stage: stage, is_deployed: stage === 'deployed', ...more });
+  const model = { provider: 'openai', openai_model: 'demo-model' };
+  const raw = (guard, branches) => ({
+    readAt: '2026-01-15T10:30:00+09:00', base: '', branches,
+    data: {
+      agents: { workflows: [
+        wf('g1', 'deployed', { has_agent_geny: true }), wf('c1', 'deployed', { has_agent_geny: false }), wf('c2', 'deployed', { has_agent_geny: false }),
+        wf('c3', 'deployed', { has_agent_geny: false }), wf('c4', 'deployed', { has_agent_geny: false }), wf('d1', 'idle', { has_agent_geny: false }), wf('d2', 'idle', { has_agent_geny: true }), wf('d3', 'idle'),
+      ] },
+      users: { users: [{ id: 1, username: 'demo', status: '1', roles: [] }] },
+      config: { persistent_summary: { configs: [{ env_name: 'GUARDER_PROVIDER', current_value: guard }] } },
+      definitions: {
+        g1: def(node('agents/geny', { ...model, enable_memory: true })),
+        c1: def(node('agents/xgen', { ...model, use_guarder: false }), node('api_loader/APICallingTool', { tool_id: 'demo' })),
+        // 칸을 저장하지 않은 노드는 노드 기본값(꺼짐)으로 실행된다
+        c2: def(node('agents/xgen_react', { ...model, use_guarder: true }), node('agents/xgen', model)),
+        c4: def(node('agents/xgen', { ...model, use_guarder: true })),
+        // 안전 필터 칸을 남기지 않던 수집본(kept 없음): 값을 모른다
+        c3: { nodes: [node('agents/xgen', model)], edges: [] },
+      },
+    },
+    status: { agents: 200, users: 200, config: 200, definitions: 200 },
+  });
+  const onBasis = { default: { branch: 'develop' } };
+  const opt = { mask: false };
+  const c = A.fromAdminApis(raw('qwen3guard', onBasis), opt);
+  const get = (id) => c.objects.find((x) => x.id === id);
+  const has = (type, from, to) => c.links.some((x) => x.type === type && x.from === from && x.to === to);
+  const out = (from, type) => c.links.filter((x) => x.from === from && x.type === type).map((x) => x.to);
+  const engines = ['g1', 'c1', 'c2', 'c3', 'c4'].map((k) => get(`wf-${k}`)?.props.engine).join(',') === 'geny,canvas,canvas,canvas,canvas';
+  // Geny 런타임(샌드박스 실행 · 기본 도구 · 작업 공간 · 기억 · 고정 여부 조회 실패)은 Geny 에만
+  const geny = has('runsIn', 'wf-g1', 'sbx') && out('wf-g1', 'callsTool').some((t) => t.startsWith('gt-')) && !!get('ws-g1') && !!get('mem-g1') && has('configures', 'set-frozenfail', 'wf-g1');
+  const canvas = ['c1', 'c2', 'c3', 'c4'].every((k) => !out(`wf-${k}`, 'runsIn').length && !out(`wf-${k}`, 'callsTool').some((t) => t.startsWith('gt-'))
+    && !get(`ws-${k}`) && !get(`sbx-${k}`) && !has('configures', 'set-frozenfail', `wf-${k}`));
+  // 엔진과 상관없는 통제(배포 발행본 · 개인정보 · 모델)는 둘 다 받는다
+  const common = ['g1', 'c1'].every((k) => has('configures', 'set-deployfb', `wf-${k}`) && has('appliesTo', 'cp-pii', `wf-${k}`) && out(`wf-${k}`, 'uses').some((t) => t.startsWith('llm-')));
+  const guarder = get('wf-c1').props.guarder === false && get('wf-c2').props.guarder === false && get('wf-c3').props.guarder === undefined && get('wf-c4').props.guarder === true
+    && ['c1', 'c2', 'c3', 'c4'].every((k) => has('configures', 'set-canvasguard', `wf-${k}`)) && !has('configures', 'set-canvasguard', 'wf-g1');
+  const rule = (r) => { const j = R.judge(new World(r.objects, r.links)); return { f: j.findings.find((f) => f.rule === 'guarder-canvas'), u: j.unjudged.find((u) => u.rule === 'guarder-canvas') }; };
+  const on = rule(c);
+  const fired = !!on.f && on.f.affected.join(',') === 'wf-c1,wf-c2';
+  // 가드레일이 꺼진 설치는 규칙 guarder 가 보고, 제품 판을 확인하지 못한 설치(노드 값을 쓰지 않는 판일 수 있음)는 노드 값을 쓰지 않는다
+  const off = rule(A.fromAdminApis(raw('none', onBasis), opt));
+  const uc = A.fromAdminApis(raw('qwen3guard', null), opt);
+  const unv = rule(uc);
+  const quiet = !off.f && !off.u && !unv.f && !unv.u && uc.objects.every((x) => x.props.guarder === undefined);
+  // 강화 「내용 통제 확대」가 노드의 안전 필터를 켠다
+  const patched = c.baseline.patches.some((p) => p.op === 'set' && p.obj === 'wf-c1' && p.prop === 'guarder' && p.value === true && p.option === 'content');
+  const u = get('u-1')?.props ?? {};
+  const drafts = u.draftGeny === 1 && u.draftCanvas === 1 && u.draftUnknown === 1;
+  return [engines && geny && canvas && common && guarder && fired && quiet && patched && drafts,
+    `엔진 ${engines ? '노드대로' : '잘못'} · Geny 런타임 ${geny ? 'Geny 에' : '빠짐'} · 캔버스 ${canvas ? 'Geny 런타임 없음' : '잘못 붙음'} · 공통 통제 ${common ? '둘 다' : '잘못'} · 안전 필터 ${guarder ? '노드 값대로' : '잘못'} · 규칙 ${fired ? '끈 노드만' : `잘못(${on.f?.affected.join(',') ?? '없음'})`} · 꺼짐 · 판 미확인 ${quiet ? '보완 항목 없음 · 노드 값 안 씀' : '잘못'} · 강화 ${patched ? '켬' : '없음'} · 작업 중 ${drafts ? '엔진별' : JSON.stringify([u.draftGeny, u.draftCanvas, u.draftUnknown])}`];
+});
 engine('종류를 가리키는 말은 스키마의 이름과 id 뿐: 손으로 만든 별칭 표가 없고 종류 찾기는 그대로', () => {
   const o = m.buildOntology(G, null);
   const n = o.world.ofType('DbConnection').length;

@@ -417,11 +417,11 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   objects.filter((x) => x.type === 'ToolBundle').forEach((b) => l('configures', 'set-toolperm', b.id));
   l('configures', sid('SMTP_ALLOWED_DOMAINS'), 'tb-msg');
 
-  // Geny: 결재 · 공유 · 판정에 걸린 것(정의를 읽은 것)과, 소유자만 쓰는 작업 중 Geny 는 사용자 속성의 수로만 센다
+  // 에이전트: 결재 · 공유 · 판정에 걸린 것(정의를 읽은 것)과, 소유자만 쓰는 작업 중 에이전트는 사용자 속성의 수로만 센다(엔진별)
   const defs: Record<string, J> = d.definitions ?? {};
   const derived: [string, string][] = [];
   const risk: Record<string, string> = Object.fromEntries((d.riskAgents?.workflows ?? []).filter((x: J) => x.riskLevel).map((x: J) => [x.workflowId, RISK[x.riskLevel] ?? 'unknown']));
-  const draft: Record<string, number> = {};
+  const draft: Record<'geny' | 'canvas' | 'unknown', Record<string, number>> = { geny: {}, canvas: {}, unknown: {} };
   // 모델: 정의의 모델 칸 · 한도 정책의 대상 모델 · 모델 사용 색인이 같은 (제공사, 모델 id)를 가리키면 같은 Object 다
   const llm = (rawProvider: unknown, modelId: string) => {
     const provider = providerOf(rawProvider);
@@ -431,16 +431,25 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const metaOf = (a: J): J => { try { return (typeof a.metadata === 'string' ? JSON.parse(a.metadata) : a.metadata) ?? {}; } catch { return {}; } };
   // RSI 노드 id 는 agents/geny-rsi(wf basic_operations.py:113 · editor/geny/contract.py:31)
   const genyNode = (wid: string) => ((defs[wid]?.nodes ?? []) as J[]).find((n) => n.fn === 'agents/geny' || n.fn === 'agents/geny-rsi');
-  const engineOf = (wid: string) => (genyNode(wid)?.fn === 'agents/geny-rsi' ? 'geny_rsi' : 'geny');
+  // 엔진은 정의의 노드로 정한다. Geny 노드가 없는 워크플로는 캔버스 에이전트(agents/xgen · agents/planflow 같은 캔버스 노드로 만든 것)
+  const engineOf = (wid: string) => { const g = genyNode(wid)?.fn; return g === 'agents/geny-rsi' ? 'geny_rsi' : g ? 'geny' : 'canvas'; };
   // 만들기를 마친 고정본(metadata.frozen, pending 아님)과 그 원본. 원본의 엔진은 같은 그래프를 복사한 고정본의 노드로 정한다
   const frozenOf = (a: J) => { const f = metaOf(a)?.frozen; return a.is_frozen && f && typeof f === 'object' && !f.pending ? f : undefined; };
+  // 관리 목록에는 같은 workflow_id 의 줄이 여럿 있을 수 있다(배포 정보가 없는 중복 저장 줄 · 같은 id 를 가진 다른 사용자의 사본). 정의 · 사용 색인이 workflow_id 로 묶이므로
+  // 에이전트도 workflow_id 하나에 하나로 둔다: 배포 정보(deployment_stage)가 있는 줄, 같으면 나중에 고친 줄
+  const agentRows: J[] = [...((d.agents?.workflows ?? []) as J[]).reduce((m, a) => {
+    const k = String(a.workflow_id), cur = m.get(k);
+    const rank = (x: J) => [x.deployment_stage != null ? 1 : 0, String(x.updated_at ?? '')] as const;
+    if (!cur || rank(a)[0] > rank(cur)[0] || (rank(a)[0] === rank(cur)[0] && rank(a)[1] > rank(cur)[1])) m.set(k, a);
+    return m;
+  }, new Map<string, J>()).values()];
   const origCopy: Record<string, string> = {};
-  (d.agents?.workflows ?? []).forEach((a: J) => { const f = frozenOf(a); if (f?.from_workflow_id && defs[a.workflow_id]) origCopy[String(f.from_workflow_id)] = a.workflow_id; });
+  agentRows.forEach((a: J) => { const f = frozenOf(a); if (f?.from_workflow_id && defs[a.workflow_id]) origCopy[String(f.from_workflow_id)] = a.workflow_id; });
   // 에이전트별 앱 수(자원 관리 API). 앱이 있는 Geny 는 정의를 읽지 않았어도 주인 · 단계만 가진 Object 로 올린다
   const appCount = new Map<string, number>(((d.genyLimits?.items ?? []) as J[]).filter((x) => Number(x.apps) > 0).map((x) => [String(x.workflow_id), Number(x.apps)]));
   /** 공유 권한: 역할 · 사용자 가운데 하나라도 읽기 · 쓰기면 읽기 · 쓰기. */
   const sharePerm = (a: J) => (!a.is_shared ? undefined : JSON.stringify(a.share_permissions ?? '').includes('read_write') ? 'read_write' : 'read');
-  (d.agents?.workflows ?? []).forEach((a: J) => {
+  agentRows.forEach((a: J) => {
     const wid = a.workflow_id as string;
     const id = `wf-${wid}`;
     // 모르는 단계(제품 버전 차이)는 작업 중으로 보지 않고 미확인으로 둔다
@@ -453,19 +462,27 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
         // 앱을 만드는 Geny 는 앱 도구를 쓰고 러너 샌드박스에서 실행된다(정의를 읽지 않아 다른 구성은 비운다)
         if (appCount.has(wid)) { l('callsTool', id, 'gt-app'); l('runsIn', id, 'sbx'); }
         if (a.is_shared) { (a.share_roles ?? []).forEach((rn: string) => roleIdByName[rn] && l('sharedWith', id, roleIdByName[rn])); l('gatedBy', id, aid('agent.share')); l('configures', 'set-sharerun', id); l('configures', 'set-defview', id); l('configures', sid('SHARE_PERMISSION_MODE'), id); }
-      } else draft[`u-${a.user_id}`] = (draft[`u-${a.user_id}`] ?? 0) + 1;
+      } else {
+        // 엔진은 관리 목록의 Geny 노드 여부(has_agent_geny)로 센다. 그 칸이 없는 판은 종류를 모른다
+        const kind = a.has_agent_geny === true ? 'geny' : a.has_agent_geny === false ? 'canvas' : 'unknown';
+        const u = `u-${a.user_id}`;
+        draft[kind][u] = (draft[kind][u] ?? 0) + 1;
+      }
       return;
     }
     const nodes: J[] = defs[wid].nodes ?? [];
     const geny = genyNode(wid);
     const engine = engineOf(wid);
-    const gp: J = geny?.params ?? {};
+    // 에이전트 노드(functionId agents): Geny 는 Geny 노드, 캔버스는 정의의 에이전트 노드들. 노드 값은 첫 노드의 것
+    const agentNodes = geny ? [geny] : nodes.filter((n) => String(n.fn ?? '').startsWith('agents/'));
+    const gp: J = agentNodes[0]?.params ?? {};
     o(id, 'Agent', agentTitle(a.workflow_name, a.id), {
       engine, stage,
       riskGrade: risk[wid] ?? 'none', shared: !!a.is_shared, variant: a.is_frozen ? 'frozen' : 'original',
       // 노드 값: 모델 주소를 직접 지정했는가(값은 읽지 않는다), 최대 도구 반복, 컨텍스트 창(0 은 자동), 자동 압축
+      // 모델 주소는 Geny 노드만: 캔버스 노드는 제공사에 따라 그 칸을 쓰지 않는다(agent_xgen.py:1040-1088)
       ...filled({
-        modelEndpoint: 'base_url_set' in gp ? (gp.base_url_set ? 'override' : 'catalog') : undefined,
+        modelEndpoint: geny && 'base_url_set' in gp ? (gp.base_url_set ? 'override' : 'catalog') : undefined,
         maxIterations: int(gp.max_iterations), contextWindow: int(gp.context_window),
         compaction: gp.enable_compaction === undefined || gp.enable_compaction === null ? undefined : truthy(gp.enable_compaction),
         apps: appCount.get(wid), sharePermission: sharePerm(a),
@@ -492,25 +509,40 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     // 배포된 에이전트는 배포 API 로 열려 있다(require_api_key 를 읽을 수 없어 키 요구로 본다, deploy_auth.py:182)
     if (stage === 'deployed') l('exposes', 'ex-agent-api', id);
     (a.share_roles ?? []).forEach((rn: string) => roleIdByName[rn] && l('sharedWith', id, roleIdByName[rn]));
-    // 쓰는 모델
-    const provider = String(gp.provider ?? '');
-    // 모델 칸: <제공사>_model, 없으면 <제공사>_deployment, 그것도 없으면 값이 있는 …_deployment 칸(제공사 이름이 칸 이름과 다른 노드)
-    const model = String(gp[`${provider}_model`] ?? gp[`${provider}_deployment`] ?? Object.entries(gp ?? {}).find(([k, v]) => /_deployment$/.test(k) && typeof v === 'string' && v.trim())?.[1] ?? '').trim();
-    if (provider) l('uses', id, llm(provider, model));
-    // Geny 기본 도구(server_host.py:60-95 · user_pc.py:1-17): 셸 · 파일 쓰기, 시스템 패키지, 읽기, 도구 만들기, 예약 등록, 자기 설정 변경, 앱, 사용자 PC. 기억을 켰으면 기억 쓰기
-    // 도구마다 그 도구를 거는 스위치(gate: 패밀리 설정, env: 배포 값)가 하나라도 켜져 있을 때만 잇는다. 스위치가 없는 도구는 늘 잇는다
-    ['gt-fs', 'gt-pkg', 'gt-read', 'gt-forge', 'gt-job', 'gt-self', 'gt-app', 'gt-device'].forEach((t) => { if (toolOn(t)) l('callsTool', id, t); });
-    // 따로 준비할 것이 없는 기본 도구 패밀리(제품 사실, 웹)는 설정으로 끄지 않으면 켜져 있고, 그 패밀리가 든 묶음으로 판정된다(묶음 정의의 geny_families)
-    const famKinds = kindDefs.length ? kindDefs.filter((k) => (k.families ?? []).some((f: string) => ALWAYS_ON_FAMILIES.includes(f) && famOn(f))).map((k) => k.id) : factsVerified && famOn('web') ? ['web'] : [];
-    famKinds.forEach((k) => l('callsTool', id, `tb-${k}`));
-    l('runsIn', id, 'sbx');
-    if (truthy(gp.enable_memory)) { l('callsTool', id, 'gt-memory'); l('configures', 'set-memscope', id); }
+    // 쓰는 모델(에이전트 노드마다)
+    agentNodes.forEach((n) => {
+      const p: J = n.params ?? {};
+      const provider = String(p.provider ?? '');
+      // 모델 칸: <제공사>_model, 없으면 <제공사>_deployment, 그것도 없으면 값이 있는 …_deployment 칸(제공사 이름이 칸 이름과 다른 노드)
+      const model = String(p[`${provider}_model`] ?? p[`${provider}_deployment`] ?? Object.entries(p).find(([k, v]) => /_deployment$/.test(k) && typeof v === 'string' && v.trim())?.[1] ?? '').trim();
+      if (provider) l('uses', id, llm(provider, model));
+    });
+    if (geny) {
+      // Geny 기본 도구(server_host.py:60-95 · user_pc.py:1-17): 셸 · 파일 쓰기, 시스템 패키지, 읽기, 도구 만들기, 예약 등록, 자기 설정 변경, 앱, 사용자 PC. 기억을 켰으면 기억 쓰기
+      // 도구마다 그 도구를 거는 스위치(gate: 패밀리 설정, env: 배포 값)가 하나라도 켜져 있을 때만 잇는다. 스위치가 없는 도구는 늘 잇는다
+      ['gt-fs', 'gt-pkg', 'gt-read', 'gt-forge', 'gt-job', 'gt-self', 'gt-app', 'gt-device'].forEach((t) => { if (toolOn(t)) l('callsTool', id, t); });
+      // 따로 준비할 것이 없는 기본 도구 패밀리(제품 사실, 웹)는 설정으로 끄지 않으면 켜져 있고, 그 패밀리가 든 묶음으로 판정된다(묶음 정의의 geny_families)
+      const famKinds = kindDefs.length ? kindDefs.filter((k) => (k.families ?? []).some((f: string) => ALWAYS_ON_FAMILIES.includes(f) && famOn(f))).map((k) => k.id) : factsVerified && famOn('web') ? ['web'] : [];
+      famKinds.forEach((k) => l('callsTool', id, `tb-${k}`));
+      l('runsIn', id, 'sbx');
+      if (truthy(gp.enable_memory)) { l('callsTool', id, 'gt-memory'); l('configures', 'set-memscope', id); }
+    }
+    // 캔버스 에이전트 노드의 「안전 필터 적용」: 노드마다 켜야 가드레일 판정을 거친다(기본 꺼짐). 그 노드 종류는 사실 set-canvasguard 의 nodes.
+    // 노드 값은 그 사실이 이 설치에서 확인된 경우만 쓴다(노드 값을 쓰지 않는 판이 있다). 저장된 정의에 칸이 없는 노드는 기본값(꺼짐, agent_xgen.py:1625)으로 실행되고,
+    // 그 칸을 남기지 않은 수집본(정의의 kept 에 없음)은 모른다
+    const guardFact = objects.find((x) => x.id === 'set-canvasguard');
+    const guardNodes = guardFact ? nodes.filter((n) => ((guardFact.props.nodes ?? []) as string[]).includes(String(n.fn ?? ''))) : [];
+    if (guardNodes.length && guardFact) {
+      l('configures', guardFact.id, id);
+      if (!guardFact.props.unverified && ((defs[wid].kept ?? []) as string[]).includes('use_guarder')) objects.find((x) => x.id === id)!.props.guarder = guardNodes.every((n) => truthy(n.params?.use_guarder));
+    }
     // 연결된 도구 노드 → 묶음 · 자원
     nodes.forEach((n) => {
       const fn = String(n.fn ?? '');
       const kind = nodeKind(fn);
       if (kind) l('callsTool', id, `tb-${kind}`);
-      if (TOOL_OF_NODE[fn]) l('callsTool', id, TOOL_OF_NODE[fn]);
+      // 노드가 대신하는 Geny 기본 도구는 Geny 에만. 캔버스의 대화 기억 노드는 그 대화(interaction_id × user_id)의 기록만 읽는다(db_chat_memory_v3.py:418-431)
+      if (geny && TOOL_OF_NODE[fn]) l('callsTool', id, TOOL_OF_NODE[fn]);
       const res = resOf(fn);
       if (!res || (res.type === 'Collection' && !n.params?.collection_name)) return;
       const ref = String(n.params?.collection_name || n.params?.tool_id || n.params?.connection_id || n.params?.session_id || n.params?.host || n.fn);
@@ -533,14 +565,15 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     if (secrets.length) objects.find((x) => x.id === id)!.props.plainSecrets = secrets;
     // 결재 · 공통 동작
     if (a.deployment_stage !== 'idle' || a.is_deployed) { l('gatedBy', id, aid('agent.deploy')); l('gatedBy', id, aid('agent.redeploy')); l('configures', 'set-deployfb', id); l('configures', 'set-subagent', id); }
-    // 고정 여부 조회 실패(30초 판정)가 닿는 대상: 배포된 에이전트와 고정본(freeze.py:27,77-93)
-    if (stage === 'deployed' || a.is_frozen) l('configures', 'set-frozenfail', id);
+    // 고정 여부 조회 실패(30초 판정)가 닿는 대상: 배포된 Geny 와 고정본(freeze.py:27,77-93, Geny 런타임 server_host.py 의 동작)
+    if (geny && (stage === 'deployed' || a.is_frozen)) l('configures', 'set-frozenfail', id);
     if (engine === 'geny_rsi') ['set-rsi', 'set-rsirec', 'set-quotafail'].forEach((s) => l('configures', s, id));
     if (a.is_shared) { l('gatedBy', id, aid('agent.share')); l('configures', 'set-sharerun', id); l('configures', 'set-defview', id); l('configures', sid('SHARE_PERMISSION_MODE'), id); }
     l('appliesTo', 'cp-pii', id);
     if (fwOn) l('appliesTo', 'cp-forbid', id);
   });
-  Object.entries(draft).forEach(([pid, n]) => { const pp = objects.find((x) => x.id === pid); if (pp) pp.props.draftGeny = n; });
+  const DRAFT_PROP = { geny: 'draftGeny', canvas: 'draftCanvas', unknown: 'draftUnknown' } as const;
+  (Object.keys(draft) as (keyof typeof draft)[]).forEach((k) => Object.entries(draft[k]).forEach(([pid, n]) => { const pp = objects.find((x) => x.id === pid); if (pp) pp.props[DRAFT_PROP[k]] = n; }));
   // 사본 → 원본(정의를 읽지 않은 원본도 위에서 만든다)
   derived.forEach(([copy, orig]) => l('derivedFrom', copy, orig));
 
@@ -551,11 +584,12 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // 저장소 종류는 설치가 알려 준 그대로(스키마 선택지에 없는 값은 원문으로 보이고 알림만 낸다)
   const snapStore = snapshots?.store ? String(snapshots.store) : undefined;
   const defaultMB = (id: string) => int(objects.find((x) => x.id === id)?.props.value);
-  (d.agents?.workflows ?? []).forEach((a: J) => {
+  agentRows.forEach((a: J) => {
     const wid = String(a.workflow_id);
     const id = `wf-${wid}`;
     const agent = objects.find((x) => x.id === id);
-    if (!agent) return;
+    // 작업 공간 · 샌드박스 · 보관본 · 기억은 Geny 런타임의 자원이다(캔버스 에이전트는 갖지 않는다)
+    if (!agent || agent.props.engine === 'canvas') return;
     const row = limitRows.get(wid);
     const ws = o(`ws-${wid}`, 'Workspace', `${agent.title} 작업 공간`, filled({
       quotaMB: toMB(row?.workspace_quota_bytes) ?? defaultMB(sid('AGENT_RESOURCE_WORKSPACE_DEFAULT_MB')), custom: !!row?.workspace_custom,
@@ -638,13 +672,13 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // ── 모델: 카탈로그 · 모델 사용 색인 · 역할별 모델 · 30일 사용량 ──
   const catalog: J[] | undefined = d.llmCatalog ? rowsOf(d.llmCatalog, 'items') : undefined;
   const catalogKey = (x: J) => modelIdOf(providerOf(x.provider), String(x.model_id ?? '').trim());
-  const genyIds = new Set<string>(((d.agents?.workflows ?? []) as J[]).map((a) => String(a.workflow_id)));
-  // 색인에는 모든 워크플로가 있어 Geny 목록에 있는 것만 센다. 읽지 않은 모델은 undefined
+  const listedIds = new Set<string>(((d.agents?.workflows ?? []) as J[]).map((a) => String(a.workflow_id)));
+  // 색인의 워크플로 가운데 에이전트 관리 목록에 있는 것만 센다. 읽지 않은 모델은 undefined
   const usedBy = (x: J): string[] | undefined => {
     const v = d.llmCatalogWorkflows?.[String(x.id)];
-    return v === undefined ? undefined : rowsOf(v, 'workflows').map((w) => (typeof w === 'string' ? w : String(w.workflow_id))).filter((w) => genyIds.has(w));
+    return v === undefined ? undefined : rowsOf(v, 'workflows').map((w) => (typeof w === 'string' ? w : String(w.workflow_id))).filter((w) => listedIds.has(w));
   };
-  // 정의를 읽지 않아 모델이 없는 Geny 는 사용 색인으로 채운다. 색인은 모델 id 만으로 맞추므로 같은 id 가 여러 제공사에 있으면 이미 그래프에 있는 모델을 먼저 고른다
+  // 정의를 읽지 않아 모델이 없는 에이전트는 사용 색인으로 채운다. 색인은 모델 id 만으로 맞추므로 같은 id 가 여러 제공사에 있으면 이미 그래프에 있는 모델을 먼저 고른다
   const usesModel = (id: string) => links.some((x) => x.type === 'uses' && x.from === id && x.to.startsWith('llm-'));
   [...(catalog ?? [])].sort((a, b) => Number(has.has(catalogKey(b))) - Number(has.has(catalogKey(a)))).forEach((x) => (usedBy(x) ?? []).forEach((wid) => {
     const id = `wf-${wid}`;
@@ -889,7 +923,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   }
   const linked = new Set(links.flatMap((x) => [x.from, x.to]));
   const exposing = new Set(links.filter((y) => y.type === 'exposes').map((y) => y.from));
-  const lonely = new Set(objects.filter((x) => (x.type === 'Person' && !linked.has(x.id) && !x.props.draftGeny && x.props.status !== 'active')
+  const lonely = new Set(objects.filter((x) => (x.type === 'Person' && !linked.has(x.id) && !Object.values(DRAFT_PROP).some((k) => x.props[k]) && x.props.status !== 'active')
     || (x.type === 'Exposure' && !exposing.has(x.id))
     || (PRUNE_UNLINKED.includes(x.type) && !linked.has(x.id))).map((x) => x.id));
   const keep = objects.filter((x) => !lonely.has(x.id));
@@ -898,7 +932,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
 
   const nUsers = users.length;
   const nSuper = users.filter((u) => u.is_superuser).length;
-  const agentsAll = (d.agents?.workflows ?? []).length;
+  const agentsAll = agentRows.length;
   const gone = (id: string) => lonely.has(id) || roleLonely.has(id);
   const finalLinks = links.filter((x) => !gone(x.from) && !gone(x.to));
   return {
@@ -908,7 +942,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     // 원본 이름은 동기화한 주소의 첫 마디(설치마다 다르다)
     source: sourceOf(raw.base),
     basis: `${sourceOf(raw.base)} 관리 API · 동기화 ${raw.readAt.slice(0, 16).replace('T', ' ')}`,
-    desc: `연결된 XGEN 관리 API(결재 · 도구 권한 · 에이전트 · 설정 · 사용자 · 통제 정책 · 점검)를 읽기만 해서 옮긴 그래프입니다. 사용자 ${nUsers}명(슈퍼유저 ${nSuper}) 중 활성 사용자와 역할 · 소유 · 결재에 연결된 사용자, Geny ${agentsAll}개 중 배포 · 공유 · 고정 · 판정 기록이 있는 ${Object.keys(defs).length}개를 표시하고, 소유자만 쓰는 작업 중 Geny 는 사용자별 수로 집계합니다. Geny 별 샌드박스 · 작업 공간 · 보관본 · 기억과 토큰 한도 정책 · 모델 카탈로그를 함께 읽습니다.${opt.mask ? (opt.personName ? ' 공개 주소라 사용자 이름은 가명(홍길동, 이순신 등)으로 바꾸고, Geny · 결재선 · 정책 이름 속 사람 · 고객사 이름도 바꿔서 보입니다.' : ' 공개 주소라 사용자 · 역할 · Geny · 자원 이름은 번호로 가렸습니다.') : ''}`,
+    desc: `연결된 XGEN 관리 API(결재 · 도구 권한 · 에이전트 · 설정 · 사용자 · 통제 정책 · 점검)를 읽기만 해서 옮긴 그래프입니다. 사용자 ${nUsers}명(슈퍼유저 ${nSuper}) 중 활성 사용자와 역할 · 소유 · 결재에 연결된 사용자, 에이전트(Geny · 캔버스) ${agentsAll}개 중 배포 · 공유 · 고정 · 판정 기록이 있는 ${Object.keys(defs).length}개를 표시하고, 소유자만 쓰는 작업 중 에이전트는 사용자별 수로 집계합니다. Geny 별 샌드박스 · 작업 공간 · 보관본 · 기억과 토큰 한도 정책 · 모델 카탈로그를 함께 읽습니다.${opt.mask ? (opt.personName ? ' 공개 주소라 사용자 이름은 가명(홍길동, 이순신 등)으로 바꾸고, 에이전트 · 결재선 · 정책 이름 속 사람 · 고객사 이름도 바꿔 표시합니다.' : ' 공개 주소라 사용자 · 역할 · 에이전트 · 자원 이름은 번호로 가렸습니다.') : ''}`,
     objects: final,
     links: finalLinks,
     baseline: buildBaseline(final, finalLinks, orgFrom(d.users?.users ?? [])),

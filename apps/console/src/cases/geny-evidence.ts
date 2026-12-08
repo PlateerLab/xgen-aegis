@@ -25,6 +25,7 @@ export const FACT_EVIDENCE: Record<string, string> = {
   'set-defview': 'WF@501adaf7 service/agent_share.py:8-11 · controller/workflow/endpoints/_geny_authz.py:121-130 · controller/workflow/endpoints/geny_basic_info.py:3-4,29-31',
   'set-sharepublic': 'WF@501adaf7 controller/chatShareController.py:8-9,307-308 · editor/geny_bridge/apps.py:631-632,1010,1026',
   'set-agentscope': 'CORE@6cab9fe2 service/database/models/workflow.py:33-50 · WF@501adaf7 service/agent_share.py:8-11',
+  'set-canvasguard': 'WF@7f75b23d editor/deprecated/agent_xgen/agent_xgen.py:120,563-572,1625,1936 · editor/deprecated/agent_xgen/agent_xgen_react.py:178,181,217,291 · editor/deprecated/agent_xgen/agent_core.py:545-555 · editor/node_composer.py:463-470 · editor/geny_bridge/legacy_ports.py:57,62',
   'set-convmodel': 'WF@501adaf7 editor/geny_bridge/conversation_model.py:6-9,20-21,389-399,527-528,606-609',
   'set-llmkeyfail': 'WF@501adaf7 service/llm_credentials/resolver.py:9,141-149,209-217,253-258',
   'set-tq-install': 'CORE@6cab9fe2 service/database/models/token_quota.py:20-25,73,82',
