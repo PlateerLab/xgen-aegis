@@ -50,7 +50,7 @@ const readNote = (snap: LiveSnapshot) => {
 const failedOf = (snap: LiveSnapshot) => Object.entries(snap.unread?.failed ?? {})
   .map(([k, v]) => `${k} ${v}${snap.unread?.carried?.[k] ? ` · 이전 수집 값(${t(snap.unread.carried[k])} 기준)` : ''}`).join('\n') || undefined;
 
-export function LivePanel({ snap, onClose, onSelect }: { snap: LiveSnapshot & { checkedAt?: string }; onClose: () => void; onSelect: (id: string) => void }) {
+export function LivePanel({ snap, onClose, onPick: onSelect }: { snap: LiveSnapshot & { checkedAt?: string }; onClose: () => void; onPick: (id: string) => void }) {
   const objOf = new Map<string, Item>(snap.objects.map((o) => [o.id, o]));
   const close = useRef(onClose);
   close.current = onClose;

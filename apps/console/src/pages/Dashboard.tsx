@@ -28,7 +28,7 @@ interface Props {
   /** 대화 · 조치 · 숫자가 쓰는 판(담당자로 보는 중이면 그 범위). 넘기지 않으면 여기서 좁힌다 */
   view?: Ontology;
   selected: string | null;
-  onSelect: (id: string | null) => void;
+  onPick: (id: string | null) => void;
   /** 그 항목을 가운데로 그래프 탭의 사용자별 탐색을 연다 */
   onCenter: (id: string) => void;
   /** 그래프 탭으로 간다(대화의 보기 · 그룹 · 전체 화면 말은 그 탭에서 한다). q 는 그 탭 대화에 넣을 보완 항목 질문 */
@@ -48,7 +48,7 @@ const byType = (xs: Obj[]) => {
   return [...m].sort((a, b) => b[1] - a[1]).map(([ty, c]) => ({ label: OT[ty]?.label ?? ty, count: c }));
 };
 
-export function Dashboard({ ont, live, roleView = true, role, onRole, view: scoped, selected, onSelect, onCenter, onGo, onLens, screenReq = null }: Props) {
+export function Dashboard({ ont, live, roleView = true, role, onRole, view: scoped, selected, onPick: onSelect, onCenter, onGo, onLens, screenReq = null }: Props) {
   const { world: w, findings, unjudged } = ont;
   // 대화 · 조치 · 담당자 수치가 쓰는 판(담당자로 보는 중이면 그 범위)
   const view = useMemo(() => scoped ?? scopeOntology(ont, role), [scoped, ont, role]);

@@ -24,7 +24,7 @@ export type MapView = 'explore' | 'universe' | 'schema';
 interface Props {
   ont: Ontology;
   selected: string | null;
-  onSelect: (id: string | null) => void;
+  onPick: (id: string | null) => void;
   /** 개요 등에서 넘어온 통제 공백 질문(대화에 넣고 비운다) */
   question?: Category | 'all' | null;
   onQuestion?: (q: Category | 'all' | null) => void;
@@ -54,7 +54,7 @@ interface Props {
 const ALL_GROUPS: Group[] = GROUPS.map((g) => g.id);
 
 /** 관제: 전체 폭 그래프 하나와 그 위의 대화(아래 입력 막대 · 오른쪽 위 답 카드). 질문의 답을 그래프에서 강조하고, 고른 항목의 이어 묻기 · 조작은 답 카드에서, 상세는 오른쪽 구역에서 한다. */
-export function MapPage({ ont, selected, onSelect, question = null, onQuestion, view, onView, menuFocus, onMenuFocus, root, onRoot, hubFocus, onHubFocus, full = false, onFull, flash = null, lens = null, onLens, screenReq = null, cmd = null }: Props) {
+export function MapPage({ ont, selected, onPick: onSelect, question = null, onQuestion, view, onView, menuFocus, onMenuFocus, root, onRoot, hubFocus, onHubFocus, full = false, onFull, flash = null, lens = null, onLens, screenReq = null, cmd = null }: Props) {
   // 사람 목록: 좁은 화면(1360 미만)에서는 접어 두고 그림에 자리를 준다
   const [listOpen, setListOpen] = useState(() => window.innerWidth >= 1360);
   const [groups, setGroups] = useState<Set<Group>>(new Set(ALL_GROUPS));

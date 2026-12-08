@@ -363,7 +363,7 @@ function AppInner() {
           </div>
         </header>
 
-        {liveOpen && <LivePanel snap={live} onClose={() => setLiveOpen(false)} onSelect={(id) => { setPage('map'); setMapView('explore'); chooseRoot(id); setSelected(id); setLiveOpen(false); }} />}
+        {liveOpen && <LivePanel snap={live} onClose={() => setLiveOpen(false)} onPick={(id) => { setPage('map'); setMapView('explore'); chooseRoot(id); setSelected(id); setLiveOpen(false); }} />}
         {changesOpen && (
           <ChangesPanel
             ont={view}
@@ -392,7 +392,7 @@ function AppInner() {
               }}
               view={view}
               selected={selected}
-              onSelect={setSelected}
+              onPick={setSelected}
               onCenter={(id) => { chooseRoot(id); setSelected(null); setMapView('explore'); setPage('map'); }}
               onGo={(c, q) => { if (c) setMapCmd({ id: Date.now(), c }); go('map', q); }}
             />
@@ -412,7 +412,7 @@ function AppInner() {
           {page === 'resources' && <ResourcePage ont={view} selected={selected} onSelect={setSelected} onCenter={(id) => { chooseRoot(id); setSelected(null); setMapView('explore'); setPage('map'); }} />}
           {page === 'infra' && <InfraPage ont={view} selected={selected} onSelect={setSelected} onCenter={(id) => { setSelected(id); setMapView('universe'); setPage('map'); }} />}
           {page === 'map' && (
-            <MapPage lens={lensReq} onLens={() => setLensReq(null)} ont={view} selected={selected} onSelect={setSelected} question={question} onQuestion={(q) => { setQuestion(q); setSelected(null); if (q) setMenuFocus(null); }} view={mapView} onView={(v) => { setMapView(v); setSelected(null); }} menuFocus={menuFocus} onMenuFocus={() => setMenuFocus(null)} root={root} onRoot={(id) => { chooseRoot(id); setSelected(null); }} hubFocus={hubFocus} onHubFocus={setHubFocus} full={full} onFull={setFullScreen} flash={flash} cmd={mapCmd} />
+            <MapPage lens={lensReq} onLens={() => setLensReq(null)} ont={view} selected={selected} onPick={setSelected} question={question} onQuestion={(q) => { setQuestion(q); setSelected(null); if (q) setMenuFocus(null); }} view={mapView} onView={(v) => { setMapView(v); setSelected(null); }} menuFocus={menuFocus} onMenuFocus={() => setMenuFocus(null)} root={root} onRoot={(id) => { chooseRoot(id); setSelected(null); }} hubFocus={hubFocus} onHubFocus={setHubFocus} full={full} onFull={setFullScreen} flash={flash} cmd={mapCmd} />
           )}
           {page === 'matrix' && <MatrixPage ont={view} applied={!!applied} onSelect={(id) => { setSelected(id); setPage('data'); }} />}
           {page === 'setup' && (
