@@ -691,6 +691,8 @@ const PLATFORM_SETTINGS: Obj[] = [
   missingSet('set-defview', '공유 에이전트 정의 조회 제한', 'XGEN_SHARED_DEFINITION_WRITE_ONLY', 'false', 'content', NONE_MENU, '공유 권한은 읽기와 읽기 · 쓰기 둘뿐입니다. 읽기 공유를 받은 사용자가 기본정보(완성된 턴 프롬프트 · 연결 도구 · 스킬)와 기억 · 작업 · 도구 · 자원을 조회할 수 있습니다.'),
   missingSet('set-sharepublic', '공유의 누구나 범위 차단', 'SHARE_PUBLIC_AUDIENCE', 'allowed', 'isolation', NONE_MENU, '대화 주인과 앱 주인이 공유 범위를 누구나로 선택할 수 있고 앱 공유의 기본값은 누구나입니다. 누구나 범위를 차단하는 관리자 설정이 없습니다.'),
   missingSet('set-agentscope', '부서용 · 개인형 구분', 'AGENT_USAGE_SCOPE', 'none', 'approval', NONE_MENU, '에이전트에 부서용 · 개인형을 구분하는 항목이 없습니다. 구분 기준은 주인과 공유 대상뿐입니다.'),
+  // 노드 값(use_guarder)을 쓰는 캔버스 에이전트 노드 종류(agent_xgen.py:120 · agent_xgen_react.py:181, node_composer.py:467-470 이 계속 등록한다)
+  o('set-canvasguard', 'Setting', '캔버스 에이전트 가드레일 일괄 적용', { key: 'CANVAS_AGENT_GUARDER', value: 'node_opt_in', menu: NONE_MENU, exists: false, area: 'content', nodes: ['agents/xgen', 'agents/xgen_react'], behavior: '캔버스 에이전트 노드(Agent Xgen)는 노드의 「안전 필터 적용」을 켠 경우에만 입력을 가드레일로 판정하고 기본값은 꺼짐입니다. 모든 캔버스 에이전트에 가드레일을 적용하는 관리자 설정이 없고, Agent Geny 는 이 값을 쓰지 않습니다.' }),
   missingSet('set-convmodel', '대화의 모델 변경 제한', 'CONVERSATION_MODEL_SWITCH', 'allowed', 'budget', NONE_MENU, '실행하는 사용자가 대화에서 모델을 선택하면 다음 턴부터 그 모델로 실행됩니다. 고정본 · 배포 대화만 변경할 수 없고 관리자가 변경을 제한하는 설정이 없습니다.'),
   missingSet('set-llmkeyfail', 'LLM 키 선택 조회에 실패한 경우', 'LLM_CREDENTIAL_ON_ERROR', 'shared_key', 'budget', '(LLM 키 공통 동작)', '에이전트가 선택한 LLM 키의 조회에 실패한 경우 마지막으로 확인한 값으로, 그 값이 없으면 공용 키로 진행합니다.', true),
   missingSet('set-tq-install', '설치 전체 합산 한도', 'TOKEN_QUOTA_INSTALL_TOTAL', 'none', 'budget', NONE_MENU, '「모든 사용자」 정책은 사용자 각자에게 같은 한도를 적용합니다. 설치 전체 사용량을 합산해 제한하는 한도와 금액 · 부서 단위 한도가 없습니다.'),
@@ -837,6 +839,7 @@ const VALUE_WORDS: Record<string, string> = {
   deploy_default: '배포 설정 값으로 진행', skip: '보관 건너뜀', alert_hold: '알림 · 파드 교체 보류', allowed: '허용', blocked: '차단',
   department_personal: '부서용 · 개인형 구분', catalog_locked: '정의의 모델로 고정', shared_key: '공용 키로 진행', limited: '한도 설정',
   bypass: '결재 없이 저장', follow_filestore: '파일 저장소 결재를 따름', empty: '빈 값', public: '공용 저장소', mirror: '사내 미러',
+  node_opt_in: '노드에서 켠 경우만',
 };
 const KEY_VALUES: Record<string, Record<string, string>> = {
   AI_CHAT_QUOTA_SCOPE: { guest: '게스트만', all: '모든 사용자', off: '적용 안 함' },

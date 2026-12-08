@@ -78,9 +78,11 @@ function bucketOf(w: World, f: Finding): Bucket | null {
 }
 
 function summarize(w: World, findings: Finding[]) {
-  // 원본 Geny. 소유자만 쓰는 작업 중 Geny 는 Object 로 두지 않고 사용자별 수로만 있어 합쳐서 센다
-  const genies = w.ofType('Agent').filter((a) => !a.props.variant || a.props.variant === 'original');
+  // 원본 Geny(자원을 가진 엔진, 캔버스 에이전트는 빼고). 소유자만 쓰는 작업 중 Geny 는 Object 로 두지 않고 사용자별 수로만 있어 합쳐서 센다
+  const genies = w.ofType('Agent').filter((a) => a.props.engine !== 'canvas' && (!a.props.variant || a.props.variant === 'original'));
   const drafts = w.ofType('Person').reduce((n, p) => n + (num(p.props.draftGeny) ?? 0), 0);
+  // 관리 목록이 Geny 노드 여부를 알려 주지 않는 판의 작업 중 에이전트(Geny 인지 확인하지 못함)
+  const draftsUnknown = w.ofType('Person').reduce((n, p) => n + (num(p.props.draftUnknown) ?? 0), 0);
   const metered = [...w.ofType('AgentSandbox'), ...w.ofType('Workspace')];
   const states: Record<UsageState, number> = { over: 0, near: 0, ok: 0, unlimited: 0, unknown: 0 };
   metered.forEach((o) => { states[usageState(o)] += 1; });
@@ -100,6 +102,7 @@ function summarize(w: World, findings: Finding[]) {
     .map(({ f, b }) => ({ f, b }));
   return {
     genies: genies.length + drafts,
+    draftsUnknown,
     deployed: genies.filter((a) => a.props.stage === 'deployed').length,
     metered: metered.length,
     states,
@@ -136,7 +139,7 @@ function SummaryTab({ ont, s, selected, onPick }: { ont: Ontology; s: Summary; s
   return (
     <>
       <div className="tiles res-tiles">
-        <Tile label="Geny" value={s.genies} unit="개" sub={`배포 ${cnt(s.deployed)}`} />
+        <Tile label="Geny" value={s.genies} unit="개" sub={`배포 ${cnt(s.deployed)}${s.draftsUnknown ? ` · 종류 확인 안 됨 ${cnt(s.draftsUnknown)}` : ''}`} />
         <Tile label="자원" pre="한도 초과" value={s.metered ? s.states.over : null} unit="개" tone={s.states.over ? 'bad' : undefined} sub={`임박 ${cnt(s.states.near)}`} />
         <Tile label="토큰 한도 정책" pre="활성" value={s.hasToken ? s.activePolicies : null} unit="개" sub={`한도 밖 사용자 ${cnt(s.uncovered)}`} />
         <Tile label="모델" pre="사용 중" value={s.models} unit="개" sub={`외부 ${cnt(s.external)}`} />
