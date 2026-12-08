@@ -137,8 +137,9 @@ else from the file the install file points at. They are never printed or stored.
   image; a function found in several repos is left unlinked rather than guessed.
 - Measurements that change by themselves (usage, restarts, utilisation, counts; `observed` in the schema) are not
   governance changes: they stay out of the change history and a version with only those is published at most once per
-  `publish.every`. Network policies count as missing only when the whole cluster was read (ssh route); through ArgoCD
-  alone the rules say they could not judge.
+  `publish.every`. Network policies count as missing only when every policy in that namespace is known in full: the ssh
+  route, or the product's cluster status API (`/api/admin/system/cluster`, the names of all policies from the install's
+  Prometheus) showing none there beyond those ArgoCD manages. Through ArgoCD alone the rules say they could not judge.
 - Activity is read from the admin dashboard's log feed one day at a time and kept in `.live-raw/raw.json` as a rolling
   30-day window: a past day is read once after it ends, today only for its new rows. The collector account's own logins,
   the alerts they set off and the errors its reads cause are left out. New activity changes the data but is not listed as
