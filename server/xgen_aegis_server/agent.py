@@ -1,23 +1,27 @@
-"""관제 대화창의 GPT 도구 호출: 질문 → GPT 가 읽기 도구(omnifuse 검색 · 항목 상세 · 종류별 조건 검색 · 통제 공백 · 연결 따라가기)를
+"""관제 대화창의 도구 호출: 질문 → 모델이 읽기 도구(omnifuse 검색 · 항목 상세 · 종류별 조건 검색 · 통제 공백 · 연결 따라가기)를
 골라 부르고, 결과를 읽어 답한다. 바꾸는 일은 하지 않고 「조치 제안」만 한다(대화창이 그 제안을 단추로 띄우고 사람이 눌러 적용 · 결재).
 
-도구는 모두 search-graph.json(화면과 같은 스키마 · 규칙으로 만든 Aegis 그래프) 위에서 돈다. OpenAI 호환 /chat/completions 의
-function calling 을 쓴다. 주소 · 모델 · 키는 환경 변수(AEGIS_LLM_URL · AEGIS_LLM_MODEL · AEGIS_LLM_KEY)로만 정한다.
+도구는 모두 검색 그래프(화면과 같은 스키마 · 규칙으로 만든 Aegis 그래프) 위에서 돈다. 모델은 부르는 쪽이 넣는다(ask 의 chat):
+Aegis 사이트 서버는 환경 변수(AEGIS_LLM_URL · AEGIS_LLM_MODEL · AEGIS_LLM_KEY)로 만든 OpenAI 호환 Chat(default_chat)을,
+관리 콘솔에 끼운 쪽은 그 콘솔의 모델 클라이언트를 LangChainChat 으로 감싸 넣는다. 대화창 이름(name)과
+열 관리 화면이 없는 조치를 제안할 수 있는지(screenless)도 부르는 쪽이 정한다.
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
 from collections import deque
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import index as A
 
-# 모델 주소 · 모델 이름은 기본값 없이 환경 변수로만 정한다. 비면 서버가 뜨지 않는다(http.py, missing_config)
+# 사이트 서버의 모델 주소 · 모델 이름은 기본값 없이 환경 변수로만 정한다. 비면 서버가 뜨지 않는다(http.py, missing_config)
 LLM_URL = os.getenv("AEGIS_LLM_URL", "").strip()
 LLM_MODEL = os.getenv("AEGIS_LLM_MODEL", "").strip()
 
@@ -26,22 +30,32 @@ def llm_key() -> str:
     """모델 키(AEGIS_LLM_KEY). 화면 · 기록에 내지 않는다. 없으면 빈 문자열(대화는 꺼지고 검색만 된다)"""
     return os.getenv("AEGIS_LLM_KEY", "").strip()
 
+
 MAX_ROUNDS = 5
 MAX_OUT = 900
-# 질문 하나에 쓰는 시간 전체 상한(초). 화면(콘솔 ChatPanel)은 /ask 를 60초 기다리고 못 받으면 화면 규칙으로 답한다:
+# 질문 하나에 쓰는 시간 전체 상한(초). 화면(ChatPanel)은 /ask 를 60초 기다리고 못 받으면 화면 규칙으로 답한다:
 # 그보다 먼저 답을 돌려주도록 도구 호출 회마다 남은 시간을 그 회의 대기 시간으로 쓰고, 다 쓰면 그때까지 본 것으로 답한다
 BUDGET_S = float(os.getenv("AEGIS_ASK_BUDGET_S", "45"))
 # 다시 쓰기 질문(도구 결과에 없는 수 · 내지 않은 제안 · 칸 key)은 남은 시간이 이보다 많을 때만 한다(한 번에 보통 2~6초, 12-01 실측)
 POLISH_S = 8.0
+#: 맥락 머리말이라 답에 나오면 안 되는 말. 모델이 이 말과 그 목록을 답에 옮겨 적으면 한 번 되돌린다(그 목록은 화면이 답 맨 앞에 이미 보인다)
+INTERNAL_WORDS = ("확정 계산", "화면 규칙", "옴니퓨즈 연결")
 
 
 class Late(Exception):
     """시간 상한을 넘겨 모델을 더 부르지 않는다."""
 
-SYSTEM = """너는 {WHO}AI 거버넌스 관제 도우미다. Aegis 그래프({GROUPS})를 도구로 조회해 질문과 같은 언어로 답한다(한국어 질문이면 한국어로만, 다른 언어 글자를 섞지 않는다. 항목 이름은 그대로).
+
+#: 열 제품 관리 화면이 없는 조작의 tab 값(화면 manage.ts 의 NO_TAB). 관리 콘솔에 끼운 화면은 이 조작의 단추를 끄므로 제안하지 않고(screenless=False),
+#: Aegis 사이트는 모의 조작이라 이 관제에서 할 수 있다(screenless=True)
+NO_SCREEN = "제품 화면에 없는 조치"
+SCREENLESS_RULE = {True: "제품 화면에는 없고 이 관제에서만 할 수 있다고 말한다",
+                   False: "아직 제품 관리 화면에 없는 조치라 지금은 할 수 없다(제품 보강 필요)고 말하고 제안하지 않는다"}
+
+SYSTEM = """너는 {WHO}AI 거버넌스 관제 도우미다. {NAME} 그래프({GROUPS})를 도구로 조회해 질문과 같은 언어로 답한다(한국어 질문이면 한국어로만, 다른 언어 글자를 섞지 않는다. 항목 이름은 그대로).
 규칙:
 - 사실은 도구 결과에서만 가져온다. 결과에 없는 수치 · 이름을 만들지 않는다. 항목 이름은 결과 표기 그대로 「」로 감싼다.
-- 문체: 결론(수 · 이름 · 예 · 아니요)을 먼저 쓴다. 설명 · 결과는 「~합니다」 체로 쓰고 해야 할 일은 「~하십시오」로 쓴다. 해요체 · 「~하세요 · ~해 주세요」는 쓰지 않는다. 업무어로 쓰고, 내부 키 · 영문 코드 · id 는 답에 쓰지 않는다. 통제 공백은 「보완 항목」 한 이름으로만 부르고 다른 이름으로 바꿔 부르지 않는다.
+- 문체: 결론(수 · 이름 · 예 · 아니요)을 먼저 쓴다. 설명 · 결과는 「~합니다」 체로 쓰고 해야 할 일은 「~하십시오」로 쓴다. 해요체 · 「~하세요 · ~해 주세요」는 쓰지 않는다. 업무어로 쓰고, 내부 키 · 영문 코드 · id 는 답에 쓰지 않는다. 통제 공백은 「보완 항목」 한 이름으로만 부른다.
 - 질문에 맞는 도구를 먼저 부른다. 이름이 나오면 get_item, 조건 · 개수 · 순위는 find_items, 보완 항목은 list_gaps, 무엇과 이어졌는지는 related, 그 밖은 search_graph.
 - 그래프의 종류(이름 항목 수(설명)): {TYPES}. 질문이 어느 종류를 묻는지는 이 이름 · 설명을 보고 정하고, find_items · related · type_info 의 type 은 이 이름 그대로 쓴다. 조건으로 찾기 전에 그 종류의 속성 이름 · 값 표기를 모르면 type_info 로 본다.
 - 화면은 답 아래에 목록 하나를 보인다. 목록 도구(find_items · related · list_gaps)는 결과마다 list_id 를 준다. 따로 고르지 않으면 마지막으로 가져온 목록이 화면 목록이다. 답이 말하는 목록이 그것이 아니거나 여러 목록을 함께 말하면(종류별로 나눠 센 경우) 답하기 전에 answer_list 로 그 list_id 를 고른다.
@@ -57,7 +71,7 @@ SYSTEM = """너는 {WHO}AI 거버넌스 관제 도우미다. Aegis 그래프({GR
 - 순위(가장 많은 · 인기 있는 · 상위 · 적은)는 find_items 의 sort_by 로 고른다. 인기 있는 · 많이 쓰는 항목은 그 종류의 쓰인 수(사용자가 그 항목을 쓴 연결과 같은 이름이 든 숫자 속성)로 고른다{USAGE}.
 - 순위 답은 사람에게 말하듯 풀어 쓴다. 기준은 속성 이름을 꺾쇠에 넣지 말고 그 뜻을 말로 풀어 쓰고, 항목마다 값을 단위와 함께 쓴다(147회 · 2명 · 3,435,988 토큰 · 2026-11-29). 순위 답에는 그 종류가 모두 몇 개인지 덧붙이지 않는다. 질문이 기준을 말하지 않은 말(인기 · 많이 쓰는 · 활발한)일 때만 무엇으로 봤는지 한 문장 덧붙인다. 예: {RANK_EX}
 - 있는지 · 몇 개인지 · 목록을 물으면 수를 먼저 말하고 앞쪽 이름을 3개까지 든다(있는지: 네, 5개 있습니다. 「A」, 「B」, 「C」 등입니다. / 몇 개: 11개입니다. 「A」, 「B」, 「C」 등입니다). 누구 · 무엇을 물으면 이름으로 답한다(어제 관리자 조작을 한 사람은 「A」입니다).
-- 조작을 어디서 하는지 물으면 get_item 의 actions[].tab(그 조작이 있는 제품 화면)을 말한다. tab 이 「제품 화면에 없는 조치」면 제품 화면에는 없고 이 관제에서만 할 수 있다고 말한다.
+- 조작을 어디서 하는지 물으면 get_item 의 actions[].tab(그 조작이 있는 제품 화면)을 말한다. tab 이 「{NO_SCREEN}」면 {SCREENLESS}.
 - 꺾쇠 「」는 항목 이름에만 쓴다. 종류 이름(에이전트 · 사용자 · 활동 기록)과 속성 이름은 꺾쇠 없이 쓴다.
 - 질문과 관계없는 정보(물어보지 않은 보완 항목 · 항목)는 말하지 않는다. 구성 · 목록 · 몇 개를 물으면 related(항목에서 그 종류) 또는 find_items 로 그 목록을 가져와 수와 구성만 답한다(화면이 그 목록을 보여 준다).
 - 항목에 이어진 수는 get_item 의 link_counts 에 종류별로 있다. 수를 말할 때는 무엇이 몇 개인지 종류 이름 그대로 함께 말하고, 다른 종류의 수를 더해 하나로 합치지 않는다.
@@ -84,7 +98,7 @@ GENERAL_TOOL = {"type": "function", "function": {"name": "answer_general", "desc
                                                  "parameters": {"type": "object", "properties": {}}}}
 
 TOOLS = [
-    {"type": "function", "function": {"name": "search_graph", "description": "omnifuse 로 Aegis 그래프 전체에서 질문과 관련된 항목 · 보완 항목 · 관계를 찾는다. 자유 질문 · 키워드에 쓴다.",
+    {"type": "function", "function": {"name": "search_graph", "description": "omnifuse 로 관제 그래프 전체에서 질문과 관련된 항목 · 보완 항목 · 관계를 찾는다. 자유 질문 · 키워드에 쓴다.",
      "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}},
     {"type": "function", "function": {"name": "get_item", "description": "항목 하나의 전체 속성 · 연결 · 걸린 보완 항목 · 할 수 있는 조치(actions). 이름 또는 id.",
      "parameters": {"type": "object", "properties": {"ref": {"type": "string"}}, "required": ["ref"]}}},
@@ -133,9 +147,11 @@ def same_value(have: Any, want: str) -> bool:
 class Session:
     """질문 하나의 도구 실행기. 다룬 항목 · 제안을 모아 화면에 돌려준다."""
 
-    def __init__(self, idx: A.AegisIndex, question: str = ""):
+    def __init__(self, idx: A.AegisIndex, question: str = "", screenless: bool = True):
         self.idx = idx
         self.question = question
+        # 열 관리 화면이 없는 조치(NO_SCREEN)를 제안할 수 있는가(부르는 쪽이 정한다)
+        self.screenless = screenless
         # 앞 답에 아직 처리하지 않은 제안이 있는가(화면이 앞 답의 제안을 구조 그대로 보낸다)
         self.followup = False
         self.touched: List[str] = []
@@ -150,6 +166,9 @@ class Session:
         # 정렬해서 낸 목록 → (정렬 속성, 방향). 답 목록이 이 목록이면 답과 목록 줄에 그 기준 · 값을 보인다
         self.sorted_lists: Dict[tuple, tuple] = {}
         self.used: List[Dict[str, Any]] = []
+        # find_items 가 조건에 맞는 것이 없다며 표기를 돌려준 적이 있는가(zero_seen), 그 뒤 다시 찾지 않았는가(zero_unchecked)
+        self.zero_seen = False
+        self.zero_unchecked = False
         # 일반 질문 도구를 준 요청인가(general_ok), 모델이 일반 질문이라고 알렸는가(general)
         self.general_ok = False
         self.general = False
@@ -187,7 +206,7 @@ class Session:
         exact = [u for u, lab in self.idx.label_of.items() if lab.lower() == low]
         if exact:
             return exact[0]
-        # 띄어쓰기를 빼고 맞춘다(「위해상품판매 여부」 → 「위해상품 판매여부 점검」), 그다음 이름 일부
+        # 띄어쓰기를 빼고 맞춘다(「주간보고서 작성」 → 「주간 보고서작성 도우미」), 그다음 이름 일부
         key = A._flat(low)
         nospace = [u for u, lab in self.idx.label_of.items() if A._flat(lab) == key or any(A._flat(x) == key for x in self.idx.alias_of.get(u, ()))]
         if nospace:
@@ -294,6 +313,15 @@ class Session:
         if not ts:
             return {"error": f"종류 「{type}」 를 모릅니다", "types": sorted({self.idx.type_label.get(t, t) for t in set(self.idx.type_of.values())})[:60]}
         ids = [u for u, t in self.idx.type_of.items() if t in ts]
+        # 점 표기는 「<이어진 종류>.<속성>」 이다. 찾는 종류 자신을 앞에 붙인 이름(「결재 대상 행위.결재 필수」)은 그 종류끼리 이어진 항목이 없으면 자기 속성이다
+        self_linked = any(self.idx.type_of.get(x) in ts for u in ids for x in self.adj.get(u, ()))
+
+        def own(k: Any) -> Any:
+            head, _, attr = str(k).partition(".")
+            return attr if attr and not self_linked and set(self.types(head)) == set(ts) else k
+
+        where = [[own(c[0]), *c[1:]] if isinstance(c, (list, tuple)) and len(c) == 3 else c for c in (where or [])]
+        sort_by = own(sort_by) if sort_by else sort_by
 
         def ok(u: str) -> bool:
             a = self.attr_of[u]
@@ -328,6 +356,9 @@ class Session:
             for u in before[:200]:
                 for k, v in self.attr_of[u].items():
                     names.setdefault(k, set()).add(str(v))
+            # 처음 0 이면 표기를 고쳐 다시 찾았는지 본다(고쳐 찾아도 0 이면 0 이 답이다)
+            self.zero_unchecked = not self.zero_seen
+            self.zero_seen = True
             return {"count": 0, "error": "조건에 맞는 항목이 없습니다. 속성 이름이나 값 표기가 다를 수 있으니 아래 표기 그대로 다시 찾고, 그래도 없을 때만 0개라고 답하세요.",
                     "attrs": {k: sorted(v)[:6] for k, v in list(names.items())[:24]}}
         if sort_by:
@@ -342,6 +373,7 @@ class Session:
             ids = have + [u for u in ids if val(u) is None]
             self.sorted_lists[tuple(ids)] = (sort_by, "asc" if asc else "desc")
         lim = max(1, min(int(limit or 15), 30))
+        self.zero_unchecked = False
         lid = self.keep_list("find_items", ids)
         items = [self.brief(u) for u in ids[:lim]]
         if sort_by:
@@ -492,6 +524,8 @@ class Session:
             if not byname:
                 return {"error": "그 항목에 없는 조치입니다. actions 의 op 를 그대로 쓰세요.", "actions": self.idx.node[u].get("ops", [])}
             op = byname[0]
+        if not self.screenless and next((o.get("tab") for o in self.idx.node[u].get("ops", []) if o["op"] == op), None) == NO_SCREEN:
+            return {"error": f"{NO_SCREEN}라 지금은 할 수 없습니다(제품 보강 필요). 제안하지 말고 그렇다고 말하세요."}
         # 입력 값: 그 조치의 칸만, 칸 종류에 맞게(참거짓 · 숫자 · 고르는 값은 key 로). 맞지 않는 값은 빼고 알린다. 지금 값과 같은 값은 바뀌지 않으므로 버린다
         fields = {f["key"]: f for f in next((o.get("fields") or [] for o in self.idx.node[u].get("ops", []) if o["op"] == op), [])}
         got: Dict[str, Any] = {}
@@ -563,25 +597,160 @@ class Session:
             return {"error": f"인자 오류: {e}"}
 
 
-def _chat(messages: List[Dict[str, Any]], tools: Any, deadline: Optional[float] = None) -> Dict[str, Any]:
-    # deadline(perf_counter 기준)이 있으면 남은 시간만 기다린다. 남은 시간이 없으면 부르지 않는다
-    wait = 45.0 if deadline is None else deadline - time.perf_counter()
+def _to_langchain(messages: List[Dict[str, Any]]) -> List[Any]:
+    """OpenAI 모양 대화(이 루프가 쌓는 것) → LangChain 메시지."""
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+
+    out: List[Any] = []
+    for m in messages:
+        role, content = m.get("role"), m.get("content") or ""
+        if role == "system":
+            out.append(SystemMessage(content=content))
+        elif role == "user":
+            out.append(HumanMessage(content=content))
+        elif role == "tool":
+            out.append(ToolMessage(content=content, tool_call_id=m["tool_call_id"]))
+        elif m.get("tool_calls"):
+            calls = []
+            for c in m["tool_calls"]:
+                try:
+                    args = json.loads(c["function"].get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+                calls.append({"name": c["function"]["name"], "args": args if isinstance(args, dict) else {}, "id": c["id"], "type": "tool_call"})
+            out.append(AIMessage(content=content, tool_calls=calls))
+        elif content:
+            # 빈 앞 답(되돌린 회의 빈 답)은 싣지 않는다: 빈 assistant 글을 받지 않는 제공자가 있다
+            out.append(AIMessage(content=content))
+    return out
+
+
+def message_text(msg: Any) -> str:
+    """LangChain 메시지의 글. content 가 조각 목록이면(추론 모델) 글 조각만 잇는다."""
+    c = getattr(msg, "content", "")
+    if isinstance(c, str):
+        return c
+    return "".join(x if isinstance(x, str) else str(x.get("text") or "") for x in c or [] if isinstance(x, str) or (isinstance(x, dict) and x.get("type") in (None, "text")))
+
+
+def _to_openai(msg: Any, with_calls: bool, text: Callable[[Any], str]) -> Dict[str, Any]:
+    """LangChain AIMessage → 이 루프가 읽는 OpenAI 모양 message(content · tool_calls)."""
+    out: Dict[str, Any] = {"content": text(msg)}
+    calls = list(getattr(msg, "tool_calls", None) or []) if with_calls else []
+    if calls:
+        out["tool_calls"] = [{"id": c.get("id") or f"call_{i}", "type": "function",
+                              "function": {"name": c["name"], "arguments": json.dumps(c.get("args") or {}, ensure_ascii=False)}}
+                             for i, c in enumerate(calls)]
+    return out
+
+
+def _invoke(model: Any, messages: List[Any], deadline: float) -> Any:
+    """남은 시간만 기다린다. 넘기면 Late(부른 스레드는 응답을 받으면 저절로 끝난다)."""
+    wait = deadline - time.perf_counter()
     if wait < 1:
         raise Late()
-    body: Dict[str, Any] = {"model": LLM_MODEL, "messages": messages, "max_completion_tokens": MAX_OUT}
-    if tools:
-        body["tools"] = tools if isinstance(tools, list) else TOOLS
-    req = urllib.request.Request(LLM_URL.rstrip("/") + "/chat/completions", data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-                                 headers={"Authorization": f"Bearer {llm_key()}", "Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=wait) as r:
-            return json.loads(r.read().decode("utf-8"))
-    except TimeoutError as e:
-        raise Late() from e
-    except urllib.error.URLError as e:
-        if isinstance(e.reason, TimeoutError):
+    box: Dict[str, Any] = {}
+    done = threading.Event()
+
+    def run() -> None:
+        try:
+            box["msg"] = model.invoke(messages)
+        except BaseException as e:  # noqa: BLE001 - 부른 쪽에서 그대로 올린다
+            box["error"] = e
+        finally:
+            done.set()
+
+    ctx = contextvars.copy_context()
+    threading.Thread(target=ctx.run, args=(run,), name="aegis-llm", daemon=True).start()
+    if not done.wait(wait):
+        raise Late()
+    if "error" in box:
+        raise box["error"]
+    return box["msg"]
+
+
+class LangChainChat:
+    """모델 부르기(Chat): 관리 콘솔의 LangChain 모델(bind_tools · invoke)로 이 루프의 OpenAI 모양 대화 · 도구 정의를 보내고
+    응답을 같은 모양({"choices": [{"message": ...}]})으로 돌려준다. 질문 하나에 하나를 만들고 쓴 토큰을 모은다.
+    text 는 응답 메시지에서 글을 꺼내는 함수(그 콘솔이 추론 모델 응답을 다루는 방식, 없으면 message_text)."""
+
+    def __init__(self, llm: Any, model: str = "", text: Optional[Callable[[Any], str]] = None):
+        self.llm = llm
+        self.model = model
+        self.text = text or message_text
+        self.tool_defs: Optional[List[Dict[str, Any]]] = None
+        self.bound: Any = None
+        self.usage = {"input_tokens": 0, "output_tokens": 0}
+
+    def __call__(self, messages: List[Dict[str, Any]], tools: Any, deadline: Optional[float] = None) -> Dict[str, Any]:
+        # deadline(perf_counter 기준)이 있으면 남은 시간만 기다린다. 남은 시간이 없으면 부르지 않는다
+        deadline = time.perf_counter() + 45.0 if deadline is None else deadline
+        if isinstance(tools, list) and tools is not self.tool_defs:
+            self.tool_defs, self.bound = tools, self.llm.bind_tools(tools)
+        lc = _to_langchain(messages)
+        if tools:
+            msg = _invoke(self.bound, lc, deadline)
+        else:
+            try:
+                msg = _invoke(self.llm, lc, deadline)
+            except Late:
+                raise
+            except Exception:
+                # 도구 없이 답하게 하는 회. 앞 회의 도구 호출 · 결과가 든 대화는 도구 정의 없이 받지 않는 제공자가 있다:
+                # 그때만 정의를 싣고 다시 부르고, 나온 도구 호출은 버린다(이 회는 글 답만 쓴다)
+                if self.bound is None or not any(m.get("role") == "tool" for m in messages):
+                    raise
+                msg = _invoke(self.bound, lc, deadline)
+        u = getattr(msg, "usage_metadata", None) or {}
+        for k in self.usage:
+            self.usage[k] += int(u.get(k) or 0)
+        return {"choices": [{"message": _to_openai(msg, bool(tools), self.text)}]}
+
+
+class OpenAIChat:
+    """모델 부르기(Chat): OpenAI 호환 /chat/completions 의 function calling 을 직접 부른다(Aegis 사이트 서버)."""
+
+    def __init__(self, url: str, model: str, key: str):
+        self.url, self.model, self._key = url, model, key
+        self.usage = {"input_tokens": 0, "output_tokens": 0}
+
+    def __call__(self, messages: List[Dict[str, Any]], tools: Any, deadline: Optional[float] = None) -> Dict[str, Any]:
+        # deadline(perf_counter 기준)이 있으면 남은 시간만 기다린다. 남은 시간이 없으면 부르지 않는다
+        wait = 45.0 if deadline is None else deadline - time.perf_counter()
+        if wait < 1:
+            raise Late()
+        body: Dict[str, Any] = {"model": self.model, "messages": messages, "max_completion_tokens": MAX_OUT}
+        if tools:
+            body["tools"] = tools if isinstance(tools, list) else TOOLS
+        req = urllib.request.Request(self.url.rstrip("/") + "/chat/completions", data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                                     headers={"Authorization": f"Bearer {self._key}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=wait) as r:
+                d = json.loads(r.read().decode("utf-8"))
+        except TimeoutError as e:
             raise Late() from e
-        raise
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, TimeoutError):
+                raise Late() from e
+            raise
+        u = d.get("usage") or {}
+        self.usage["input_tokens"] += int(u.get("prompt_tokens") or 0)
+        self.usage["output_tokens"] += int(u.get("completion_tokens") or 0)
+        return d
+
+
+def missing_config() -> List[str]:
+    """비어 있는 모델 설정의 이름(사이트 서버가 뜨기 전에 본다). 키는 여기서 보지 않는다(없으면 available 이 거짓, 대화만 꺼진다)."""
+    return [n for n, v in (("AEGIS_LLM_URL", LLM_URL), ("AEGIS_LLM_MODEL", LLM_MODEL)) if not v]
+
+
+def available() -> bool:
+    return bool(llm_key()) and not missing_config()
+
+
+def default_chat() -> Optional[OpenAIChat]:
+    """환경 변수 모델 설정으로 만든 Chat(사이트 서버 · 주기). 설정이나 키가 없으면 None."""
+    return OpenAIChat(LLM_URL, LLM_MODEL, llm_key()) if available() else None
 
 
 _UNIT = {"천": 1_000, "만": 10_000, "천만": 10_000_000, "억": 100_000_000, "k": 1_000, "m": 1_000_000}
@@ -620,20 +789,11 @@ def _norm_num(x: str) -> str:
     return str(float(x)).rstrip("0").rstrip(".") if "." in x else str(int(x))
 
 
-def missing_config() -> List[str]:
-    """비어 있는 모델 설정의 이름(서버가 뜨기 전에 본다). 키는 여기서 보지 않는다(없으면 available 이 거짓, 대화만 꺼진다)."""
-    return [n for n, v in (("AEGIS_LLM_URL", LLM_URL), ("AEGIS_LLM_MODEL", LLM_MODEL)) if not v]
-
-
-def available() -> bool:
-    return bool(llm_key()) and not missing_config()
-
-
 def _ordered(c: Dict[Any, int]) -> List[Any]:
     return sorted(c, key=lambda k: -c[k])
 
 
-def vocab(idx: A.AegisIndex) -> Dict[str, str]:
+def vocab(idx: A.AegisIndex, name: str = "Aegis") -> Dict[str, str]:
     """프롬프트에 넣는 이름 · 예시: 그래프(search-graph.json)의 종류 · 속성 · 연결 이름에서 뽑는다(손으로 적은 이름 없음).
     그래프에 그 구조가 없으면 그 문장을 비운다. 그래프 판마다 한 번 만든다."""
     got = getattr(idx, "_vocab", None)
@@ -661,7 +821,8 @@ def vocab(idx: A.AegisIndex) -> Dict[str, str]:
         pairs.setdefault((ta, p, tb), set()).add(a)
     count = {k: len(v) for k, v in pairs.items()}
     v: Dict[str, str] = {}
-    v["WHO"] = f"{idx.product} 설치를 지키는 Aegis 의 " if idx.product else "Aegis 의 "
+    v["NAME"] = name
+    v["WHO"] = f"{idx.product} {name}의 " if idx.product else f"{name}의 "
     # 묶음 이름에 가운뎃점이 들어가므로(「사용자 · 조직」) 쉼표로 잇는다
     v["GROUPS"] = ", ".join([*gl.values(), A.GAP_LABEL])
     # 종류 목록: 그래프에 있는 종류의 이름 · 항목 수 · 설명(내보낸 그래프에 설명이 있으면). 질문이 어느 종류를 묻는지는 모델이 이것을 보고 정한다
@@ -719,16 +880,23 @@ def vocab(idx: A.AegisIndex) -> Dict[str, str]:
     return v
 
 
-def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, history: Optional[List[Dict[str, str]]] = None,
+def ask(idx: A.AegisIndex, question: str, *, chat: Optional[Any] = None, model: str = "", name: str = "Aegis", screenless: bool = True,
+        selected: Optional[str] = None, history: Optional[List[Dict[str, str]]] = None,
         local: Optional[str] = None, local_ids: Optional[List[str]] = None, general: bool = False) -> Dict[str, Any]:
     """도구 호출 루프. 실패하면 예외를 그대로 올린다(호출부가 omnifuse 답으로 내려간다).
+    chat 은 모델 부르기(OpenAIChat · LangChainChat 모양, 없으면 default_chat), model 은 답에 적는 모델 이름(없으면 chat.model),
+    name 은 대화창 이름, screenless 는 열 관리 화면이 없는 조치를 제안할 수 있는지.
     시간 상한(BUDGET_S)을 넘기면 더 묻지 않고 그때까지 본 것(도구 목록 · 제안)으로 답한다.
     general 이면 일반 질문 도구를 준다: 모델이 일반 질문이라고 알리고 그래프 도구 없이 답하면 항목 · 목록 없이 글로만 돌려준다(general: True)."""
+    chat = chat or default_chat()
+    if chat is None:
+        raise RuntimeError("모델 설정이 없습니다: " + ", ".join(missing_config() or ["AEGIS_LLM_KEY"]))
+    model = model or str(getattr(chat, "model", "") or "")
     t0 = time.perf_counter()
     deadline = t0 + BUDGET_S
     left = lambda: deadline - time.perf_counter()  # noqa: E731
     late = False
-    s = Session(idx, question)
+    s = Session(idx, question, screenless)
     s.general_ok = general
     # 앞 대화에 아직 처리하지 않은 제안이 있으면 값만 이어 말해도 다시 제안할 수 있다
     open_props = [p for h in (history or [])[-2:] if h.get("role") == "assistant" for p in (h.get("proposals") or []) if isinstance(p, dict) and not p.get("done")]
@@ -796,9 +964,9 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
                 s.touched.append(u)
     # 조치 구분 · 심각도 표기는 그래프(사이트 규칙 모듈)의 표기를 쓴다
     kl, sev = idx.kind_label, " · ".join(idx.severity_order)
-    system = (SYSTEM + (GENERAL_RULE if general else "")).replace("{PRODUCT}", kl["product"]).replace("{OPS}", kl["ops"])
+    system = (SYSTEM + (GENERAL_RULE if general else "")).replace("{PRODUCT}", kl["product"]).replace("{OPS}", kl["ops"]).replace("{NO_SCREEN}", NO_SCREEN).replace("{SCREENLESS}", SCREENLESS_RULE[bool(screenless)])
     # 종류 · 속성 · 연결 이름은 그래프에서(vocab)
-    names = vocab(idx)
+    names = vocab(idx, name)
     for k, x in names.items():
         system = system.replace("{" + k + "}", x)
     tools_text = json.dumps(TOOLS, ensure_ascii=False).replace("{SEV}", sev)
@@ -820,7 +988,7 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
     pushed = False
     for _ in range(MAX_ROUNDS):
         try:
-            d = _chat(messages, tools=tool_defs, deadline=deadline)
+            d = chat(messages, tools=tool_defs, deadline=deadline)
         except Late:
             late = True
             break
@@ -828,6 +996,23 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
         calls = m.get("tool_calls") or []
         if not calls:
             answer = (m.get("content") or "").strip()
+            # 맥락 머리말을 옮겨 적었으면 한 번 되돌린다(규칙은 SYSTEM 에 있고 여기는 어긴 답만 다시 쓰게 한다)
+            slip = next((x for x in INTERNAL_WORDS if x in answer), None)
+            if slip and not pushed:
+                pushed = True
+                messages.append({"role": "assistant", "content": answer})
+                messages.append({"role": "user", "content": f"「{slip}」 같은 내부 말과 그 목록을 답에 옮겨 적었다. "
+                                 + "확정 계산의 문장 · 목록은 화면이 답 맨 앞에 그대로 보여 주니 되풀이하지 말고, 더할 말이 없으면 빈 답으로 끝내라."})
+                answer = ""
+                continue
+            # find_items 가 조건에 맞는 것이 없다며 속성 표기를 돌려줬는데 다시 찾지 않고 답했으면 한 번 되돌린다(도구가 이미 그렇게 하라고 했다)
+            if s.zero_unchecked and not pushed:
+                pushed = True
+                messages.append({"role": "assistant", "content": answer})
+                messages.append({"role": "user", "content": "find_items 가 조건에 맞는 항목이 없다며 속성 이름 · 값 표기(attrs)를 돌려줬는데 다시 찾지 않고 답했다. "
+                                 + "그 표기 그대로 조건을 고쳐 한 번 더 찾고, 그래도 없을 때만 0개라고 답하라."})
+                answer = ""
+                continue
             # 도구 결과 없이 글을 썼으면 한 번 되돌린다(앞 제안에 값만 이어 준 말은 빼고): 맥락만 보고 「모른다」 · 대상 없는 「없습니다」 · 이름 없는 답을 하지 않게.
             # 확정 계산이 있으면 빈 답이 맞는 답이므로 글을 쓴 때만 되돌린다. 종류를 물었으면 조건 검색으로, 아니면 질문의 말로 그래프를 찾아 보고 답하게 한다
             if not s.used and (not local or answer) and not pushed and not value_reply:
@@ -852,7 +1037,7 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
     # 확정 계산이 답을 다 했으면 빈 답이 맞다. 도구만 부르다 끝난 때만 마무리 답을 받는다
     if not answer and not (done and local):
         try:
-            d = _chat(messages + [{"role": "user", "content": "지금까지 결과로 답하라."}], tools=False, deadline=deadline)
+            d = chat(messages + [{"role": "user", "content": "지금까지 결과로 답하라."}], tools=False, deadline=deadline)
             answer = (d["choices"][0]["message"].get("content") or "").strip()
         except Late:
             # 시간 안에 마무리 답을 못 받았다: 제안 · 목록은 그대로 돌려주고 문장은 비운다(화면이 확정 계산 · 목록으로 보인다)
@@ -860,7 +1045,7 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
     # 일반 질문으로 답했으면(그래프 도구 없이) 글만 돌려준다: 찾은 항목 · 목록 · 강조를 붙이지 않는다
     if s.general and answer and all(u["name"] == "answer_general" for u in s.used):
         return {"answer": answer, "general": True, "found": [], "ids": [], "named": [], "list": [], "proposals": [], "tools": [u["name"] for u in s.used],
-                "model": LLM_MODEL, "late": late, "took": round((time.perf_counter() - t0) * 1000)}
+                "model": model, "late": late, "took": round((time.perf_counter() - t0) * 1000)}
     # 답 목록은 모델이 answer_list 로 고른 목록, 고르지 않았으면 목록 도구(find_items · related · list_gaps)로 마지막에 가져온 목록 그대로다(SYSTEM 에 알린 규칙).
     # 질문 · 답의 낱말로 종류를 짐작해 목록을 바꾸지 않는다. 목록 도구를 부르지 않았으면 답 목록은 비운다(찾은 항목은 ids 로 따로 간다)
     final = s.chosen if s.chosen is not None else s.last_list
@@ -869,7 +1054,7 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
     # 어느 수가 목록의 수인지 같은 언어 판단은 하지 않는다: 답의 수가 모델이 본 글(질문 · 맥락 · 이전 대화 · 도구 결과 · 종류 목록)에 있는지만 본다
     fix: List[str] = []
     if answer:
-        seen_text = " ".join(str(m.get("content") or "") for m in messages if m.get("role") != "system") + " " + vocab(idx).get("TYPES", "") + f" {len(final)}"
+        seen_text = " ".join(str(m.get("content") or "") for m in messages if m.get("role") != "system") + " " + names.get("TYPES", "") + f" {len(final)}"
         stray = sorted({_norm_num(x) for x in _numbers(answer)} - _seen_numbers(seen_text), key=float)
         if stray:
             lst = next((v for v in reversed(s.lists.values()) if v["ids"] == final), None)
@@ -894,7 +1079,7 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
             fix.append("칸 key 를 답에 썼다. 칸 이름으로 쓴다: " + ", ".join(f"{k} → {keys[k]}" for k in used_keys) + ".")
     if fix and left() > POLISH_S:
         try:
-            d = _chat(messages + [{"role": "assistant", "content": answer},
+            d = chat(messages + [{"role": "assistant", "content": answer},
                                   {"role": "user", "content": " ".join(fix) + " 이에 맞춰 같은 답을 다시 써라. 이미 맞는 부분은 그대로 두고, 도구 결과에 없는 수 · 이름은 쓰지 않는다."}], tools=False, deadline=deadline)
             answer = (d["choices"][0]["message"].get("content") or answer).strip()
         except Late:
@@ -909,4 +1094,4 @@ def ask(idx: A.AegisIndex, question: str, *, selected: Optional[str] = None, his
     ids = (named + rest)[:30]
     return {"answer": answer, "found": found, "ids": ids, "named": named, "list": [u for u in final if u in idx.node], "proposals": s.proposals, "tools": [u["name"] for u in s.used],
             **({"sort": {"attr": sort[0], "order": sort[1]}} if sort else {}),
-            "model": LLM_MODEL, "late": late, "took": round((time.perf_counter() - t0) * 1000)}
+            "model": model, "late": late, "took": round((time.perf_counter() - t0) * 1000)}

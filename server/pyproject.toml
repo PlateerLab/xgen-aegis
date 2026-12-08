@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xgen-aegis-server"
-version = "0.1.0"
-description = "Aegis search server: OmniFuse over the governance graph, LLM tool calling that only proposes actions."
+version = "0.2.0"
+description = "Aegis search server and chat engine: OmniFuse over the governance graph, LLM tool calling that only proposes actions, with the host's own model."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
@@ -13,7 +13,7 @@ license-files = ["../LICENSE.md"]
 dependencies = ["xgen-omnifuse>=0.8.4"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "langchain-core>=0.3"]
 
 [tool.setuptools]
 packages = ["xgen_aegis_server"]
