@@ -134,6 +134,8 @@ SOURCES = {
     # 역할 감독(위 역할 → 바로 아래 역할) · 데이터 분류(데이터 접근 제어). 이 기능이 없는 설치는 계약 · 코드가 부르지 않아 「이 설치에 없음」
     "roleSupervision": ("getAllSupervisions", "/api/admin/roles/supervision", ""),
     "dataCategories": ("getDataCategories", "/api/admin/data-categories", ""),
+    # 관리자가 에이전트별로 정하는 통제(가드레일 적용 여부). 이 화면이 없는 설치는 계약 · 코드가 부르지 않아 「이 설치에 없음」
+    "agentPolicies": ("listAgentPolicyAgents", "/api/admin/governance/agentflow-approval/agent-policies/agents", ""),
 }
 # 위 목록 다음에 따로 읽는 원본(쪽 · 건 단위로 읽어 쿼리 · 경로 변수를 그때 붙인다)
 MORE = {
@@ -170,7 +172,7 @@ def src(k, *ids, query=""):
 # 쪽 단위로 끝까지 읽는 목록: 원본 키 → 줄이 든 칸
 PAGED = {"agents": "workflows", "users": "users"}
 # 건 단위(limit · offset)로 끝까지 읽는 목록: 원본 키 → (줄이 든 칸, 한 번에 읽는 수(서버 상한)). 서버가 주는 전체 수(total) 또는 더 있음(has_more)까지
-OFFSET = {"toolPermLogs": ("logs", 200), "dbConnections": ("data", 500), "genyVmAgents": ("items", 200)}
+OFFSET = {"toolPermLogs": ("logs", 200), "dbConnections": ("data", 500), "genyVmAgents": ("items", 200), "agentPolicies": ("items", 200)}
 # 건 단위로 읽는 횟수 상한. 넘으면 읽은 만큼만 두고 「일부만 읽음」으로 남긴다
 OFFSET_PAGES = 50
 data, status, urls, reads = {}, {}, {}, []
@@ -307,6 +309,8 @@ TRIM = {
     # 에이전트별 일하는 곳과 나가는 통신 방식만(이름 · 주인 · 허용 대상 · 비밀값 이름은 버린다), 기본 정책은 방식만
     "genyVmAgents": lambda b: {"items": [{**only(x, "workflow_id", "use"), "network": only(x.get("network") or {}, "mode", "inherited")} for x in b.get("items") or []],
                                "total": b.get("total")},
+    # 에이전트 id 와 가드레일 적용 여부만(에이전트 이름 · 주인 · 예외 수는 버린다)
+    "agentPolicies": lambda b: {"items": [only(x, "workflow_id", "guarder_enabled") for x in b.get("items") or []], "total": b.get("total")},
     # 기본 정책 방식과, 정책 · 기본값이 없는 에이전트가 예전 전역 설정으로 모든 공인 주소에 나가는가(legacy_open)
     "genyVmNetwork": lambda b: {"default": only(b.get("default") or {}, "mode"), "legacy_open": b.get("legacy_open")},
     "tokenSummary": lambda b: only(b, "summary"),

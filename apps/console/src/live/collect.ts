@@ -139,6 +139,8 @@ const SOURCES = (day: (n: number) => string): Record<string, [string | null, str
   // 역할 감독 · 데이터 분류. 이 기능이 없는 설치는 계약이 부르지 않아 「이 설치에 없음」
   roleSupervision: ['getAllSupervisions', '/api/admin/roles/supervision', ''],
   dataCategories: ['getDataCategories', '/api/admin/data-categories', ''],
+  // 관리자가 에이전트별로 정하는 통제(가드레일 적용 여부). 이 화면이 없는 판은 계약 · 코드가 부르지 않아 「이 설치에 없음」
+  agentPolicies: ['listAgentPolicyAgents', '/api/admin/governance/agentflow-approval/agent-policies/agents', ''],
 });
 // 위 목록 다음에 따로 읽는 원본(쪽 · 건 단위로 읽어 쿼리 · 경로 변수를 그때 붙인다)
 const MORE: Record<string, [string | null, string]> = {
@@ -159,7 +161,7 @@ const MORE: Record<string, [string | null, string]> = {
 // 쪽 단위로 끝까지 읽는 목록: 원본 키 → 줄이 든 칸
 const PAGED: Record<string, string> = { agents: 'workflows', users: 'users' };
 // 건 단위(limit · offset)로 끝까지 읽는 목록: 원본 키 → [줄이 든 칸, 한 번에 읽는 수(서버 상한)]. 서버가 주는 전체 수(total) 또는 더 있음(has_more)까지
-const OFFSET: Record<string, [string, number]> = { toolPermLogs: ['logs', 200], dbConnections: ['data', 500], genyVmAgents: ['items', 200] };
+const OFFSET: Record<string, [string, number]> = { toolPermLogs: ['logs', 200], dbConnections: ['data', 500], genyVmAgents: ['items', 200], agentPolicies: ['items', 200] };
 // 건 단위로 읽는 횟수 상한. 넘으면 읽은 만큼만 두고 「일부만 읽음」으로 남긴다
 const OFFSET_PAGES = 50;
 // 읽기만 해도 제품에 기록이 남는 GET: xgen-core 의 DB 관리 감사 · 배치 · 예약 조회는 부를 때마다 db_admin_audit_logs 에 조회 기록을 남긴다
@@ -396,6 +398,8 @@ const TRIM: Record<string, (b: J) => J> = {
     items: each(G(b, 'items')).map((x) => ({ ...only(x, 'workflow_id', 'use'), network: only(G(x, 'network'), 'mode', 'inherited', 'templates', 'added', 'widened') })),
     ...only(b, 'total', 'mode', 'counts'), egress_default: only(G(b, 'egress_default'), 'mode'),
   }),
+  // 에이전트 id 와 가드레일 적용 여부만(에이전트 이름 · 주인 · 예외 수는 버린다)
+  agentPolicies: (b) => ({ items: each(G(b, 'items')).map((x) => only(x, 'workflow_id', 'guarder_enabled')), ...only(b, 'total') }),
   // 관리자 기본 나가는 통신 정책의 방식, 템플릿마다 기본 제공인지(템플릿의 대상 주소는 버린다)
   genyVmNetwork: (b) => ({
     default: only(G(b, 'default'), 'mode'), legacy_open: G(b, 'legacy_open'),

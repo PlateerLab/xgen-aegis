@@ -242,3 +242,60 @@ test('대화 서버로 보내는 보완 항목에도 근거 판 · 일부만 읽
   assert.ok(Object.values(g.types).every((t) => !('aliases' in t)));
   assert.ok(Object.values(g.types).some((t) => t.desc));
 });
+
+// 가드레일이 어느 에이전트에 걸리나: 캔버스 에이전트 둘(a1 노드 값 꺼짐 · a2 켜짐)과 Geny 하나(g1). 가드레일 제공자를 정한 설치
+// over: 사실 set-canvasguard 를 그 가지에서 다시 읽은 결과(관리자가 에이전트별로 정하는 판), policies: 에이전트별 관리 목록
+function guardRaw(over?: NonNullable<AdminRaw['factOverlays']>[string][string], policies?: unknown, partial = false): AdminRaw {
+  const canvas = (on: boolean) => ({ nodes: [{ id: 'n1', fn: 'agents/xgen', name: 'Agent', params: { use_guarder: on } }], edges: [], kept: ['use_guarder'] });
+  const data: Record<string, unknown> = {
+    agents: { workflows: ['a1', 'a2', 'g1'].map((w) => ({ workflow_id: w, workflow_name: `데모 ${w}`, user_id: 1, deployment_stage: 'deployed' })) },
+    users: { users: [{ id: 1, username: 'demo', status: '1', roles: [] }] },
+    definitions: { a1: canvas(false), a2: canvas(true), g1: geny() },
+    config: { persistent_summary: { configs: [{ env_name: 'GUARDER_PROVIDER', current_value: 'demo-guard' }] } },
+  };
+  const status: Record<string, number | string> = { agents: 200, users: 200, definitions: 200, config: 200 };
+  if (policies !== undefined) { data.agentPolicies = policies; status.agentPolicies = 200; }
+  return {
+    readAt: '2026-01-15T10:30:00+09:00', base: '', data, status, branches: { default: { branch: 'develop', from: '시험' } },
+    ...(over ? { factOverlays: { develop: { 'set-canvasguard': over } } } : {}),
+    ...(partial ? { partial: { agentPolicies: { kept: 2, total: 9 } } } : {}),
+  };
+}
+const BY_ADMIN = {
+  title: '에이전트별 가드레일 적용',
+  props: { perAgent: 'agentPolicies', onGeny: true, exists: true, value: 'agent_policy', menu: '통제 정책 관리 > 에이전트별 관리', nodes: ['agents/xgen', 'agents/xgen_react', 'agents/geny'] },
+};
+const guardOf = (c: CaseData) => Object.fromEntries(['a1', 'a2', 'g1'].map((w) => [w, c.objects.find((o) => o.id === `wf-${w}`)?.props.guarder]));
+
+test('가드레일: 노드마다 정하는 판은 캔버스 에이전트 노드의 「안전 필터 적용」 값이고, 에이전트별 관리 목록이 있어도 쓰지 않는다', () => {
+  const c = fromAdminApis(guardRaw(undefined, { items: [{ workflow_id: 'a2', guarder_enabled: false }], total: 1 }), ADAPT);
+  assert.deepEqual(guardOf(c), { a1: false, a2: true, g1: undefined });
+  assert.equal(c.objects.find((o) => o.id === 'cp-guard')?.props.onGeny, false);
+  const { findings } = judge(new World(c.objects, c.links));
+  const f = findings.find((x) => x.rule === 'guarder-canvas');
+  assert.deepEqual(f?.affected, ['wf-a1']);
+  assert.equal(f?.title, '가드레일을 거치지 않는 캔버스 에이전트');
+  assert.equal(f?.where, '캔버스 에이전트 노드');
+  assert.ok(findings.some((x) => x.rule === 'guarder-geny'), 'Geny 실행에는 가드레일이 걸리지 않는다');
+});
+
+test('가드레일: 관리자가 에이전트별로 정하는 판은 그 목록 값이고(목록에 없으면 기본 적용), Geny 실행에도 걸린다', () => {
+  const c = fromAdminApis(guardRaw(BY_ADMIN, { items: [{ workflow_id: 'a1', guarder_enabled: true }, { workflow_id: 'g1', guarder_enabled: false }], total: 2 }), ADAPT);
+  // a1 은 노드 값이 꺼져 있어도 관리자 값(적용), a2 는 목록에 없어 기본 적용, g1 은 관리자가 끔
+  assert.deepEqual(guardOf(c), { a1: true, a2: true, g1: false });
+  assert.equal(c.objects.find((o) => o.id === 'cp-guard')?.props.onGeny, true);
+  assert.equal(c.objects.find((o) => o.id === 'set-canvasguard')?.title, '에이전트별 가드레일 적용');
+  const { findings } = judge(new World(c.objects, c.links));
+  const f = findings.find((x) => x.rule === 'guarder-canvas');
+  assert.deepEqual(f?.affected, ['wf-g1']);
+  assert.equal(f?.title, '가드레일을 거치지 않는 에이전트');
+  assert.equal(f?.where, '통제 정책 관리 > 에이전트별 관리');
+  assert.match(f?.detail ?? '', /기본값은 적용/);
+  assert.ok(!findings.some((x) => x.rule === 'guarder-geny'));
+});
+
+test('가드레일: 에이전트별 관리 목록을 읽지 못했으면 모르고, 일부만 읽었으면 목록에 없는 에이전트만 모른다', () => {
+  assert.deepEqual(guardOf(fromAdminApis(guardRaw(BY_ADMIN), ADAPT)), { a1: undefined, a2: undefined, g1: undefined });
+  const part = fromAdminApis(guardRaw(BY_ADMIN, { items: [{ workflow_id: 'g1', guarder_enabled: false }], total: 9 }, true), ADAPT);
+  assert.deepEqual(guardOf(part), { a1: undefined, a2: undefined, g1: false });
+});

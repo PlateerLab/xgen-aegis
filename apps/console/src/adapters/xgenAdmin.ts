@@ -32,8 +32,8 @@ export interface AdminRaw {
   /** 원본 키별 응답 코드(200 · 404 · 'quiet' 읽지 않기로 한 경로 …) */
   status?: Record<string, number | string>;
   /** 가지별 사실 덮어쓰기(설치 폴더의 fact-overlays.json): 사실을 읽은 가지와 코드가 다른 가지에서 다시 읽은 결과.
-   *  가지 → 사실 id → { evidence: 그 가지의 근거 줄, props: 고친 값, absent: 그 가지에 없음 } */
-  factOverlays?: Record<string, Record<string, { evidence?: string; props?: Obj['props']; absent?: boolean }>>;
+   *  가지 → 사실 id → { evidence: 그 가지의 근거 줄, props: 고친 값, title: 그 가지의 이름, absent: 그 가지에 없음 } */
+  factOverlays?: Record<string, Record<string, { evidence?: string; props?: Obj['props']; title?: string; absent?: boolean }>>;
   /** 설치가 돌리는 제품 가지(tools/branches.py): 저장소 → 가지 · 어디서 알았나, 정하지 못한 저장소의 기본값 */
   branches?: { repos?: Record<string, { branch: string; from: string }>; default?: { branch: string; from: string } | null };
   /** 서버가 잠시 답하지 못해 앞 판 값을 이어 쓴 원본 → 그 값을 읽은 시각(tools/sync-xgen.py) */
@@ -226,6 +226,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
     if (!ov) continue;
     if (ov.absent) { objects.splice(i, 1); has.delete(x.id); continue; }
     if (ov.props) Object.assign(x.props, ov.props);
+    if (ov.title) x.title = ov.title;
     if (ov.evidence) { x.props.evidence = ov.evidence; reread.add(x.id); }
   }
   /** 근거 글이 있는 사실이 이 설치에서 확인됐나(근거 글이 없으면 표와 같이 가지 일치) */
@@ -417,7 +418,13 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const fwOn = truthy(cfg.IS_AVAILABLE_FORBIDDEN_WORDS);
   o('cp-forbid', 'ControlPolicy', `금칙어(규칙 ${(d.forbiddenWords ?? []).filter((x: J) => x.is_active).length}개)`, { policyType: 'forbidden', enabled: fwOn, points: fwOn && truthy(cfg.FORBIDDEN_WORDS_BLOCK_CHAT_INPUT) ? ['chat_input'] : [], failOpen: false, onGeny: true, exists: true, ...cfgUnread });
   const gp = String(cfg.GUARDER_PROVIDER ?? 'none');
-  o('cp-guard', 'ControlPolicy', '가드레일', { policyType: 'guarder', enabled: gp !== 'none' && gp !== '', points: [], failOpen: truthy(cfg.GUARDER_FAIL_OPEN), onGeny: false, exists: true, ...cfgUnread });
+  // 가드레일이 어느 에이전트에 걸리나는 사실 set-canvasguard 가 정한다(그 노드 종류 nodes, 에이전트별 값을 어디서 읽나 perAgent, Geny 실행에도 걸리나 onGeny)
+  const guardFact = objects.find((x) => x.id === 'set-canvasguard' && !x.props.unverified);
+  o('cp-guard', 'ControlPolicy', '가드레일', { policyType: 'guarder', enabled: gp !== 'none' && gp !== '', points: [], failOpen: truthy(cfg.GUARDER_FAIL_OPEN), onGeny: guardFact?.props.onGeny === true, exists: true, ...cfgUnread });
+  // 관리자가 에이전트별로 정하는 판(perAgent agentPolicies): 목록에 없는 에이전트는 기본 적용이다. 목록을 일부만 읽었으면 목록에 없는 에이전트는 모른다
+  const policyGuard: Record<string, boolean> | null = guardFact?.props.perAgent === 'agentPolicies' && read('agentPolicies')
+    ? Object.fromEntries(rowsOf(d.agentPolicies, 'items').filter((x: J) => x?.workflow_id).map((x: J) => [String(x.workflow_id), x.guarder_enabled !== false])) : null;
+  const policyGuardFull = !raw.partial?.agentPolicies;
   l('configures', sid('GUARDER_PROVIDER'), 'cp-guard'); l('configures', 'set-tpdefault', 'set-toolperm');
   l('configures', sid('SHARE_POLICY'), aid('agent.share')); l('configures', 'set-exempt', aid('agent.deploy')); l('configures', 'set-apfail', aid('agent.deploy'));
   objects.filter((x) => x.type === 'ToolBundle').forEach((b) => l('configures', 'set-toolperm', b.id));
@@ -533,14 +540,18 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
       l('runsIn', id, 'sbx');
       if (truthy(gp.enable_memory)) { l('callsTool', id, 'gt-memory'); l('configures', 'set-memscope', id); }
     }
-    // 캔버스 에이전트 노드의 「안전 필터 적용」: 노드마다 켜야 가드레일 판정을 거친다(기본 꺼짐). 그 노드 종류는 사실 set-canvasguard 의 nodes.
-    // 노드 값은 그 사실이 이 설치에서 확인된 경우만 쓴다(노드 값을 쓰지 않는 판이 있다). 저장된 정의에 칸이 없는 노드는 기본값(꺼짐, agent_xgen.py:1625)으로 실행되고,
-    // 그 칸을 남기지 않은 수집본(정의의 kept 에 없음)은 모른다
-    const guardFact = objects.find((x) => x.id === 'set-canvasguard');
-    const guardNodes = guardFact ? nodes.filter((n) => ((guardFact.props.nodes ?? []) as string[]).includes(String(n.fn ?? ''))) : [];
-    if (guardNodes.length && guardFact) {
-      l('configures', guardFact.id, id);
-      if (!guardFact.props.unverified && ((defs[wid].kept ?? []) as string[]).includes('use_guarder')) objects.find((x) => x.id === id)!.props.guarder = guardNodes.every((n) => truthy(n.params?.use_guarder));
+    // 에이전트가 가드레일 판정을 거치나: 사실 set-canvasguard 의 노드 종류(nodes)가 든 에이전트만 본다. 값은 그 사실이 이 설치에서 확인된 경우만 쓴다.
+    // 노드마다 정하는 판(기본): 노드의 「안전 필터 적용」을 켜야 거친다. 저장된 정의에 칸이 없는 노드는 기본값(꺼짐, agent_xgen.py:1625)으로 실행되고,
+    // 그 칸을 남기지 않은 수집본(정의의 kept 에 없음)은 모른다. 관리자가 에이전트별로 정하는 판(perAgent agentPolicies)은 위 목록의 값
+    const guardSet = objects.find((x) => x.id === 'set-canvasguard');
+    const guardNodes = guardSet ? nodes.filter((n) => ((guardSet.props.nodes ?? []) as string[]).includes(String(n.fn ?? ''))) : [];
+    if (guardNodes.length && guardSet) {
+      l('configures', guardSet.id, id);
+      const me = objects.find((x) => x.id === id)!;
+      if (guardFact?.props.perAgent === 'agentPolicies') {
+        const v = policyGuard?.[wid] ?? (policyGuard && policyGuardFull ? true : undefined);
+        if (v !== undefined) me.props.guarder = v;
+      } else if (guardFact && ((defs[wid].kept ?? []) as string[]).includes('use_guarder')) me.props.guarder = guardNodes.every((n) => truthy(n.params?.use_guarder));
     }
     // 연결된 도구 노드 → 묶음 · 자원
     nodes.forEach((n) => {

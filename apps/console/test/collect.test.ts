@@ -336,3 +336,27 @@ test('시스템 프롬프트: 에이전트 노드의 default_prompt(옛 캔버�
   assert.equal(systemPrompt(body([agent([{ id: 'system_prompt', value: '라' }, { id: 'default_prompt', value: '마' }])])), '마');
   assert.equal(systemPrompt(body([agent([{ id: 'system_prompt', value: '바' }, { id: 'system_prompt', value: '사' }])])), '사');
 });
+
+test('에이전트별 통제: 그 화면이 있는 판만 끝까지 읽고 에이전트 id 와 가드레일 적용 여부만 남기며, 화면이 없는 판은 부르지 않는다', async () => {
+  const P = '/api/admin/governance/agentflow-approval/agent-policies/agents';
+  const rows = Array.from({ length: 230 }, (_, i) => ({ workflow_id: `w${i}`, workflow_name: `데모 이름 ${i}`, user_id: 7, pii_excluded_count: 1, forbidden_excluded_count: 0, guarder_enabled: i !== 3 }));
+  const route = (q: URLSearchParams) => { const o = Number(q.get('offset')), n = Number(q.get('limit')); return ok({ items: rows.slice(o, o + n), total: rows.length }); };
+  const policyScreen: ScreensDoc = { screens: [{ id: 'gov-policy', title: '통제 정책 관리', scope: 'admin', menu: ['거버넌스', '통제 정책 관리'], apis: [
+    { method: 'GET', path: P, operation: 'listAgentPolicyAgents', role: 'table', entry: false },
+  ] }] };
+  const a = fake({ [P]: route });
+  const raw = await collect({ get: a.get, now: NOW, screens: policyScreen });
+  assert.equal(raw.status?.agentPolicies, 200);
+  assert.equal(raw.data.agentPolicies.items.length, 230);
+  assert.ok(a.calls.some((u) => u.startsWith(P) && u.includes('offset=200')), '서버 상한(200)을 넘는 목록은 넘겨 읽는다');
+  assert.deepEqual(raw.data.agentPolicies.items[3], { workflow_id: 'w3', guarder_enabled: false });
+  assert.ok(!JSON.stringify(raw.data.agentPolicies).includes('데모 이름'), '에이전트 이름은 버린다');
+  assert.ok(!raw.partial?.agentPolicies);
+  // 그 화면이 없는 판(계약을 빠짐없이 읽었는데 그 요소가 없다)은 부르지 않는다
+  const noticeScreen: ScreensDoc = { screens: [{ id: 'notices', title: '공지', scope: 'admin', menu: ['운영', '공지'], apis: [{ method: 'GET', path: '/api/admin/notice/list', operation: 'listDemoNotices', role: 'table' }] }] };
+  const b = fake({ [P]: route });
+  const none = await collect({ get: b.get, now: NOW, screens: noticeScreen });
+  assert.ok(!pathsOf(b.calls).includes(P));
+  assert.equal(none.status?.agentPolicies, 'absent');
+  assert.ok(!none.failed.includes('agentPolicies'));
+});

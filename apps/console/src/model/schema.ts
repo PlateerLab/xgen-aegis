@@ -125,7 +125,7 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'promptScopeWhy', label: '범위 판정 근거', type: 'string', observed: true, readonly: true, source: '판정 모델', desc: '판정 모델이 쓴 근거 한 문장. 판정하지 못한 경우 그 까닭' },
       { key: 'promptScopeBy', label: '범위 판정 모델', type: 'string', observed: true, readonly: true, source: '판정 모델' },
       { key: 'promptScopeAt', label: '범위 판정일', type: 'date', observed: true, readonly: true, source: '판정 모델' },
-      { key: 'guarder', label: '안전 필터 적용', type: 'bool', source: '캔버스 에이전트 노드 use_guarder', desc: '캔버스 에이전트 노드 값입니다. 켠 경우에만 입력이 가드레일 판정을 거칩니다(기본값 꺼짐). 값이 없는 경우 확인하지 못함' },
+      { key: 'guarder', label: '안전 필터 적용', type: 'bool', source: '캔버스 에이전트 노드 use_guarder · 에이전트별 관리(agent-policies/agents guarder_enabled)', desc: '입력이 가드레일 판정을 거치는가입니다. 노드마다 정하는 판은 노드 값(기본값 꺼짐), 관리자가 에이전트별로 정하는 판은 그 값(기본값 적용)입니다(설정 set-canvasguard 의 에이전트별 값). 값이 없는 경우 확인하지 못함' },
     ],
   },
   {
@@ -428,6 +428,8 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'closedWhen', label: '통제 조건', type: 'enum', readonly: true, options: { set: '값이 있으면 적용', nonzero: '0 이 아니면 적용' } },
       { key: 'severity', label: '없을 때 심각도', type: 'enum', readonly: true, options: { high: '높음', mid: '보통', low: '낮음' } },
       { key: 'nodes', label: '적용 노드', type: 'list', readonly: true, desc: '이 설정이 값을 읽는 워크플로 노드 종류(제품 코드 사실)' },
+      { key: 'perAgent', label: '에이전트별 값', type: 'enum', readonly: true, options: { node: '노드 값', agentPolicies: '관리자의 에이전트별 관리' }, desc: '에이전트마다 이 설정의 값을 어디에서 정하는가(제품 코드 사실). 값이 없는 경우 노드 값' },
+      { key: 'onGeny', label: 'Geny 실행에 적용', type: 'bool', readonly: true, desc: '이 설정이 Agent Geny 실행에도 걸리는가(제품 코드 사실)' },
     ],
   },
   {

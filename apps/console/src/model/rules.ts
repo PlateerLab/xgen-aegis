@@ -911,22 +911,27 @@ export const RULES: Rule[] = [
     },
   },
   {
-    id: 'guarder-canvas', title: '캔버스 에이전트의 가드레일', category: 'content',
-    when: '통제 정책(가드레일).사용 = 예 이고 노드의 안전 필터 적용 = 아니요 인 캔버스 에이전트가 있는 경우',
-    // 캔버스 에이전트 노드는 노드 값을 켠 경우에만 가드레일을 부른다(사실 set-canvasguard). 가드레일이 꺼져 있으면 규칙 guarder 가 본다
+    id: 'guarder-canvas', title: '에이전트별 가드레일', category: 'content',
+    when: '통제 정책(가드레일).사용 = 예 이고 안전 필터 적용 = 아니요 인 에이전트가 있는 경우',
+    // 에이전트별 값은 사실 set-canvasguard 가 정한 곳(노드의 「안전 필터 적용」 또는 관리자의 에이전트별 관리)에서 읽는다. 가드레일이 꺼져 있으면 규칙 guarder 가 본다
     run: (w) => {
       const g = policy(w, 'guarder');
-      const off = agents(w).filter((a) => a.props.engine === 'canvas' && a.props.guarder === false);
+      const off = agents(w).filter((a) => a.props.guarder === false);
       if (!g || !g.props.enabled || !off.length) return [];
       const s = w.known('Setting', (x) => x.props.key === 'CANVAS_AGENT_GUARDER')[0];
       const hit = s ? off.filter((a) => w.in(a.id, 'configures').some((x) => x.id === s.id)) : [];
       if (!s || !hit.length) return [];
+      const who = hit.every((a) => a.props.engine === 'canvas') ? '캔버스 에이전트' : '에이전트';
+      const byAdmin = s.props.perAgent === 'agentPolicies';
+      const menu = String(s.props.menu ?? '에이전트별 관리');
       return [{
-        id: 'guarder-canvas', rule: 'guarder-canvas', title: '가드레일을 거치지 않는 캔버스 에이전트', severity: 'mid', kind: 'setting', category: 'content',
+        id: 'guarder-canvas', rule: 'guarder-canvas', title: `가드레일을 거치지 않는 ${who}`, severity: 'mid', kind: 'setting', category: 'content',
         affected: ids(hit), anchor: s.id,
-        detail: `캔버스 에이전트 ${hit.length}개는 노드의 「안전 필터 적용」이 꺼져 있어 입력이 가드레일 판정을 거치지 않습니다. 이 값은 노드마다 정하고 기본값은 꺼짐입니다.`,
-        fix: '캔버스 에이전트 노드의 「안전 필터 적용」을 켭니다.',
-        where: '캔버스 에이전트 노드',
+        detail: byAdmin
+          ? `${who} ${hit.length}개는 「${menu}」에서 가드레일 적용이 꺼져 있어 입력이 가드레일 판정을 거치지 않습니다. 이 값은 관리자가 에이전트마다 정하고 기본값은 적용입니다.`
+          : `${who} ${hit.length}개는 노드의 「안전 필터 적용」이 꺼져 있어 입력이 가드레일 판정을 거치지 않습니다. 이 값은 노드마다 정하고 기본값은 꺼짐입니다.`,
+        fix: byAdmin ? `「${menu}」에서 그 에이전트의 가드레일을 적용합니다.` : '캔버스 에이전트 노드의 「안전 필터 적용」을 켭니다.',
+        where: byAdmin ? menu : '캔버스 에이전트 노드',
       }];
     },
   },
