@@ -718,6 +718,41 @@ engine('일하는 곳을 못 읽은 에이전트는 없는 값으로 보지 않�
   const closed = hits(shut).length === 0 && !shut.unjudged.some((u) => rules.includes(u.rule));
   return [unread && kept && held && closed, `못 읽음 ${unread ? 'partial 로 판정 불가' : `잘못(${un.map((u) => `${u.rule}:${(u.missing ?? []).join('|')}`).join(', ')})`} · 전체 허용 ${kept ? '샌드박스 보완 항목 유지 + 전체 허용 보완 항목' : `잘못(${open.join(', ')})`} · 정책 못 읽음 ${held ? 'partial 로 판정 불가' : '잘못'} · 부분 허용 ${closed ? '해소' : `잘못(${hits(shut).join(', ')})`}`];
 });
+engine('조회 · 답변 범위 제한은 판정 모델의 값으로: 제한 없음만 보완 항목이고, 판정하지 못한 에이전트는 그 에이전트만 모름', () => {
+  const o = m.buildOntology(G, null);
+  const dep = o.world.ofType('Agent').filter((a) => a.props.stage === 'deployed');
+  const set = (fn) => R.judge(propsOf(o.world, Object.fromEntries(dep.map((a, i) => [a.id, fn(i)]))));
+  const find = (j) => j.findings.find((f) => f.rule === 'prompt-scope');
+  const held = (j) => j.unjudged.find((u) => u.rule === 'prompt-scope');
+  const by = { promptScopeBy: 'judge-model', promptScopeAt: '2026-01-15' };
+  // 판정이 없는 설치(판정 단계를 돌리지 않음)는 통과로 보지 않고 판정 불가
+  const none = set(() => ({ promptScope: undefined }));
+  const unread = !find(none) && (held(none)?.missing ?? []).includes('partial:에이전트별 시스템 프롬프트 판정');
+  const all = set(() => ({ promptScope: 'limited', ...by }));
+  const closed = !find(all) && !held(all);
+  // 첫 에이전트만 제한 없음, 둘째는 판정 불가: 제한 없음만 걸고 설명에 판정 모델 · 판정일과 뺀 수를 적는다
+  const f = find(set((i) => ({ promptScope: i === 0 ? 'open' : i === 1 ? 'unclear' : 'limited', ...by })));
+  const hit = !!f && f.affected.length === 1 && f.affected[0] === dep[0].id && f.detail.includes('판정 모델 judge-model · 판정일 2026-01-15') && f.detail.includes('1개는 빼고');
+  // 수집한 판정 파일(prompt-judge.json)에서 값 · 근거 · 판정 모델 · 판정일을 옮기고, 판정하지 못한 에이전트는 판정 불가와 그 까닭
+  const def = () => ({ content: { nodes: [{ id: 'n1', data: { id: 'agents/geny', nodeName: 'Geny', parameters: [] } }], edges: [] } });
+  const raw = {
+    readAt: '2026-01-15T10:30:00+09:00', base: '',
+    data: {
+      agents: { workflows: [{ workflow_id: 'a1', workflow_name: '데모 일', user_id: 1, deployment_stage: 'deployed' }, { workflow_id: 'a2', workflow_name: '데모 둘', user_id: 1, deployment_stage: 'deployed' }] },
+      users: { users: [{ id: 1, username: 'demo', status: '1', roles: [] }] },
+      definitions: { a1: def(), a2: def() },
+    },
+    status: { agents: 200, users: 200, definitions: 200 },
+    promptJudge: { agents: { a1: { verdict: 'open', reason: '홍길동 담당 업무만 정했습니다.', model: 'judge-model', at: '2026-01-15T10:00:00+09:00' }, a2: { unread: '에이전트 정의를 읽지 못했습니다.' } } },
+  };
+  const c = A.fromAdminApis(raw, { mask: true, agentName: (s) => s.replace('홍길동', '이순신') });
+  const a1 = c.objects.find((x) => x.id === 'wf-a1')?.props ?? {};
+  const a2 = c.objects.find((x) => x.id === 'wf-a2')?.props ?? {};
+  const moved = a1.promptScope === 'open' && a1.promptScopeWhy === '이순신 담당 업무만 정했습니다.' && a1.promptScopeBy === 'judge-model' && a1.promptScopeAt === '2026-01-15'
+    && a2.promptScope === 'unclear' && a2.promptScopeWhy === '에이전트 정의를 읽지 못했습니다.' && a2.promptScopeBy === undefined;
+  return [dep.length >= 2 && unread && closed && hit && moved,
+    `판정 없음 ${unread ? '판정 불가' : '잘못'} · 모두 제한함 ${closed ? '해소' : '잘못'} · 제한 없음 하나 ${hit ? '그 에이전트만 · 판정 모델 · 판정일 · 뺀 수' : `잘못(${f?.affected.join(',')} ${f?.detail})`} · 판정 파일 ${moved ? '옮김(근거는 이름 바꾸기 거침)' : `잘못(${JSON.stringify([a1, a2])})`}`];
+});
 engine('한도 0 인 정책의 설명은 그 판의 제품 동작(사용량 한도 자원의 사실)을 따름', () => {
   const o = m.buildOntology(G, null);
   const p = o.world.objects.find((x) => x.type === 'TokenQuotaPolicy' && x.props.active === true);

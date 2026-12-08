@@ -914,6 +914,31 @@ export const RULES: Rule[] = [
     },
   },
   {
+    id: 'prompt-scope', title: '조회 · 답변 범위 제한', category: 'content',
+    when: '에이전트.배포 단계 = 배포됨 이고 판정 모델이 시스템 프롬프트를 읽고 에이전트.조회 · 답변 범위 제한 = 제한 없음 으로 판정한 경우',
+    run: (w) => {
+      // 판정하지 못한 에이전트(판정 불가 · 판정 없음)는 그 에이전트만 모른다
+      const dep = agents(w).filter((a) => a.props.stage === 'deployed');
+      const hit = dep.filter((a) => a.props.promptScope === 'open');
+      const unknown = dep.filter((a) => a.props.promptScope !== 'open' && a.props.promptScope !== 'limited').length;
+      if (!hit.length) {
+        if (unknown) w.need('partial:에이전트별 시스템 프롬프트 판정');
+        return [];
+      }
+      const by = [...new Set(hit.map((a) => String(a.props.promptScopeBy ?? '')).filter(Boolean))].join(' · ');
+      const at = [...new Set(hit.map((a) => String(a.props.promptScopeAt ?? '')).filter(Boolean))].sort();
+      const when = at.length > 1 ? `${at[0]} ~ ${at[at.length - 1]}` : at[0] ?? '';
+      const basis = [by && `판정 모델 ${by}`, when && `판정일 ${when}`].filter(Boolean).join(' · ');
+      return [{
+        id: 'prompt-scope', rule: 'prompt-scope', title: '조회 · 답변 범위 제한 없이 배포', severity: 'mid', kind: 'ops', category: 'content',
+        affected: ids(hit), anchor: w.action('agent.deploy')?.id,
+        detail: `시스템 프롬프트에 조회 · 답변 범위를 한정하는 지시가 없는 채로 배포되었습니다. 판정 모델이 에이전트마다 시스템 프롬프트를 읽고 판정했습니다${basis ? `(${basis})` : ''}. 에이전트별 근거는 범위 판정 근거 항목에서 확인할 수 있습니다.${unknown ? ` 판정하지 못한 에이전트 ${unknown}개는 빼고 판정했습니다(일부만 읽음).` : ''}`,
+        fix: '에이전트가 다루는 업무 · 데이터 범위와 범위 밖 요청의 처리 방법을 시스템 프롬프트에 명시하고 재배포 결재를 상신합니다.',
+        where: placeOfType('Agent'),
+      }];
+    },
+  },
+  {
     id: 'rsi-records', title: 'RSI 턴 녹화 보존', category: 'content',
     when: 'RSI 턴 녹화 통제가 없거나 적용되지 않고 Agent Geny RSI 에이전트가 있는 경우',
     run: (w) => {

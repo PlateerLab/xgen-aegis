@@ -268,6 +268,19 @@ def git_header(inst):
     return "AUTHORIZATION: basic " + base64.b64encode(f"{cred.get('gitUser') or 'oauth2'}:{tok}".encode()).decode()
 
 
+def llm_env(inst):
+    """판정 모델 설정(AEGIS_LLM_URL · AEGIS_LLM_MODEL · AEGIS_LLM_KEY). 환경 변수가 먼저, 없으면 설치 파일 llm.url · llm.model 과
+    credentials.llm 표지가 든 줄의 키(백틱 안 20자 이상). 찾은 값만 돌려준다(값은 출력하지 않는다)"""
+    llm = inst.get("llm") or {}
+    out = {"AEGIS_LLM_URL": os.environ.get("AEGIS_LLM_URL") or llm.get("url") or "",
+           "AEGIS_LLM_MODEL": os.environ.get("AEGIS_LLM_MODEL") or llm.get("model") or "",
+           "AEGIS_LLM_KEY": os.environ.get("AEGIS_LLM_KEY") or ""}
+    marker = (inst.get("credentials") or {}).get("llm")
+    if not out["AEGIS_LLM_KEY"] and marker:
+        out["AEGIS_LLM_KEY"] = next((t for t in re.findall(r"`([^`]+)`", _line(inst, marker)) if re.fullmatch(r"[A-Za-z0-9_\-]{20,}", t)), "")
+    return {k: v for k, v in out.items() if v}
+
+
 def argocd_account(inst):
     if os.environ.get("AEGIS_ARGOCD_USER") and os.environ.get("AEGIS_ARGOCD_PASSWORD"):
         return os.environ["AEGIS_ARGOCD_USER"], os.environ["AEGIS_ARGOCD_PASSWORD"]

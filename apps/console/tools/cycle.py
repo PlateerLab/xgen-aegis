@@ -318,6 +318,10 @@ def main():
     e = timed("오류 출처", run, [sys.executable, str(TOOLS / "scan-errors.py"), str(RAW)], 600)
     if e.returncode != 0:
         log(f"오류 출처 실패 · 앞 판 유지 {e.stderr.strip()[-160:]}")
+    # 배포된 에이전트의 시스템 프롬프트를 판정 모델이 읽고 조회 · 답변 범위 제한을 판정한다(프롬프트가 바뀐 에이전트만 다시 묻는다)
+    j = timed("프롬프트 판정", run, [sys.executable, str(TOOLS / "judge-prompts.py"), str(RAW), "--budget=240"], 300)
+    if j.returncode != 0:
+        log(f"프롬프트 판정 실패 · 앞 판 유지 {(j.stderr or j.stdout).strip()[-160:]}")
     r = timed("옮기기", run, [NODE, str(TOOLS / "build-live.mjs"), str(RAW / "raw.json")], 900, cwd=str(CONSOLE))
     out = r.stdout.strip().splitlines()
     if r.returncode not in (0, 3):
