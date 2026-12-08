@@ -76,7 +76,7 @@ const HubCard = memo(({ data: v }: NodeProps<HubFlowNode>) => {
         {v.stats?.length ? <div className="hub-stats">{v.stats.map((s, i) => <span key={i}>{s}</span>)}</div> : null}
         {v.lines?.length ? <ul className="hub-lines">{v.lines.map((l, i) => <li key={i}>{l}</li>)}</ul> : null}
       </div>
-      {v.onRecenter ? <button className="hub-center-btn" title="이 항목을 중심으로 이동" onClick={(e) => { e.stopPropagation(); v.onRecenter!(); }}>중심 이동</button> : null}
+      {v.onRecenter ? <button data-ui-id="ao-hub-center" className="hub-center-btn" title="이 항목을 중심으로 이동" onClick={(e) => { e.stopPropagation(); v.onRecenter!(); }}>중심 이동</button> : null}
       <Center />
     </div>
   );
@@ -274,9 +274,9 @@ function Inner({ ont, root, focus, onFocus, selected, onSelect, onRoot }: Props)
       )}
       {hub.pages > 1 && (
         <div className="hub-pager">
-          <button disabled={hub.page === 0} onClick={() => setPage(hub.page - 1)} aria-label="앞 12개">‹</button>
+          <button data-ui-id="ao-hub-prev" disabled={hub.page === 0} onClick={() => setPage(hub.page - 1)} aria-label="앞 12개">‹</button>
           <span>Geny {hub.page * 12 + 1}~{Math.min(hub.agents.length, hub.page * 12 + 12)} / {hub.agents.length}</span>
-          <button disabled={hub.page + 1 >= hub.pages} onClick={() => setPage(hub.page + 1)} aria-label="다음 12개">›</button>
+          <button data-ui-id="ao-hub-next" disabled={hub.page + 1 >= hub.pages} onClick={() => setPage(hub.page + 1)} aria-label="다음 12개">›</button>
         </div>
       )}
       <div className="hub-legend" ref={legendRef}>

@@ -1,11 +1,13 @@
 // 로컬 변경 저장소: 관리 조작과 속성 입력이 만든 변경 묶음을 브라우저에 저장하고, 결재 대기 · 승인 · 반려 · 되돌리기를 처리한다.
 // 실제 환경에는 아무것도 쓰지 않는다. 설정 파일(JSON)로 내보내기 · 가져오기를 한다.
+// 제품에 붙인 화면(host().actions === 'product')은 값을 바꾸지 않고, 조작 · 결재 · 제안이 모두 open 으로 그 일을 하는 제품 관리 화면을 띄운다.
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   decide as decideChange, editProp, fromEdits, isPropEdit, parseFile, runOp, supersede, toFile,
   type ChangeSet, type Decision, type OpDef, type PropEdit, type RunResult, type Values,
 } from './model/manage';
 import type { Val, World } from './model/world';
+import type { ScreenOpen } from './ui/ManageScreen';
 
 export type { PropEdit };
 
@@ -24,6 +26,8 @@ export interface ManageStore {
   /** 방금 한 일 한 줄. delta 가 true 면 App 이 통제 공백 수 변화를 붙인다. */
   notice: Notice | null;
   clearNotice: () => void;
+  /** 제품에 붙인 화면: 항목 · 조작 · 결재 문서를 다루는 제품 관리 화면을 띄운다 */
+  open?: (r: ScreenOpen) => void;
 }
 
 interface Saved { seq: number; changes: ChangeSet[] }
@@ -50,7 +54,7 @@ function runNotice(c: ChangeSet): Notice {
   return { text: c.exempt ? `${c.label} 적용 · 슈퍼유저 결재 면제` : `${c.label} 적용`, delta: true };
 }
 
-export function ManageProvider({ children }: { children: ReactNode }) {
+export function ManageProvider({ open, children }: { open?: (r: ScreenOpen) => void; children: ReactNode }) {
   const [saved, setSaved] = useState<Saved>(read);
   const [notice, setNotice] = useState<Notice | null>(null);
   // 한 번의 입력이 조작을 잇달아 부르는 경우에도 앞 조작의 결과 위에 쌓이게 최신 값을 따로 든다
@@ -101,8 +105,9 @@ export function ManageProvider({ children }: { children: ReactNode }) {
     load: (file) => put({ seq: Math.max(file.seq, latest.current.seq), changes: file.changes }, { text: `설정 파일 적용 · 변경 ${file.changes.length}건`, delta: true }),
     notice,
     clearNotice: () => setNotice(null),
+    open,
     put,
-  }), [saved, notice, put]);
+  }), [saved, notice, put, open]);
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
 }
 

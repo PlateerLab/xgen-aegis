@@ -1914,7 +1914,22 @@ export function judge(w: World): { findings: Finding[]; unjudged: Unjudged[] } {
   return { findings, unjudged };
 }
 
-/** 공백이 일부만 읽은 원본(항목 종류 · 연결 종류)으로 낸 것이면 그 말 */
+/** 보완 항목의 근거 판: 기준 · 대상 항목 가운데 근거 줄 확인 결과(staleRefs)가 있는 제품 코드 사실이 있으면 그 말.
+ *  결과가 모두 unknown(설치의 판을 확인하지 못함)이면 「근거: <가지> 코드 기준, 이 서버 판 미확인」, 바뀌거나 없어진 줄이 있으면 「근거 재확인 필요」 */
+export function basisNoteOf(w: World, f: Finding): string | null {
+  return basisNote([...new Set([f.anchor, ...f.affected])].flatMap((id) => { const o = id ? w.get(id) : undefined; return o && list(o.props.staleRefs).length ? [o] : []; }));
+}
+/** 항목 하나의 근거 판(그 항목이 제품 코드 사실일 때) */
+export const itemBasisNote = (o: Obj): string | null => basisNote(list(o.props.staleRefs).length ? [o] : []);
+function basisNote(facts: Obj[]): string | null {
+  if (!facts.length) return null;
+  const refs = facts.flatMap((o) => list(o.props.staleRefs));
+  if (!refs.every((r) => String(r).endsWith('(unknown)'))) return '근거 재확인 필요';
+  // 사실을 읽은 가지: 근거 판(basis)의 앞 마디(「develop · 저장소@커밋 …」, 다시 읽은 사실은 「<가지> 에서 다시 읽음」)
+  const branch = String(facts[0].props.basis ?? '').split(' · ')[0].replace(/ 에서 다시 읽음$/, '').trim();
+  return `근거: ${branch ? `${branch} ` : ''}코드 기준, 이 서버 판 미확인`;
+}
+/** 보완 항목이 일부만 읽은 원본(항목 종류 · 연결 종류)으로 낸 것이면 그 말 */
 export const partialNoteOf = (f: Finding): string | null => (f.partial?.length ? `일부만 읽음(${f.partial.map(partialLabel).join(', ')})` : null);
 
 export function evaluate(w: World): Finding[] {

@@ -61,14 +61,14 @@ export function LivePanel({ snap, onClose, onSelect }: { snap: LiveSnapshot & { 
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   return (
-    <div className="live-panel" role="dialog" aria-label="실데이터 바뀐 것">
+    <div className="live-panel" data-ui-id="ao-live" role="dialog" aria-label="변경 이력">
       <div className="live-head">
         <div>
           <b>변경 이력</b>
           <div className="muted sm">최근 변경 {t(snap.readAt)} · 최근 동기화 {t(snap.checkedAt ?? snap.readAt)}</div>
           {readNote(snap) && <div className="muted sm" title={failedOf(snap)}>{readNote(snap)}</div>}
         </div>
-        <button className="btn-text" onClick={onClose}>닫기</button>
+        <button data-ui-id="ao-live-close" className="btn-text" onClick={onClose}>닫기</button>
       </div>
       <div className="live-body">
         {snap.changes.map((c, i) => {
@@ -88,9 +88,9 @@ export function LivePanel({ snap, onClose, onSelect }: { snap: LiveSnapshot & { 
                 <ul className="live-list">
                   {changed.slice(0, LIST_LIMIT.changed).map((x, j) => {
                     const o = objOf.get(x.id);
-                    return <li key={'c' + j}><button className="link" onClick={() => onSelect(x.id)}>{x.title}</button> · {x.prop === 'title' ? '이름' : propLabel(o?.type ?? '', x.prop)}: <s>{val(o, x.prop, x.from)}</s> → <b>{val(o, x.prop, x.to)}</b></li>;
+                    return <li key={'c' + j}><button data-ui-id="ao-live-item" className="link" onClick={() => onSelect(x.id)}>{x.title}</button> · {x.prop === 'title' ? '이름' : propLabel(o?.type ?? '', x.prop)}: <s>{val(o, x.prop, x.from)}</s> → <b>{val(o, x.prop, x.to)}</b></li>;
                   })}
-                  {c.added.slice(0, LIST_LIMIT.added).map((x) => <li key={'a' + x.id}>+ {TYPE[x.type] ?? x.type} <button className="link" onClick={() => onSelect(x.id)}>{x.title}</button></li>)}
+                  {c.added.slice(0, LIST_LIMIT.added).map((x) => <li key={'a' + x.id}>+ {TYPE[x.type] ?? x.type} <button data-ui-id="ao-live-item" className="link" onClick={() => onSelect(x.id)}>{x.title}</button></li>)}
                   {c.removed.slice(0, LIST_LIMIT.removed).map((x) => <li key={'r' + x.id}>− {TYPE[x.type] ?? x.type} {x.title}</li>)}
                   {c.opened.slice(0, LIST_LIMIT.gaps).map((x) => <li key={'o' + x} className="bad-text">보완 항목 추가 · {x}</li>)}
                   {c.closed.slice(0, LIST_LIMIT.gaps).map((x) => <li key={'d' + x}>보완 항목 해소 · {x}</li>)}

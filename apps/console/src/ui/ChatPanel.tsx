@@ -1,25 +1,28 @@
 // 관제 대화창: 질문 한 줄로 그래프를 찾아 나간다. 답은 그래프에서 강조되고, 답의 항목을 누르면 그 항목으로 이동한다.
-// 고른 항목은 입력 창 위 카드에 보이고, 카드의 이어 묻기(통제 공백 · 모델 · 서버 등)로 계속 따라간다. 규칙으로 답하며 언어 모델을 쓰지 않는다.
+// 고른 항목은 입력 창 위 카드에 보이고, 카드의 이어 묻기(통제 공백 · 모델 · 서버 등)로 계속 따라간다.
+// 화면 규칙으로 셀 수 있는 질문은 화면이 계산하고, 그 밖은 대화 서버(붙인 곳이 정한 host().chat)가 도구를 불러 답한다.
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { GROUPS, OBJECT_TYPES, OT, fmtValue, type Group } from '../model/schema';
-import { CATEGORY_LABEL, RULES, SEVERITY_LABEL, partialNoteOf, type Category, type Finding } from '../model/rules';
+import { CATEGORY_LABEL, RULES, SEVERITY_LABEL, basisNoteOf, partialNoteOf, type Category, type Finding } from '../model/rules';
 import { ask, examples, searchObjects, type Answer, type AnswerRow } from '../model/search';
 import { itemGaps } from '../model/lineage';
 import type { Ontology } from '../useOntology';
-import { DecideBar, OpButton, opLabel } from './ManageKit';
+import { DecideBar, OpButton, opLabel, opOpen } from './ManageKit';
 import { fieldsOf, initialValues, opById, opGroups, opsFor, optionsFor, ownerOf, presetFor, type OpDef, type RunResult, type Values } from '../model/manage';
 import { useManage } from '../custom';
 import { LIVE } from '../cases/live';
-import { World, applyOps } from '../model/world';
+import { World, applyOps, type Obj } from '../model/world';
 import { planFor, replayPlan, type Plan } from '../model/fixPlan';
 import type { ScreenOpen } from './ManageScreen';
+import { host } from '../host';
 import './chat.css';
 
 export type ChatCommand =
   | { view: 'orbit' | 'flat' | 'explore' | 'schema' }
   | { groups: Group[] | null }
   | { full: boolean }
+  | { screen: 'close' }
   | { reset: true };
 
 /** 바깥(개요의 타일 · 메뉴)에서 대화에 넣는 질문. answer 가 있으면 그 답을 그대로 쓴다. */
@@ -49,50 +52,19 @@ interface Msg {
   found?: string[];
 }
 
-// 검색 · 대화 서버(Aegis 항목 · 연결 · 통제 공백 그래프). 빌드 때 VITE_AEGIS_SEARCH 로 준다. 없으면 그래프 안 엔진만 쓴다
-const SEARCH_API = String(import.meta.env.VITE_AEGIS_SEARCH ?? '').replace(/\/+$/, '');
 interface OmniItem { id: string; title: string; type: string; typeLabel: string; line: string; gap?: { severity: string; fix: string; anchor: string | null; affected: string[] } }
 interface Omni { answer: string; items: OmniItem[]; focus: string[]; relations: string[]; version: string; took: number; enumerated: number; llm: boolean; exact: string[] }
-/** GPT 가 제안한 조치. values 는 말에서 읽은 입력 값(있으면 대화에서 바로 적용한다) */
+/** 대화 모델이 제안한 조치. values 는 말에서 읽은 입력 값(이 화면 안에서는 바로 적용하고, 제품 화면을 열 때는 함께 보인다) */
 type Proposal = { target: string; op: string; label: string; reason: string; values?: Values };
 /** general: 대화 모델이 이 설치의 그래프를 묻지 않는 일반 질문(개념 · 인사 · 쓰는 법)으로 보고 글로만 답했다 */
 interface Gpt { answer: string; general?: boolean; found?: string[]; items: OmniItem[]; list?: OmniItem[]; focus: string[]; named: string[]; proposals: Proposal[]; tools: string[]; model: string; took: number }
-/** 대화 서버가 질문 하나에 쓰는 시간 상한은 45초다(aegis_agent BUDGET_S). 화면은 그보다 넉넉히 기다린다 */
-const ASK_WAIT_MS = 60000;
-/** 서버 오류가 이보다 빨리 돌아왔으면 한 번 다시 묻는다(잠깐 실패. 다시 물어도 기다림 안에 든다) */
-const ASK_RETRY_MS = 15000;
-/** GPT 도구 호출: 질문 · 고른 항목 · 최근 대화 · 화면 규칙 계산을 넘긴다. 서버가 없으면 null, 답을 못 받으면 'failed' */
-async function gptAsk(body: Record<string, unknown>): Promise<Gpt | 'failed' | null> {
-  if (!SEARCH_API) return null;
-  for (let n = 0; n < 2; n++) {
-    const t0 = performance.now();
-    const ctl = new AbortController();
-    const t = window.setTimeout(() => ctl.abort(), ASK_WAIT_MS);
-    try {
-      const r = await fetch(`${SEARCH_API}/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
-      if (r.ok) return (await r.json()) as Gpt;
-      if (r.status < 500 || performance.now() - t0 > ASK_RETRY_MS) return 'failed';
-    } catch {
-      return 'failed';
-    } finally {
-      window.clearTimeout(t);
-    }
-  }
-  return 'failed';
+/** 대화 서버(host().chat) 답. 대화 서버가 없으면 null, 답을 못 받으면 failed 와 그 사유 */
+async function gptAsk(body: Record<string, unknown>): Promise<Gpt | { failed: string } | null> {
+  const r = await host().chat?.ask(body);
+  if (!r) return null;
+  return r.ok ? (r.data as Gpt) : { failed: r.message };
 }
-async function omnifuse(q: string, scope?: string[]): Promise<Omni | null> {
-  if (!SEARCH_API) return null;
-  const ctl = new AbortController();
-  const t = window.setTimeout(() => ctl.abort(), 8000);
-  try {
-    const r = await fetch(`${SEARCH_API}/search`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(scope ? { q, scope } : { q }), signal: ctl.signal });
-    return r.ok ? ((await r.json()) as Omni) : null;
-  } catch {
-    return null;
-  } finally {
-    window.clearTimeout(t);
-  }
-}
+const omnifuse = async (q: string, scope?: string[]) => ((await host().chat?.search(q, scope)) ?? null) as Omni | null;
 
 interface Props {
   ont: Ontology;
@@ -103,11 +75,14 @@ interface Props {
   /** 그래프가 지금 대화의 답을 강조 중인가(빈 곳을 눌러 끄면 false) */
   focused: boolean;
   onCommand: (c: ChatCommand) => void;
-  intent: ChatIntent | null;
-  /** 관리 화면 모달 열기(항목 · 제안 조치 · 화면 이름) */
+  /** 바깥(대시보드의 타일 · 표 줄 · 메뉴)에서 넣은 질문 */
+  intent?: ChatIntent | null;
+  /** 관리 화면 창 열기(항목 · 제안 조치 · 화면 이름) */
   onScreen: (r: ScreenOpen) => void;
-  /** 관리 화면 모달에서 끝난 조작(결과를 대화에 잇는다) */
-  opDone: { id: number; r: RunResult } | null;
+  /** 관리 화면 창이 열려 있는가(「화면 닫아」 의 답) */
+  screenOpen?: boolean;
+  /** 관리 화면 창에서 끝난 조작(결과를 대화에 잇는다. 이 화면 안의 모의 변경일 때만) */
+  opDone?: { id: number; r: RunResult } | null;
   /** 옆에 붙은 대화(대시보드 오른쪽): 그래프가 없어 답은 이 창과 관리 화면 창에 보인다 */
   side?: boolean;
 }
@@ -176,14 +151,17 @@ function readCommand(text: string): { cmd: ChatCommand; reply: string } | null {
   if (/^전체화면(닫기|끄기|나가기)$/.test(t)) return { cmd: { full: false }, reply: '전체 화면을 닫았습니다.' };
   if (/^전체화면(으로)?(보여줘|켜줘)?$/.test(t)) return { cmd: { full: true }, reply: '전체 화면입니다. Esc 로 닫습니다.' };
   if (/^(처음으로|초기화|다시시작|강조해제|전체보기|모두보기)$/.test(t)) return { cmd: { reset: true }, reply: '처음 화면으로 돌렸습니다.' };
+  if (/^(관리)?화면(을)?(닫기|닫아|닫아줘|닫아주세요|꺼|꺼줘|내려|내려줘)$/.test(t)) return { cmd: { screen: 'close' }, reply: '관리 화면 창을 닫았습니다.' };
   // 그룹 이름과 예전 이름(GROUPS former) 어느 쪽으로 말해도 그 그룹
   const g = GROUPS.find((x) => [x.label, ...(x.former ?? [])].some((name) => new RegExp(`^${plain(name).replace(/·/g, '')}(그룹)?만(보여줘|봐)?$`).test(t.replace(/·/g, ''))));
   if (g) return { cmd: { groups: [g.id] }, reply: `${g.label}만 보여 줍니다(${g.desc}). 「전체 보기」로 되돌립니다.` };
   return null;
 }
 
-export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand, intent, onScreen, opDone, side = false }: Props) {
+export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand, intent = null, onScreen, screenOpen = false, opDone = null, side = false }: Props) {
   const { world: w, findings } = ont;
+  // 조작의 길: 이 화면 안의 모의 변경(local) 또는 제품 관리 화면 열기(product)
+  const product = host().actions === 'product';
   const [msgs, setMsgsRaw] = useState<Msg[]>(store);
   const setMsgs = (f: (m: Msg[]) => Msg[]) => setMsgsRaw((m) => { store = f(m); return store; });
   const [active, setActive] = useState<number | null>(null);
@@ -265,6 +243,7 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
     const def = opById(pp.op);
     const o = base.get(pp.target);
     if (!def || !o) return base;
+    if (host().actions === 'product') { openProposal(mid, pp, def, o); return base; }
     const star = def.types.includes('*');
     const actor = ownerOf(base, pp.target);
     const ctx = { w: base, target: star ? null : o, actor };
@@ -292,6 +271,22 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
     setMsgs((m) => [...m, { id: seq++, who: 'bot', text: `「${pp.label}」${josa(pp.label, '을', '를')} 바로 적용하지 못했습니다. ${r.error} 관리 화면 입력 창에서 마저 입력하십시오.` }]);
     onScreen({ focus: pp.target, op: pp.op, preset });
     return base;
+  };
+  /** 제품에 붙인 화면: 제안 조치는 그 일을 하는 제품 관리 화면에서 한다. 그 화면을 대상 · 말에서 읽은 값과 함께 띄우고 대화에 한 줄 남긴다.
+   *  저장은 제품 화면의 버튼으로 한다(결재 대상이면 제품이 결재를 건다). 바뀐 값은 다시 읽은 뒤 그래프에 나온다 */
+  const openProposal = (mid: number, pp: Proposal, def: OpDef, o: Obj) => {
+    const preset: Values = { ...(def.types.includes('*') ? presetFor(def, o) : {}), ...(pp.values ?? {}) };
+    const r = opOpen(w, def, pp.target, ownerOf(w, pp.target), preset);
+    const text = r.open
+      ? `「${pp.label}」${josa(pp.label, '은', '는')} 제품 관리 화면에서 합니다. 띄운 화면에서 값을 확인하고 저장하십시오. 저장한 값은 [새로고침] 후 반영됩니다.`
+      : `「${pp.label}」${josa(pp.label, '은', '는')} 지금 할 수 없습니다: ${r.off}`;
+    setMsgs((ms) => [...ms.map((x) => (x.id === mid ? { ...x, done: [...(x.done ?? []), pkey(pp)] } : x)), { id: seq++, who: 'bot', text }]);
+    if (!r.open) return;
+    const lp = lastPop.current;
+    if (lp && lp.mid === mid) {
+      lp.open = { ...lp.open, ...r.open, proposals: (lp.open.proposals ?? []).filter((x) => x.key !== pkey(pp)) };
+      onScreen(lp.open);
+    } else onScreen(r.open);
   };
   /** 아직 적용 · 취소하지 않은 제안이 있는 가장 최근 답 */
   const openProposals = () => {
@@ -415,6 +410,18 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
     if (!sel) { post(q, { text: '먼저 그래프나 답에서 항목을 선택하십시오. 선택한 항목에서 변경할 수 있는 통제 · 관리 설정을 표시합니다.' }); return; }
     if (!selOps.length) { post(q, { text: `「${sel.title}」에서 바로 바꿀 수 있는 설정은 없습니다. [상세]에서 연결된 결재 대상 행위와 통제를 확인하십시오.` }); return; }
     const one = only ? selOps.find((x) => x.d.id === only) : null;
+    if (host().actions === 'product') {
+      // 말로 고른 조치 하나는 그 일을 하는 제품 관리 화면을 바로 연다(저장 · 결재는 제품 화면이 한다)
+      const r = one ? opOpen(w, one.d, sel.id, ownerOf(w, sel.id)) : null;
+      post(q, {
+        text: one
+          ? (r?.open ? `「${sel.title}」의 「${one.label}」${josa(one.label, '을', '를')} 하는 제품 관리 화면을 엽니다.` : `「${sel.title}」의 「${one.label}」${josa(one.label, '은', '는')} 지금 할 수 없습니다: ${r?.off ?? ''}`)
+          : `「${sel.title}」에서 고를 수 있는 통제 · 관리 설정 ${selOps.length}가지입니다.`,
+        ops: { target: sel.id, ids: one ? [one.d.id] : selOps.map((x) => x.d.id) },
+      });
+      if (r?.open) onScreen(r.open);
+      return;
+    }
     post(q, {
       // 입력할 값이 있는 조치는 입력 창을 열고, 켜기 · 끄기처럼 값이 없는 조치는 바로 실행한다(결재 대상이면 결재 요청)
       text: one
@@ -454,7 +461,8 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       }
       setMsgs((ms) => [...ms, { id: seq++, who: 'me', text: q }]);
       // 여럿이면 차례로: 앞 제안이 바로 적용된 그래프 위에서 다음 제안을 돌린다(조치 계획의 단계는 앞 단계를 전제로 한다)
-      (/^(전부|모두|다)/.test(plain(q)) ? pend.list : pend.list.slice(0, 1)).reduce((cur, pp) => applyProposal(pend.m.id, pp, cur), w);
+      // 제품 관리 화면은 한 번에 하나를 연다: 첫 제안부터
+      (/^(전부|모두|다)/.test(plain(q)) && host().actions === 'local' ? pend.list : pend.list.slice(0, 1)).reduce((cur, pp) => applyProposal(pend.m.id, pp, cur), w);
       return;
     }
     // 열린 제안이 없는데 「적용해 · 응」만 말하면 질문으로 넘기지 않는다(무엇을 바꿀지 모르는 채 다른 화면이 열리지 않게)
@@ -466,7 +474,7 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
     if (c) {
       onCommand(c.cmd);
       if ('reset' in c.cmd) { onSelect(null); onFocus(null); setActive(null); }
-      post(q, { text: c.reply });
+      post(q, { text: 'screen' in c.cmd && !screenOpen ? '열려 있는 관리 화면 창이 없습니다.' : c.reply });
       return;
     }
     // 관리 화면 열기: 「<화면 이름> 열어줘」, 고른 항목이 있으면 「관리 화면」
@@ -537,8 +545,8 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       const rule = a && !a.generic && !namesGap ? a : null;
       // 역할로 보는 중이면 그 범위를 넘겨 서버도 범위 안 항목 · 공백만 찾는다. general: 일반 질문이면 글로만 받는다(아래)
       const reply = await gptAsk({ q: resolved, selected: sel?.id ?? null, history, local: rule?.text ?? null, local_ids: rule ? rule.rows.map((r) => r.id).slice(0, 60) : [], general: true, ...(ont.scope ? { scope: ont.scope.ids } : {}) });
-      const g = reply === 'failed' ? null : reply;
-      const late = reply === 'failed';
+      const g = reply && 'failed' in reply ? null : reply;
+      const failed = reply && 'failed' in reply ? reply.failed : null;
       // 대화 모델이 일반 질문(개념 · 용어의 뜻 · 인사 · 쓰는 법)으로 답했으면 그 글만: 화면 규칙 계산 · 찾은 항목 · 목록 · 강조를 붙이지 않는다
       if (g?.general && g.answer) return { text: g.answer, engine: `대화 모델 ${g.model} · 일반 질문 · ${(g.took / 1000).toFixed(1)}초` };
       // GPT 빈 답은 「화면 규칙 계산이 답을 다 했다」는 뜻이다. 시간 상한에 걸려 글 없이 제안만 온 답도 제안을 보인다(서버는 답 글을 지어 붙이지 않는다)
@@ -591,7 +599,7 @@ ${more}` : rule.text) : g.answer;
         onSelect(first.id);
         return { text: `「${first.title}」(${first.sub})로 이동했습니다.`, engine };
       }
-      return { text: late ? LATE : NOT_READ, examples: samples, engine };
+      return { text: failed !== null ? `${LATE}${failed ? ` (${failed})` : ''}` : NOT_READ, examples: samples, engine };
     })()));
   };
 
@@ -646,12 +654,12 @@ ${more}` : rule.text) : g.answer;
           const rest = Math.max(fs.length, rows.length) - LIST;
           const on = active === m.id && focused;
           return (
-            <div key={m.id} data-mid={m.id} className={`msg bot ${on ? 'active' : ''} ${a && a.nodes.length && !on ? 'reshow' : ''}`} title={a && a.nodes.length && !on ? '누르면 이 답을 그래프에 다시 표시합니다' : undefined} onClick={(e) => { if (a && a.nodes.length && !on && !(e.target as HTMLElement).closest('button')) show(m); }}>
+            <div data-ui-id="ao-chat-answer" key={m.id} data-mid={m.id} className={`msg bot ${on ? 'active' : ''} ${!side && a && a.nodes.length && !on ? 'reshow' : ''}`} title={!side && a && a.nodes.length && !on ? '누르면 이 답을 그래프에 다시 표시합니다' : undefined} onClick={(e) => { if (a && a.nodes.length && !on && !(e.target as HTMLElement).closest('button')) show(m); }}>
               {(m.found?.length ?? 0) > 0 && (
                 <div className="chat-found">
                   <span className="chat-found-head">찾은 항목</span>
                   {m.found!.filter((id) => w.has(id)).map((id, k) => (
-                    <button key={id} type="button" className="chat-found-item" onClick={() => onSelect(id)}>
+                    <button data-ui-id="ao-chat-found" key={id} type="button" className="chat-found-item" onClick={() => onSelect(id)}>
                       <span className="chat-num" aria-label={`근거 ${k + 1}`}>{k + 1}</span>{w.get(id)!.title}<span className="muted"> · {OT[w.get(id)!.type]?.label ?? w.get(id)!.type}</span>
                     </button>
                   ))}
@@ -666,12 +674,12 @@ ${more}` : rule.text) : g.answer;
                     const target = [f.anchor, ...f.affected].find((x): x is string => !!x && w.has(x));
                     return (
                       <li key={f.id}>
-                        <button type="button" className="chat-row" title={f.fix} disabled={!target} onClick={() => target && onSelect(target)}>
+                        <button data-ui-id="ao-chat-gap" type="button" className="chat-row" title={f.fix} disabled={!target} onClick={() => target && onSelect(target)}>
                           <span className={`chat-sev ${f.severity === 'high' ? 'bad-text' : 'muted'}`}>{SEVERITY_LABEL[f.severity]}</span>
                           <span className="chat-name">{f.title}</span>
                         </button>
-                        {/* 일부만 읽은 원본으로 낸 공백 */}
-                        {partialNoteOf(f) ? <div className="muted sm">{partialNoteOf(f)}</div> : null}
+                        {/* 근거 판(코드 사실의 판 확인) · 일부만 읽은 원본으로 낸 보완 항목 */}
+                        {basisNoteOf(w, f) || partialNoteOf(f) ? <div className="muted sm">{[basisNoteOf(w, f), partialNoteOf(f)].filter(Boolean).join(' · ')}</div> : null}
                       </li>
                     );
                   })}
@@ -693,7 +701,7 @@ ${more}` : rule.text) : g.answer;
                         const sub = [sameType ? '' : OT[o.type]?.label ?? o.type, sameFact ? '' : factOf(r)].filter(Boolean).join(' · ');
                         return (
                           <li key={r.id}>
-                            <button type="button" className={`chat-row ${selected === r.id ? 'on' : ''}`} onClick={() => onSelect(r.id)}>
+                            <button data-ui-id="ao-chat-row" type="button" className={`chat-row ${selected === r.id ? 'on' : ''}`} onClick={() => onSelect(r.id)}>
                               <span className="chat-name">{o.title}</span>
                               {sub && <span className="chat-sub">{sub}</span>}
                             </button>
@@ -706,7 +714,7 @@ ${more}` : rule.text) : g.answer;
               })()}
               {rest > 0 && (
                 <div className="chat-foot">
-                  <button type="button" className="btn-text sm" onClick={() => toggle(m.id)}>{all ? '접기' : `${count(rest)}개 더 보기`}</button>
+                  <button data-ui-id="ao-chat-more" type="button" className="btn-text sm" onClick={() => toggle(m.id)}>{all ? '접기' : `${count(rest)}개 더 보기`}</button>
                 </div>
               )}
               {m.extra && m.extra.length > 0 && (
@@ -717,7 +725,7 @@ ${more}` : rule.text) : g.answer;
                       const o = w.get(r.id);
                       return o ? (
                         <li key={r.id}>
-                          <button type="button" className={`chat-row ${selected === r.id ? 'on' : ''}`} onClick={() => onSelect(r.id)}>
+                          <button data-ui-id="ao-chat-row" type="button" className={`chat-row ${selected === r.id ? 'on' : ''}`} onClick={() => onSelect(r.id)}>
                             <span className="chat-name">{o.title}</span>
                             <span className="chat-sub">{OT[o.type]?.label ?? o.type}{r.facts[0] ? ` · ${r.facts[0].text}` : ''}</span>
                           </button>
@@ -743,8 +751,8 @@ ${more}` : rule.text) : g.answer;
                       <div className="chat-proposal-why">{pp.reason}</div>
                       {!gone && (
                         <div className="chat-proposal-acts">
-                          <button type="button" className="btn primary sm chat-apply" onClick={() => applyProposal(m.id, pp)}>적용</button>
-                          {star
+                          <button type="button" data-ui-id={product ? 'ao-chat-proposal-open' : 'ao-chat-proposal-apply'} className="btn primary sm chat-apply" onClick={() => applyProposal(m.id, pp)}>{product ? '관리 화면에서 처리' : '적용'}</button>
+                          {product ? null : star
                             ? <OpButton ont={ont} op={pp.op} target={null} actor={ownerOf(w, pp.target)} preset={def ? { ...presetFor(def, w.get(pp.target)!), ...(pp.values ?? {}) } : undefined} className="chat-op" label="입력 창에서" onDone={afterOp} />
                             : <button type="button" className="chat-op" onClick={() => onScreen({ focus: pp.target, op: pp.op, preset: pp.values })}>화면에서 보기</button>}
                         </div>
@@ -754,7 +762,9 @@ ${more}` : rule.text) : g.answer;
                     );
                   })}
                   {!m.stale && (m.proposals ?? []).some((pp) => w.has(pp.target) && !(m.done ?? []).includes(pkey(pp))) && (
-                    <div className="chat-proposal-hint">[적용]을 누르거나 「적용해」 · 「응」이라고 하면 바로 바뀌고, 「취소」라고 하면 그만둡니다. 다른 값으로 바꾸려면 그 값을 입력하십시오. 이 관제 안의 변경이며 제품에는 보내지 않습니다.</div>
+                    <div className="chat-proposal-hint">{product
+                      ? '[관리 화면에서 처리]를 누르거나 「응」 · 「진행해」라고 하면 그 일을 하는 제품 관리 화면이 열리고, 「취소」라고 하면 그만둡니다. 다른 값으로 바꾸려면 그 값을 입력하십시오.'
+                      : '[적용]을 누르거나 「적용해」 · 「응」이라고 하면 바로 바뀌고, 「취소」라고 하면 그만둡니다. 다른 값으로 바꾸려면 그 값을 입력하십시오. 이 관제 안의 변경이며 제품에는 보내지 않습니다.'}</div>
                   )}
                 </div>
               )}
@@ -764,7 +774,7 @@ ${more}` : rule.text) : g.answer;
                 const fix = fs.find((f) => f.kind !== 'product');
                 const item = !fs.length && m.found?.length ? w.get(m.found[0]) : undefined;
                 if (!fix && !item) return null;
-                return <button type="button" className="chat-cta" onClick={() => run(fix ? `「${fix.title}」 고쳐줘` : `「${item!.title}」 고칠 것 있으면 고쳐줘`)}>조치하기</button>;
+                return <button data-ui-id="ao-chat-cta" type="button" className="chat-cta" onClick={() => run(fix ? `「${fix.title}」 고쳐줘` : `「${item!.title}」 고칠 것 있으면 고쳐줘`)}>조치하기</button>;
               })()}
               {m.decide && m.decide.filter((id) => w.has(id)).map((id) => (
                 <div key={id} className="chat-decide">
@@ -795,7 +805,7 @@ ${more}` : rule.text) : g.answer;
               )}
               {m.examples && (
                 <div className="chat-examples">
-                  {m.examples.map((s) => <button key={s} type="button" className="chat-example" onClick={() => run(s)}>{s}</button>)}
+                  {m.examples.map((s) => <button data-ui-id="ao-chat-example" key={s} type="button" className="chat-example" onClick={() => run(s)}>{s}</button>)}
                 </div>
               )}
             </div>
@@ -806,15 +816,15 @@ ${more}` : rule.text) : g.answer;
           <div className="chat-pick-head">
             <span className="chat-pick-type">{OT[sel.type]?.label ?? sel.type}</span>
             <b className="chat-pick-name" title={sel.title}>{sel.title}</b>
-            <button type="button" className="icon-btn" aria-label="선택 해제" onClick={() => onSelect(null)}>×</button>
+            <button data-ui-id="ao-chat-unselect" type="button" className="icon-btn" aria-label="선택 해제" onClick={() => onSelect(null)}>×</button>
           </div>
           {ont.summaries.get(sel.id)?.sub ? <div className="chat-pick-sub">{ont.summaries.get(sel.id)!.sub}</div> : null}
           <div className="chat-pick-acts">
             {follow.map((f) => (
-              <button key={f.q} type="button" className={`chat-follow ${f.label === '보완 항목' ? 'gap' : f.label === '조치' ? 'act' : ''}`} onClick={() => run(f.q)}>{f.label} {count(f.n)}</button>
+              <button data-ui-id="ao-chat-follow" key={f.q} type="button" className={`chat-follow ${f.label === '보완 항목' ? 'gap' : f.label === '조치' ? 'act' : ''}`} onClick={() => run(f.q)}>{f.label} {count(f.n)}</button>
             ))}
             <span className="chat-pick-right">
-              <button type="button" className="chat-follow chat-detail" onClick={() => onScreen({ focus: sel.id })}>관리 화면</button>
+              <button data-ui-id="ao-chat-detail" type="button" className="chat-follow chat-detail" onClick={() => onScreen({ focus: sel.id })}>관리 화면</button>
             </span>
           </div>
         </div>
@@ -825,25 +835,25 @@ ${more}` : rule.text) : g.answer;
   const shown = history ? msgs : msgs.slice(Math.max(0, lastAsk));
 
   const form = (
-    <form className="chat-form" onSubmit={submit} role="search">
+    <form data-ui-id="ao-chat-form" className="chat-form" onSubmit={submit} role="search">
       {drop && hits.length > 0 && (
         <div className="chat-drop" role="listbox" id="chat-drop">
           {hits.map((h, i) => (
-            <button key={h.id} type="button" role="option" aria-selected={i === hit} className={`chat-hit ${i === hit ? 'on' : ''}`} onMouseDown={(e) => e.preventDefault()} onClick={() => pickHit(h.id)}>
+            <button data-ui-id="ao-chat-hit" key={h.id} type="button" role="option" aria-selected={i === hit} className={`chat-hit ${i === hit ? 'on' : ''}`} onMouseDown={(e) => e.preventDefault()} onClick={() => pickHit(h.id)}>
               <span>{h.title}</span><span className="muted sm">{h.sub}</span>
             </button>
           ))}
         </div>
       )}
       {asked > 0 && (
-        <button type="button" className="chat-hist" aria-expanded={card && history} title={card && history ? '이번 답만 보기' : '지난 대화 펼치기'} onClick={() => { setHistory(!(card && history)); setCard(true); }}>대화 {count(asked)} {card && history ? '▾' : '▴'}</button>
+        <button data-ui-id="ao-chat-history" type="button" className="chat-hist" aria-expanded={card && history} title={card && history ? '이번 답만 보기' : '지난 대화 펼치기'} onClick={() => { setHistory(!(card && history)); setCard(true); }}>대화 {count(asked)} {card && history ? '▾' : '▴'}</button>
       )}
-      <input
+      <input data-ui-id="ao-chat-input"
         ref={input}
         className="chat-input"
         value={text}
         placeholder={sel ? `「${sel.title}」에 이어 묻기. 예: 보완 항목` : '예: 외부 모델을 쓰는 에이전트 중 위험도 평가가 없는 에이전트는?'}
-        aria-label="관제 질문"
+        aria-label={`${host().name} 질문`}
         role="combobox"
         aria-expanded={drop && hits.length > 0}
         aria-controls="chat-drop"
@@ -852,19 +862,19 @@ ${more}` : rule.text) : g.answer;
         onBlur={() => setDrop(false)}
         onKeyDown={onKey}
       />
-      <button type="submit" className="chat-arrow" disabled={!text.trim()} aria-label="보내기" title="보내기"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+      <button data-ui-id="ao-chat-send" type="submit" className="chat-arrow" disabled={!text.trim()} aria-label="보내기" title="보내기"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
     </form>
   );
   const showCard = (side || card) && (msgs.length > 0 || !!sel);
   return (
     <div className={`chat ${side ? 'side' : 'dock'}`}>
       {showCard && (
-        <div className={side ? 'chat-pane' : 'chat-card'} role="region" aria-label="관제 답">
+        <div className={side ? 'chat-pane' : 'chat-card'} role="region" aria-label={`${host().name} 답`}>
           <div className="chat-head">
-            <b><span className="chat-card-dot" aria-hidden="true" />{!side && focused && active !== null ? '그래프 표시 결과' : '관제'}</b>
+            <b><span className="chat-card-dot" aria-hidden="true" />{!side && focused && active !== null ? '그래프 표시 결과' : host().name}</b>
             <span className="chat-head-acts">
-              {msgs.length > 0 && <button type="button" className="btn-text sm" onClick={clearAll}>대화 초기화</button>}
-              {!side && <button type="button" className="icon-btn" aria-label="답 카드 닫기" title="닫기(지난 대화는 아래 「대화」 에서 다시 엽니다)" onClick={() => setCard(false)}>×</button>}
+              {msgs.length > 0 && <button data-ui-id="ao-chat-clear" type="button" className="btn-text sm" onClick={clearAll}>대화 초기화</button>}
+              {!side && <button data-ui-id="ao-chat-card-close" type="button" className="icon-btn" aria-label="답 카드 닫기" title="닫기(지난 대화는 아래 「대화」 에서 다시 엽니다)" onClick={() => setCard(false)}>×</button>}
             </span>
           </div>
           {msgs.length > 0 && <div className="chat-log" ref={log} aria-live="polite">{shown.map(renderMsg)}</div>}
@@ -874,9 +884,9 @@ ${more}` : rule.text) : g.answer;
       <div className="chat-bar">
         {msgs.length === 0 && !sel && (
           <div className="chat-intro">
-            <p>이름이나 관리 질문을 입력하면 답을 {side ? '여기와 관리 화면 창에' : '그래프에'} 표시하고, 조치도 바로 할 수 있습니다.</p>
+            <p>{side ? '관리 항목이나 현황을 질문하십시오. 결과와 관련 관리 화면을 함께 표시합니다.' : product ? '이름이나 관리 질문을 입력하면 답을 그래프에 표시하고, 조치가 필요한 항목은 그 관리 화면을 엽니다.' : '이름이나 관리 질문을 입력하면 답을 그래프에 표시하고, 조치도 바로 할 수 있습니다.'}</p>
             <div className="chat-chips">
-              {samples.map((x) => <button key={x} type="button" className="chat-chip" onClick={() => run(x)}>{x}</button>)}
+              {samples.map((x) => <button data-ui-id="ao-chat-chip" key={x} type="button" className="chat-chip" onClick={() => run(x)}>{x}</button>)}
             </div>
           </div>
         )}

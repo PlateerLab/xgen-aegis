@@ -1,23 +1,23 @@
 /* 전체 그래프(궤도 그리기): 어두운 우주 배경의 캔버스와 그 위 안내 */
-.orbit { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 50%, #111a3a 0%, #0a1026 50%, #04060f 100%); overflow: hidden; border-radius: inherit; }
-.orbit canvas { display: block; cursor: grab; touch-action: none; }
-.orbit-legend { position: absolute; left: 14px; top: 12px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; max-width: calc(100% - 28px); padding: 7px 12px; border-radius: 10px; background: rgba(10, 16, 38, 0.72); border: 1px solid rgba(148, 163, 255, 0.22); color: #cbd5e1; font-size: 12px; pointer-events: none; }
-.orbit-legend b { color: #fff; font-weight: 700; margin-right: 2px; }
-.orbit-legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.orbit-legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.orbit-legend .orbit-gap { background: transparent; border: 1.5px solid #ff6b6b; }
-.orbit-foot { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 10px; align-items: center; color: #94a3b8; font-size: 12px; }
-.orbit-foot button { font: inherit; font-size: 12px; color: #e2e8f0; background: rgba(10, 16, 38, 0.72); border: 1px solid rgba(148, 163, 255, 0.3); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
-.orbit-foot button:hover { border-color: rgba(148, 163, 255, 0.6); }
-.orbit-foot span { background: rgba(10, 16, 38, 0.6); border-radius: 8px; padding: 4px 10px; }
+.aegis-console .orbit { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 50%, #111a3a 0%, #0a1026 50%, #04060f 100%); overflow: hidden; border-radius: inherit; }
+.aegis-console .orbit canvas { display: block; cursor: grab; touch-action: none; }
+.aegis-console .orbit-legend { position: absolute; left: 14px; top: 12px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; max-width: calc(100% - 28px); padding: 7px 12px; border-radius: 10px; background: rgba(10, 16, 38, 0.72); border: 1px solid rgba(148, 163, 255, 0.22); color: #cbd5e1; font-size: 12px; pointer-events: none; }
+.aegis-console .orbit-legend b { color: #fff; font-weight: 700; margin-right: 2px; }
+.aegis-console .orbit-legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.aegis-console .orbit-legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.aegis-console .orbit-legend .orbit-gap { background: transparent; border: 1.5px solid #ff6b6b; }
+.aegis-console .orbit-foot { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 10px; align-items: center; color: #94a3b8; font-size: 12px; }
+.aegis-console .orbit-foot button { font: inherit; font-size: 12px; color: #e2e8f0; background: rgba(10, 16, 38, 0.72); border: 1px solid rgba(148, 163, 255, 0.3); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+.aegis-console .orbit-foot button:hover { border-color: rgba(148, 163, 255, 0.6); }
+.aegis-console .orbit-foot span { background: rgba(10, 16, 38, 0.6); border-radius: 8px; padding: 4px 10px; }
 /* 전체 그래프 · 그룹별 그래프 전환: 도구 막대 오른쪽 끝(그래프 위 카드와 겹치지 않게) */
-.graph-mode { margin-left: auto; }
+.aegis-console .graph-mode { margin-left: auto; }
 /* 관리 질문 카드가 그래프 위에 있는 동안 범례는 카드 왼쪽까지만 */
-.graph-wrap:has(> .focus-card) .orbit-legend { max-width: calc(100% - 392px); }
+.aegis-console .graph-wrap:has(> .focus-card) .orbit-legend { max-width: calc(100% - 392px); }
 /* 사용자별 탐색: 관리 질문 카드는 그래프 오른쪽 열(탐색 화면 위쪽 단추를 가리지 않게) */
-.focus-card.docked { position: static; flex: none; width: 340px; max-height: none; overflow: auto; border-width: 0 0 0 1px; border-radius: 0; box-shadow: none; }
+.aegis-console .focus-card.docked { position: static; flex: none; width: 340px; max-height: none; overflow: auto; border-width: 0 0 0 1px; border-radius: 0; box-shadow: none; }
 /* 전체 그래프: 지나온 경로 */
-.orbit-trail { position: absolute; left: 14px; top: 50px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: calc(100% - 28px); font-size: 12px; color: #94a3b8; }
-.orbit-trail button { font: inherit; font-size: 12px; color: #e2e8f0; background: rgba(10, 16, 38, 0.78); border: 1px solid rgba(148, 163, 255, 0.3); border-radius: 8px; padding: 3px 9px; cursor: pointer; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.orbit-trail button.on { border-color: #fff; color: #fff; font-weight: 600; }
-.orbit-trail button:hover { border-color: rgba(148, 163, 255, 0.7); }
+.aegis-console .orbit-trail { position: absolute; left: 14px; top: 50px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: calc(100% - 28px); font-size: 12px; color: #94a3b8; }
+.aegis-console .orbit-trail button { font: inherit; font-size: 12px; color: #e2e8f0; background: rgba(10, 16, 38, 0.78); border: 1px solid rgba(148, 163, 255, 0.3); border-radius: 8px; padding: 3px 9px; cursor: pointer; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aegis-console .orbit-trail button.on { border-color: #fff; color: #fff; font-weight: 600; }
+.aegis-console .orbit-trail button:hover { border-color: rgba(148, 163, 255, 0.7); }

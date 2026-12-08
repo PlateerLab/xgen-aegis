@@ -1,0 +1,2 @@
+/* 공개 사이트 껍데기: 문서 전체를 관제 화면 하나로 쓴다(제품에 붙을 때는 붙는 곳이 높이를 정한다) */
+html, body, #root, .aegis-console { height: 100%; margin: 0; overflow: hidden; }

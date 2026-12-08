@@ -325,9 +325,9 @@ export default function OntoGraph2D({ nodes, links, selected, focus, focusLinks,
     <>
       <div ref={el} className="fg-wrap" />
       <div className="zoom-ctl">
-        <button title="확대" onClick={() => zoomBy(1.4)}>+</button>
-        <button title="축소" onClick={() => zoomBy(1 / 1.4)}>−</button>
-        <button title="전체 맞춤" onClick={() => fg.current?.zoomToFit(400, 40)}>⤢</button>
+        <button data-ui-id="ao-zoom-in" title="확대" onClick={() => zoomBy(1.4)}>+</button>
+        <button data-ui-id="ao-zoom-out" title="축소" onClick={() => zoomBy(1 / 1.4)}>−</button>
+        <button data-ui-id="ao-zoom-fit" title="전체 맞춤" onClick={() => fg.current?.zoomToFit(400, 40)}>⤢</button>
       </div>
     </>
   );

@@ -1,211 +1,216 @@
 /* 관제 대화창 */
-.chat { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #fff; }
-.chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--gray-100); font-size: 14px; }
-.chat-log { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 8px; display: flex; flex-direction: column; gap: 10px; }
-.msg { max-width: 100%; }
-.msg.me { align-self: flex-end; max-width: 86%; background: var(--gray-100); border-radius: 12px 12px 4px 12px; padding: 8px 12px; }
-.msg.bot { align-self: stretch; border-left: 2px solid transparent; padding: 2px 0 2px 10px; }
-.msg.bot.active { border-left-color: #4c6ef5; }
-.msg.bot.reshow { cursor: pointer; }
-.msg.bot.reshow:hover { border-left-color: #bac8ff; }
-.chat-text { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--gray-800); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.aegis-console .chat { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #fff; }
+.aegis-console .chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--gray-100); font-size: 14px; }
+.aegis-console .chat-log { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 8px; display: flex; flex-direction: column; gap: 10px; }
+.aegis-console .msg { max-width: 100%; }
+.aegis-console .msg.me { align-self: flex-end; max-width: 86%; background: var(--gray-100); border-radius: 12px 12px 4px 12px; padding: 8px 12px; }
+.aegis-console .msg.bot { align-self: stretch; border-left: 2px solid transparent; padding: 2px 0 2px 10px; }
+.aegis-console .msg.bot.active { border-left-color: #4c6ef5; }
+.aegis-console .msg.bot.reshow { cursor: pointer; }
+.aegis-console .msg.bot.reshow:hover { border-left-color: #bac8ff; }
+.aegis-console .chat-text { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--gray-800); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
 /* 답을 기다리는 동안: 점 세 개가 차례로 떠오른다 */
-.chat-typing { display: inline-flex; align-items: center; gap: 4px; height: 21px; }
-.chat-typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--gray-500); animation: chat-typing 1.2s ease-in-out infinite; }
-.chat-typing span:nth-child(2) { animation-delay: 0.15s; }
-.chat-typing span:nth-child(3) { animation-delay: 0.3s; }
+.aegis-console .chat-typing { display: inline-flex; align-items: center; gap: 4px; height: 21px; }
+.aegis-console .chat-typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--gray-500); animation: chat-typing 1.2s ease-in-out infinite; }
+.aegis-console .chat-typing span:nth-child(2) { animation-delay: 0.15s; }
+.aegis-console .chat-typing span:nth-child(3) { animation-delay: 0.3s; }
 @keyframes chat-typing { 0%, 60%, 100% { opacity: 0.3; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
-@media (prefers-reduced-motion: reduce) { .chat-typing span { animation: none; opacity: 0.6; } }
-.chat-list { list-style: none; margin: 6px 0 0; padding: 0; }
-.chat-row { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 5px 6px; margin-left: -6px; border: 0; border-radius: 6px; background: none; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
-.chat-row:hover:not(:disabled), .chat-row.on { background: #eef2ff; }
-.chat-row:disabled { cursor: default; }
-.chat-name { flex: 0 0 auto; max-width: 64%; min-width: 0; font-size: 13px; color: var(--gray-900); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-sub { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--gray-500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-sev { flex: none; width: 28px; font-size: 12px; font-weight: 700; }
-.chat-foot { display: flex; gap: 12px; margin-top: 4px; }
-.chat-examples { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 8px; }
-.chat-example { border: 0; background: none; padding: 2px 0; font: inherit; font-size: 13px; color: #3b5bdb; text-align: left; cursor: pointer; }
-.chat-example:hover { text-decoration: underline; }
+@media (prefers-reduced-motion: reduce) { .aegis-console .chat-typing span { animation: none; opacity: 0.6; } }
+.aegis-console .chat-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.aegis-console .chat-row { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 5px 6px; margin-left: -6px; border: 0; border-radius: 6px; background: none; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.aegis-console .chat-row:hover:not(:disabled), .aegis-console .chat-row.on { background: #eef2ff; }
+.aegis-console .chat-row:disabled { cursor: default; }
+.aegis-console .chat-name { flex: 0 0 auto; max-width: 64%; min-width: 0; font-size: 13px; color: var(--gray-900); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aegis-console .chat-sub { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--gray-500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aegis-console .chat-sev { flex: none; width: 28px; font-size: 12px; font-weight: 700; }
+.aegis-console .chat-foot { display: flex; gap: 12px; margin-top: 4px; }
+.aegis-console .chat-examples { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 8px; }
+.aegis-console .chat-example { border: 0; background: none; padding: 2px 0; font: inherit; font-size: 13px; color: #3b5bdb; text-align: left; cursor: pointer; }
+.aegis-console .chat-example:hover { text-decoration: underline; }
 
 /* 고른 항목 카드 */
-.chat-pick { border-top: 1px solid var(--gray-200); padding: 10px 16px 8px; background: #fafbfc; }
-.chat-pick-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.chat-pick-type { flex: none; font-size: 11.5px; color: var(--gray-500); }
-.chat-pick-name { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-pick-sub { margin-top: 2px; font-size: 12px; color: var(--gray-500); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.chat-pick-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
-.chat-follow { border: 1px solid var(--gray-200); background: #fff; border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; color: var(--gray-700); cursor: pointer; }
-.chat-follow:hover { border-color: #91a7ff; color: #3b5bdb; }
-.chat-follow.gap { color: #c92a2a; }
-.chat-pick-right { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.aegis-console .chat-pick { border-top: 1px solid var(--gray-200); padding: 10px 16px 8px; background: #fafbfc; }
+.aegis-console .chat-pick-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.aegis-console .chat-pick-type { flex: none; font-size: 11.5px; color: var(--gray-500); }
+.aegis-console .chat-pick-name { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aegis-console .chat-pick-sub { margin-top: 2px; font-size: 12px; color: var(--gray-500); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.aegis-console .chat-pick-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.aegis-console .chat-follow { border: 1px solid var(--gray-200); background: #fff; border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; color: var(--gray-700); cursor: pointer; }
+.aegis-console .chat-follow:hover { border-color: #91a7ff; color: #3b5bdb; }
+.aegis-console .chat-follow.gap { color: #c92a2a; }
+.aegis-console .chat-pick-right { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
 
 /* 입력 */
-.chat-form { position: relative; display: flex; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--gray-100); }
-.chat-input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; font: inherit; font-size: 13.5px; border: 1px solid var(--gray-300); border-radius: 10px; background: #fff; color: var(--gray-800); }
-.chat-input:focus { outline: 2px solid #91a7ff; outline-offset: -1px; border-color: transparent; }
-.chat-drop { position: absolute; left: 16px; right: 16px; bottom: calc(100% - 6px); z-index: 40; background: #fff; border: 1px solid var(--gray-200); border-radius: 10px; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14); padding: 4px; }
-.chat-hit { display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.chat-hit:hover, .chat-hit.on { background: #eef2ff; }
+.aegis-console .chat-form { position: relative; display: flex; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--gray-100); }
+.aegis-console .chat-input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; font: inherit; font-size: 13.5px; border: 1px solid var(--gray-300); border-radius: 10px; background: #fff; color: var(--gray-800); }
+.aegis-console .chat-input:focus { outline: 2px solid #91a7ff; outline-offset: -1px; border-color: transparent; }
+.aegis-console .chat-drop { position: absolute; left: 16px; right: 16px; bottom: calc(100% - 6px); z-index: 40; background: #fff; border: 1px solid var(--gray-200); border-radius: 10px; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14); padding: 4px; }
+.aegis-console .chat-hit { display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.aegis-console .chat-hit:hover, .aegis-console .chat-hit.on { background: #eef2ff; }
 
 /* 너비 조정 손잡이 */
-.resize-handle { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 30; }
-.resize-handle::after { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background 0.12s; }
-.resize-handle:hover::after, .resize-handle:focus-visible::after, body.resizing .resize-handle::after { background: #748ffc; }
-.resize-handle:focus-visible { outline: none; }
+.aegis-console .resize-handle { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 30; }
+.aegis-console .resize-handle::after { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background 0.12s; }
+.aegis-console .resize-handle:hover::after, .aegis-console .resize-handle:focus-visible::after, body.resizing .aegis-console .resize-handle::after { background: #748ffc; }
+.aegis-console .resize-handle:focus-visible { outline: none; }
 body.resizing { cursor: col-resize; user-select: none; }
-body.resizing canvas { pointer-events: none; }
-.chat-head-acts { display: inline-flex; align-items: center; gap: 6px; }
+body.resizing .aegis-console canvas { pointer-events: none; }
+.aegis-console .chat-head-acts { display: inline-flex; align-items: center; gap: 6px; }
 /* 대화 안의 조치 단추 */
-.chat-ops { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.chat-ops-head { flex-basis: 100%; margin-top: 2px; font-size: 11px; font-weight: 700; color: var(--gray-500); }
-.chat-op { border: 1px solid #bac8ff; background: #f5f7ff; color: #3b5bdb; border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
-.chat-op:hover:not(:disabled) { background: #e7ecff; }
-.chat-op:disabled { color: var(--gray-400); border-color: var(--gray-200); background: #fff; cursor: not-allowed; }
-.chat-follow.act { color: #3b5bdb; border-color: #bac8ff; }
+.aegis-console .chat-ops { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.aegis-console .chat-ops-head { flex-basis: 100%; margin-top: 2px; font-size: 11px; font-weight: 700; color: var(--gray-500); }
+.aegis-console .chat-op { border: 1px solid #bac8ff; background: #f5f7ff; color: #3b5bdb; border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.aegis-console .chat-op:hover:not(:disabled) { background: #e7ecff; }
+.aegis-console .chat-op:disabled { color: var(--gray-400); border-color: var(--gray-200); background: #fff; cursor: not-allowed; }
+.aegis-console .chat-follow.act { color: #3b5bdb; border-color: #bac8ff; }
 /* omnifuse 근거 · 엔진 줄 */
-.chat-extra { margin-top: 6px; }
-.chat-extra summary { cursor: pointer; font-size: 12px; color: #3b5bdb; list-style: none; }
-.chat-extra summary::-webkit-details-marker { display: none; }
+.aegis-console .chat-extra { margin-top: 6px; }
+.aegis-console .chat-extra summary { cursor: pointer; font-size: 12px; color: #3b5bdb; list-style: none; }
+.aegis-console .chat-extra summary::-webkit-details-marker { display: none; }
 /* 어느 엔진으로 찾았는가: 보는 사람에게는 군더더기라 화면에 보이지 않게 둔다(검사 · 진단용, 말풍선에 마우스를 올리면 제목으로 보인다) */
-.chat-list-cap { font-size: 11.5px; color: var(--gray-500); margin: 4px 0 2px; }
-.chat-engine { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.aegis-console .chat-list-cap { font-size: 11.5px; color: var(--gray-500); margin: 4px 0 2px; }
+.aegis-console .chat-engine { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* 대화 안의 결재 문서 */
-.chat-decide { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--gray-200); border-radius: 10px; background: #fafbfc; }
-.chat-decide-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin-bottom: 6px; }
-.chat-decide-state { flex: none; font-size: 11.5px; font-weight: 700; color: #2b8a3e; }
-.chat-decide-state.wait { color: #e67700; }
+.aegis-console .chat-decide { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--gray-200); border-radius: 10px; background: #fafbfc; }
+.aegis-console .chat-decide-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin-bottom: 6px; }
+.aegis-console .chat-decide-state { flex: none; font-size: 11.5px; font-weight: 700; color: #2b8a3e; }
+.aegis-console .chat-decide-state.wait { color: #e67700; }
 /* GPT 가 제안한 조치 */
-.chat-proposals { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
-.chat-proposals-head { font-size: 11.5px; font-weight: 700; color: var(--gray-500); }
-.chat-proposal .chat-op { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-proposal-why { margin-top: 2px; font-size: 12px; color: var(--gray-500); }
+.aegis-console .chat-proposals { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.aegis-console .chat-proposals-head { font-size: 11.5px; font-weight: 700; color: var(--gray-500); }
+.aegis-console .chat-proposal .chat-op { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aegis-console .chat-proposal-why { margin-top: 2px; font-size: 12px; color: var(--gray-500); }
 /* 관리 화면 모달(그래프 위) */
-.ms-wrap { position: absolute; inset: 0; z-index: 40; display: flex; align-items: flex-start; justify-content: center; padding: 56px 24px 24px; background: rgba(8, 12, 30, 0.35); }
-.ms { width: min(860px, 100%); max-height: 100%; display: flex; flex-direction: column; background: #fff; border-radius: 12px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35); overflow: hidden; }
-.ms-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--gray-100); }
-.ms-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
-.ms-path { font-size: 12px; color: var(--gray-500); }
-.ms-title b { font-size: 15px; }
-.ms-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--gray-100); flex-wrap: wrap; }
-.ms-types { display: flex; gap: 4px; flex-wrap: wrap; }
-.ms-types button { border: 1px solid var(--gray-200); background: #fff; border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12.5px; color: var(--gray-600); cursor: pointer; }
-.ms-types button.on { border-color: #4c6ef5; color: #3b5bdb; font-weight: 700; }
-.ms-search { margin-left: auto; height: 32px; width: 200px; padding: 0 10px; font: inherit; font-size: 13px; border: 1px solid var(--gray-300); border-radius: 8px; }
-.ms-docs { padding: 8px 16px; border-bottom: 1px solid var(--gray-100); background: #fffbeb; }
-.ms-docs-head { font-size: 12px; font-weight: 700; color: #b45309; }
-.ms-body { overflow: auto; min-height: 0; }
-.ms-table { width: 100%; }
-.ms-table th { position: sticky; top: 0; background: #fff; z-index: 1; }
-.ms-row.on td { background: #eef2ff; }
-.ms-name { font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ms-cell { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gray-600); }
-.ms-act { width: 1%; white-space: nowrap; text-align: right; }
-.ms-auto { margin-right: 4px; }
-.ms-more { padding: 10px 16px; }
+.aegis-console .ms-wrap { position: absolute; inset: 0; z-index: 40; display: flex; align-items: flex-start; justify-content: center; padding: 56px 24px 24px; background: rgba(8, 12, 30, 0.35); }
+.aegis-console .ms { width: min(860px, 100%); max-height: 100%; display: flex; flex-direction: column; background: #fff; border-radius: 12px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35); overflow: hidden; }
+.aegis-console .ms-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--gray-100); }
+.aegis-console .ms-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.aegis-console .ms-path { font-size: 12px; color: var(--gray-500); }
+.aegis-console .ms-title b { font-size: 15px; }
+.aegis-console .ms-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--gray-100); flex-wrap: wrap; }
+.aegis-console .ms-types { display: flex; gap: 4px; flex-wrap: wrap; }
+.aegis-console .ms-types button { border: 1px solid var(--gray-200); background: #fff; border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12.5px; color: var(--gray-600); cursor: pointer; }
+.aegis-console .ms-types button.on { border-color: #4c6ef5; color: #3b5bdb; font-weight: 700; }
+.aegis-console .ms-search { margin-left: auto; height: 32px; width: 200px; padding: 0 10px; font: inherit; font-size: 13px; border: 1px solid var(--gray-300); border-radius: 8px; }
+.aegis-console .ms-docs { padding: 8px 16px; border-bottom: 1px solid var(--gray-100); background: #fffbeb; }
+.aegis-console .ms-docs-head { font-size: 12px; font-weight: 700; color: #b45309; }
+.aegis-console .ms-body { overflow: auto; min-height: 0; }
+.aegis-console .ms-table { width: 100%; }
+.aegis-console .ms-table th { position: sticky; top: 0; background: #fff; z-index: 1; }
+.aegis-console .ms-row.on td { background: #eef2ff; }
+.aegis-console .ms-name { font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aegis-console .ms-cell { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gray-600); }
+.aegis-console .ms-act { width: 1%; white-space: nowrap; text-align: right; }
+.aegis-console .ms-auto { margin-right: 4px; }
+.aegis-console .ms-more { padding: 10px 16px; }
 /* 옴니퓨즈가 질문의 이름을 이은 항목 */
-.chat-found { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; font-size: 12.5px; }
-.chat-found-head { color: var(--gray-500); }
-.chat-found-item { border: 1px solid #c5d0fa; background: #eef2ff; color: #3b5bdb; border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
-.chat-found-item:hover { background: #e0e7ff; }
-.ms-route { font-size: 11.5px; color: var(--gray-500); margin-left: 6px; }
-a.ms-route { color: #3b5bdb; }
-.ms-note { padding: 6px 16px; font-size: 12px; color: #92400e; background: #fffbeb; border-bottom: 1px solid var(--gray-100); }
-.ms-screen-op { font-size: 12.5px; }
+.aegis-console .chat-found { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; font-size: 12.5px; }
+.aegis-console .chat-found-head { color: var(--gray-500); }
+.aegis-console .chat-found-item { border: 1px solid #c5d0fa; background: #eef2ff; color: #3b5bdb; border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.aegis-console .chat-found-item:hover { background: #e0e7ff; }
+.aegis-console .ms-route { font-size: 11.5px; color: var(--gray-500); margin-left: 6px; }
+.aegis-console a.ms-route { color: #3b5bdb; }
+.aegis-console .ms-note { padding: 6px 16px; font-size: 12px; color: #92400e; background: #fffbeb; border-bottom: 1px solid var(--gray-100); }
+.aegis-console .ms-screen-op { font-size: 12.5px; }
 /* 관리 화면: 그래프의 80% */
-.ms-wrap { align-items: center; padding: 0; }
-.ms { width: 80%; height: 82%; max-height: none; animation: ms-pop 0.16s ease-out; }
+.aegis-console .ms-wrap { align-items: center; padding: 0; }
+.aegis-console .ms { width: 80%; height: 82%; max-height: none; animation: ms-pop 0.16s ease-out; }
 @keyframes ms-pop { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
 /* 대화 결과 · 제안: 질문과 답 한 줄, 제안은 화면 안에서 적용 · 취소 */
-.ms-result { display: flex; align-items: baseline; gap: 10px; padding: 10px 16px; background: #f5f7ff; border-bottom: 1px solid var(--gray-100); flex-wrap: wrap; }
-.ms-result-q { font-size: 12px; color: var(--gray-500); }
-.ms-result-a { font-size: 13.5px; font-weight: 600; color: var(--gray-900, #111827); flex: 1; min-width: 200px; }
-.ms-scope { margin-left: auto; }
-.ms-props { padding: 10px 16px; border-bottom: 1px solid var(--gray-100); background: #fffdf5; display: flex; flex-direction: column; gap: 6px; }
-.ms-prop { display: flex; align-items: center; gap: 8px; }
-.ms-prop-text { flex: 1; min-width: 0; font-size: 13px; }
-.ms-prop-vals { font-size: 12.5px; color: #92400e; margin-top: 2px; }
-.ms-prop-hint { font-size: 11.5px; color: var(--gray-500); }
-.ms-row.hit td { background: #f5f7ff; }
-@media (max-width: 900px) { .ms { width: 96%; height: 92%; } }
+.aegis-console .ms-result { display: flex; align-items: baseline; gap: 10px; padding: 10px 16px; background: #f5f7ff; border-bottom: 1px solid var(--gray-100); flex-wrap: wrap; }
+.aegis-console .ms-result-q { font-size: 12px; color: var(--gray-500); }
+.aegis-console .ms-result-a { font-size: 13.5px; font-weight: 600; color: var(--gray-900, #111827); flex: 1; min-width: 200px; }
+.aegis-console .ms-scope { margin-left: auto; }
+.aegis-console .ms-props { padding: 10px 16px; border-bottom: 1px solid var(--gray-100); background: #fffdf5; display: flex; flex-direction: column; gap: 6px; }
+.aegis-console .ms-prop { display: flex; align-items: center; gap: 8px; }
+.aegis-console .ms-prop-text { flex: 1; min-width: 0; font-size: 13px; }
+.aegis-console .ms-prop-vals { font-size: 12.5px; color: #92400e; margin-top: 2px; }
+.aegis-console .ms-prop-hint { font-size: 11.5px; color: var(--gray-500); }
+.aegis-console .ms-row.hit td { background: #f5f7ff; }
+@media (max-width: 900px) { .aegis-console .ms { width: 96%; height: 92%; } }
 /* 제안 조치 카드: 값 · 적용 · 화면에서 보기 */
-.chat-proposal { border: 1px solid var(--gray-200); border-radius: 10px; padding: 8px 10px; margin-top: 6px; background: #fff; }
-.chat-proposal.done { opacity: 0.6; }
-.chat-proposal-title { font-size: 13.5px; }
-.chat-proposal-vals { font-size: 12.5px; color: #3b5bdb; margin-top: 2px; }
-.chat-proposal-acts { display: flex; gap: 6px; margin-top: 6px; align-items: center; flex-wrap: wrap; }
-.chat-proposal-done { font-size: 12px; color: var(--gray-500); margin-top: 4px; }
-.chat-proposal-hint { font-size: 12px; color: var(--gray-500); margin-top: 6px; }
-.chat-cta { margin-top: 6px; border: 1px solid #3b5bdb; color: #3b5bdb; background: #eef2ff; border-radius: 999px; padding: 3px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.aegis-console .chat-proposal { border: 1px solid var(--gray-200); border-radius: 10px; padding: 8px 10px; margin-top: 6px; background: #fff; }
+.aegis-console .chat-proposal.done { opacity: 0.6; }
+.aegis-console .chat-proposal-title { font-size: 13.5px; }
+.aegis-console .chat-proposal-vals { font-size: 12.5px; color: #3b5bdb; margin-top: 2px; }
+.aegis-console .chat-proposal-acts { display: flex; gap: 6px; margin-top: 6px; align-items: center; flex-wrap: wrap; }
+.aegis-console .chat-proposal-done { font-size: 12px; color: var(--gray-500); margin-top: 4px; }
+.aegis-console .chat-proposal-hint { font-size: 12px; color: var(--gray-500); margin-top: 6px; }
+.aegis-console .chat-cta { margin-top: 6px; border: 1px solid #3b5bdb; color: #3b5bdb; background: #eef2ff; border-radius: 999px; padding: 3px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
 
 /* 옆에 붙은 대화(side, 대시보드 오른쪽): 대시보드와 같은 흰 톤. 답 영역은 chat-pane 이라 그래프 위 답 카드(chat-card)의 어두운 색을 받지 않는다.
    입력 막대 · 예시 칩 · 대화 단추만 흰 톤으로 덮는다(그래프 위 대화는 그대로) */
-.chat.side { position: relative; height: 100%; display: flex; flex-direction: column; background: #fff; }
-.chat-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.chat-pane .chat-head { font-size: 13px; color: var(--gray-800); }
-.chat.side .chat-bar { position: static; transform: none; width: auto; margin-top: auto; padding: 10px 12px 14px; border-top: 1px solid var(--gray-100); background: #fff; }
-.chat.side .chat-bar .chat-form { padding: 6px 6px 6px 10px; border: 1px solid var(--gray-300); border-radius: 12px; background: #fff; box-shadow: none; }
-.chat.side .chat-bar .chat-form:focus-within { border-color: #91a7ff; }
-.chat.side .chat-bar .chat-input { color: var(--gray-800); }
-.chat.side .chat-bar .chat-input::placeholder { color: var(--gray-400); }
-.chat.side .chat-intro p { color: var(--gray-500); text-shadow: none; }
-.chat.side .chat-chip { border-color: var(--gray-200); background: #fff; color: var(--gray-700); }
-.chat.side .chat-chip:hover { border-color: #91a7ff; color: #3b5bdb; }
-.chat.side .chat-hist { border-color: var(--gray-200); background: var(--gray-50); color: var(--gray-700); }
-.chat.side .chat-hist:hover { border-color: #91a7ff; }
-.chat.side .chat-arrow:disabled { background: var(--gray-200); color: #fff; }
+.aegis-console .chat.side { position: relative; height: 100%; display: flex; flex-direction: column; background: #fff; }
+.aegis-console .chat-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.aegis-console .chat-pane .chat-head { font-size: 13px; color: var(--gray-800); }
+.aegis-console .chat.side .chat-bar { position: static; transform: none; width: auto; margin-top: auto; padding: 10px 12px 14px; border-top: 1px solid var(--gray-100); background: #fff; }
+.aegis-console .chat.side .chat-bar .chat-form { padding: 6px 6px 6px 10px; border: 1px solid var(--gray-300); border-radius: 12px; background: #fff; box-shadow: none; }
+.aegis-console .chat.side .chat-bar .chat-form:focus-within { border-color: #91a7ff; }
+.aegis-console .chat.side .chat-bar .chat-input { color: var(--gray-800); }
+.aegis-console .chat.side .chat-bar .chat-input::placeholder { color: var(--gray-400); }
+.aegis-console .chat.side .chat-intro p { color: var(--gray-500); text-shadow: none; }
+.aegis-console .chat.side .chat-chip { border-color: var(--gray-200); background: #fff; color: var(--gray-700); }
+.aegis-console .chat.side .chat-chip:hover { border-color: #91a7ff; color: #3b5bdb; }
+.aegis-console .chat.side .chat-hist { border-color: var(--gray-200); background: var(--gray-50); color: var(--gray-700); }
+.aegis-console .chat.side .chat-hist:hover { border-color: #91a7ff; }
+.aegis-console .chat.side .chat-arrow:disabled { background: var(--gray-200); color: #fff; }
 
 /* 그래프 위 대화(dock): 아래 입력 막대와 오른쪽 위 답 카드. 그래프는 전체 폭 */
-.chat.dock { position: absolute; inset: 0; z-index: 45; display: block; height: auto; background: transparent; pointer-events: none; }
-.chat.dock > * { pointer-events: auto; }
-.chat-card { position: absolute; top: 52px; right: 16px; width: min(400px, calc(100% - 32px)); max-height: calc(100% - 52px - 96px); display: flex; flex-direction: column; background: rgba(9, 14, 32, 0.94); color: #e6e9f2; border: 1px solid rgba(125, 156, 255, 0.28); border-radius: 12px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45); overflow: hidden; }
-.chat-card .chat-head { border-bottom-color: rgba(255, 255, 255, 0.08); color: #e6e9f2; font-size: 13px; }
-.chat-card-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #7d9cff; margin-right: 8px; vertical-align: middle; }
-.chat-card .chat-log { flex: 1 1 auto; padding: 12px 14px 10px; }
-.chat-card .chat-text { color: #e6e9f2; }
-.chat-card .chat-typing span { background: #9aa4bd; }
-.chat-card .msg.me { background: rgba(255, 255, 255, 0.08); }
-.chat-card .msg.me .chat-text { color: #c9d1e6; }
-.chat-card .msg.bot.active { border-left-color: #7d9cff; }
-.chat-card .msg.bot.reshow:hover { border-left-color: #4c5f9e; }
-.chat-card .chat-name, .chat-card .chat-pick-name { color: #f1f4fb; }
-.chat-card .chat-sub, .chat-card .chat-list-cap, .chat-card .chat-found-head, .chat-card .chat-proposals-head, .chat-card .chat-proposal-why, .chat-card .chat-proposal-done, .chat-card .chat-proposal-hint, .chat-card .chat-ops-head, .chat-card .chat-pick-type, .chat-card .chat-pick-sub, .chat-card .muted { color: #9aa4bd; }
-.chat-card .chat-row:hover:not(:disabled), .chat-card .chat-row.on { background: rgba(125, 156, 255, 0.16); }
-.chat-card .bad-text { color: #ff8a8a; }
-.chat-card .chat-found-item { background: rgba(251, 191, 36, 0.1); border-color: rgba(251, 191, 36, 0.45); color: #f8e2a0; display: inline-flex; align-items: center; }
-.chat-num { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; border-radius: 50%; background: #fbbf24; color: #0b1020; font-size: 10.5px; font-weight: 700; margin-right: 6px; }
-.chat-card .btn-text, .chat-card .chat-extra summary, .chat-card .chat-example, .chat-card .chat-proposal-vals { color: #9fb4ff; }
-.chat-card .icon-btn { color: #c9d1e6; }
-.chat-card .chat-op { background: rgba(125, 156, 255, 0.12); border-color: rgba(125, 156, 255, 0.45); color: #c9d6ff; }
-.chat-card .chat-op:hover:not(:disabled) { background: rgba(125, 156, 255, 0.22); }
-.chat-card .chat-op:disabled { background: transparent; color: #6b7490; border-color: rgba(255, 255, 255, 0.1); }
-.chat-card .chat-cta { background: rgba(125, 156, 255, 0.14); border-color: #7d9cff; color: #c9d6ff; }
-.chat-card .chat-proposal, .chat-card .chat-decide { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.12); }
-.chat-card .chat-pick { background: rgba(255, 255, 255, 0.04); border-top-color: rgba(255, 255, 255, 0.1); }
-.chat-card .chat-follow { background: transparent; border-color: rgba(255, 255, 255, 0.18); color: #d5dbea; }
-.chat-card .chat-follow:hover { border-color: #7d9cff; color: #c9d6ff; }
-.chat-card .chat-follow.gap { color: #ff9b9b; }
-.chat-card .chat-follow.act { color: #c9d6ff; border-color: rgba(125, 156, 255, 0.5); }
-.chat-card .chat-decide-state { color: #6fd08f; }
-.chat-card .chat-decide-state.wait { color: #ffc078; }
+.aegis-console .chat.dock { position: absolute; inset: 0; z-index: 45; display: block; height: auto; background: transparent; pointer-events: none; }
+.aegis-console .chat.dock > * { pointer-events: auto; }
+.aegis-console .chat-card { position: absolute; top: 52px; right: 16px; width: min(400px, calc(100% - 32px)); max-height: calc(100% - 52px - 96px); display: flex; flex-direction: column; background: rgba(9, 14, 32, 0.94); color: #e6e9f2; border: 1px solid rgba(125, 156, 255, 0.28); border-radius: 12px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45); overflow: hidden; }
+.aegis-console .chat-card .chat-head { border-bottom-color: rgba(255, 255, 255, 0.08); color: #e6e9f2; font-size: 13px; }
+.aegis-console .chat-card-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #7d9cff; margin-right: 8px; vertical-align: middle; }
+.aegis-console .chat-card .chat-log { flex: 1 1 auto; padding: 12px 14px 10px; }
+.aegis-console .chat-card .chat-text { color: #e6e9f2; }
+.aegis-console .chat-card .chat-typing span { background: #9aa4bd; }
+.aegis-console .chat-card .msg.me { background: rgba(255, 255, 255, 0.08); }
+.aegis-console .chat-card .msg.me .chat-text { color: #c9d1e6; }
+.aegis-console .chat-card .msg.bot.active { border-left-color: #7d9cff; }
+.aegis-console .chat-card .msg.bot.reshow:hover { border-left-color: #4c5f9e; }
+.aegis-console .chat-card .chat-name, .aegis-console .chat-card .chat-pick-name { color: #f1f4fb; }
+.aegis-console .chat-card .chat-sub, .aegis-console .chat-card .chat-list-cap, .aegis-console .chat-card .chat-found-head, .aegis-console .chat-card .chat-proposals-head, .aegis-console .chat-card .chat-proposal-why, .aegis-console .chat-card .chat-proposal-done, .aegis-console .chat-card .chat-proposal-hint, .aegis-console .chat-card .chat-ops-head, .aegis-console .chat-card .chat-pick-type, .aegis-console .chat-card .chat-pick-sub, .aegis-console .chat-card .muted { color: #9aa4bd; }
+.aegis-console .chat-card .chat-row:hover:not(:disabled), .aegis-console .chat-card .chat-row.on { background: rgba(125, 156, 255, 0.16); }
+.aegis-console .chat-card .bad-text { color: #ff8a8a; }
+.aegis-console .chat-card .chat-found-item { background: rgba(251, 191, 36, 0.1); border-color: rgba(251, 191, 36, 0.45); color: #f8e2a0; display: inline-flex; align-items: center; }
+.aegis-console .chat-num { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; border-radius: 50%; background: #fbbf24; color: #0b1020; font-size: 10.5px; font-weight: 700; margin-right: 6px; }
+.aegis-console .chat-card .btn-text, .aegis-console .chat-card .chat-extra summary, .aegis-console .chat-card .chat-example, .aegis-console .chat-card .chat-proposal-vals { color: #9fb4ff; }
+.aegis-console .chat-card .icon-btn { color: #c9d1e6; }
+.aegis-console .chat-card .chat-op { background: rgba(125, 156, 255, 0.12); border-color: rgba(125, 156, 255, 0.45); color: #c9d6ff; }
+.aegis-console .chat-card .chat-op:hover:not(:disabled) { background: rgba(125, 156, 255, 0.22); }
+.aegis-console .chat-card .chat-op:disabled { background: transparent; color: #6b7490; border-color: rgba(255, 255, 255, 0.1); }
+.aegis-console .chat-card .chat-cta { background: rgba(125, 156, 255, 0.14); border-color: #7d9cff; color: #c9d6ff; }
+.aegis-console .chat-card .chat-proposal, .aegis-console .chat-card .chat-decide { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.12); }
+.aegis-console .chat-card .chat-pick { background: rgba(255, 255, 255, 0.04); border-top-color: rgba(255, 255, 255, 0.1); }
+.aegis-console .chat-card .chat-follow { background: transparent; border-color: rgba(255, 255, 255, 0.18); color: #d5dbea; }
+.aegis-console .chat-card .chat-follow:hover { border-color: #7d9cff; color: #c9d6ff; }
+.aegis-console .chat-card .chat-follow.gap { color: #ff9b9b; }
+.aegis-console .chat-card .chat-follow.act { color: #c9d6ff; border-color: rgba(125, 156, 255, 0.5); }
+.aegis-console .chat-card .chat-decide-state { color: #6fd08f; }
+.aegis-console .chat-card .chat-decide-state.wait { color: #ffc078; }
 /* 아래 입력 막대: 처음에는 예시 질문 칩, 대화가 생기면 「대화 N」 칩(지난 대화 펼치기). 보내기는 둥근 화살표 */
-.chat-bar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(720px, calc(100% - 32px)); display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.chat-intro { text-align: center; }
-.chat-intro p { margin: 0 0 8px; font-size: 12.5px; color: #c3cbe0; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
-.chat-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
-.chat-chip { border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(9, 14, 32, 0.78); color: #e6e9f2; border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
-.chat-chip:hover { border-color: #7d9cff; }
-.chat-bar .chat-form { width: 100%; align-items: center; gap: 8px; padding: 7px 7px 7px 10px; border: 1px solid rgba(125, 156, 255, 0.4); border-radius: 14px; background: rgba(9, 14, 32, 0.92); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
-.chat-bar .chat-input { background: transparent; border: 0; color: #e6e9f2; height: 36px; padding: 0 6px; }
-.chat-bar .chat-input::placeholder { color: #8f99b3; }
-.chat-bar .chat-input:focus { outline: none; }
-.chat-hist { flex: none; height: 28px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); color: #e6e9f2; border-radius: 8px; padding: 0 10px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
-.chat-hist:hover { border-color: #7d9cff; }
-.chat-arrow { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; display: inline-flex; align-items: center; justify-content: center; background: #305eeb; color: #fff; cursor: pointer; box-shadow: 0 0 0 4px rgba(48, 94, 235, 0.25); }
-.chat-arrow:disabled { background: rgba(255, 255, 255, 0.12); color: rgba(255, 255, 255, 0.45); box-shadow: none; cursor: default; }
-.chat-arrow:not(:disabled):hover { background: #2a52d4; }
-.chat-bar .chat-drop { left: 0; right: 0; bottom: calc(100% + 6px); }
+.aegis-console .chat-bar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(720px, calc(100% - 32px)); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.aegis-console .chat-intro { text-align: center; }
+.aegis-console .chat-intro p { margin: 0 0 8px; font-size: 12.5px; color: #c3cbe0; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+.aegis-console .chat-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.aegis-console .chat-chip { border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(9, 14, 32, 0.78); color: #e6e9f2; border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.aegis-console .chat-chip:hover { border-color: #7d9cff; }
+.aegis-console .chat-bar .chat-form { width: 100%; align-items: center; gap: 8px; padding: 7px 7px 7px 10px; border: 1px solid rgba(125, 156, 255, 0.4); border-radius: 14px; background: rgba(9, 14, 32, 0.92); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+.aegis-console .chat-bar .chat-input { background: transparent; border: 0; color: #e6e9f2; height: 36px; padding: 0 6px; }
+.aegis-console .chat-bar .chat-input::placeholder { color: #8f99b3; }
+.aegis-console .chat-bar .chat-input:focus { outline: none; }
+.aegis-console .chat-hist { flex: none; height: 28px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); color: #e6e9f2; border-radius: 8px; padding: 0 10px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.aegis-console .chat-hist:hover { border-color: #7d9cff; }
+.aegis-console .chat-arrow { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; display: inline-flex; align-items: center; justify-content: center; background: #305eeb; color: #fff; cursor: pointer; box-shadow: 0 0 0 4px rgba(48, 94, 235, 0.25); }
+.aegis-console .chat-arrow:disabled { background: rgba(255, 255, 255, 0.12); color: rgba(255, 255, 255, 0.45); box-shadow: none; cursor: default; }
+.aegis-console .chat-arrow:not(:disabled):hover { background: #2a52d4; }
+.aegis-console .chat-bar .chat-drop { left: 0; right: 0; bottom: calc(100% + 6px); }
 /* 관리 화면 창: 아래 입력 막대 위, 답 카드가 열려 있으면 그 왼쪽(입력 막대 · 답 카드는 가리지 않고 어둡게 하지도 않는다) */
-.graph-wrap .ms-wrap { bottom: 84px; }
-.graph-wrap:has(.chat-card) .ms-wrap { right: calc(min(400px, 100% - 32px) + 28px); }
-@media (max-width: 900px) { .graph-wrap:has(.chat-card) .ms-wrap { right: 0; } .chat-card { max-height: 42%; } }
+.aegis-console .graph-wrap .ms-wrap { bottom: 84px; }
+.aegis-console .graph-wrap:has(.chat-card) .ms-wrap { right: calc(min(400px, 100% - 32px) + 28px); }
+/* 붙인 곳의 관리 화면 창 자리: 아래 입력 막대 위, 답 카드가 열려 있으면 그 왼쪽. 창은 문서 맨 위에 뜨고 이 자리의 크기를 따른다.
+   자리는 위쪽 단추 줄(보기 · 전체 화면) 아래, 답 카드와 같은 높이에서 시작한다 */
+.aegis-console .graph-wrap .rs-slot { position: absolute; left: 12px; top: 52px; right: 12px; bottom: 84px; pointer-events: none; }
+.aegis-console .graph-wrap:has(.chat-card) .rs-slot { right: calc(min(400px, 100% - 32px) + 28px); }
+.aegis-console .graph-wrap:has(.chat-intro) .rs-slot { bottom: 184px; }
+@media (max-width: 900px) { .aegis-console .graph-wrap:has(.chat-card) .ms-wrap, .aegis-console .graph-wrap:has(.chat-card) .rs-slot { right: 0; } .aegis-console .chat-card { max-height: 42%; } }

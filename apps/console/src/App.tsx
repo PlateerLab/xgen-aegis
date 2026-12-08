@@ -17,9 +17,11 @@ import { SetupPage } from './pages/SetupPage';
 import { TasksPage } from './pages/TasksPage';
 import { MODEL, buildOntology, levelName, scopeOntology, useOntology, type Applied } from './useOntology';
 import type { LiveSnapshot } from './adapters/xgenAdmin';
-import { LIVE, fetchLive, fetchLiveMeta, putLive } from './cases/live';
+import { LIVE, putLive } from './cases/live';
+import { fetchLive, fetchLiveMeta } from './site/data';
 import { LivePanel } from './ui/LivePanel';
 import { HelpButton } from './ui/Help';
+import type { ChatCommand } from './ui/ChatPanel';
 import { ChangeChip, ChangesPanel } from './ui/ManageKit';
 import { ManageProvider, useManage } from './custom';
 import { agentsFor } from './model/lineage';
@@ -87,6 +89,8 @@ function AppInner() {
   // 보는 역할: 머리 줄 · 대시보드에서 고른 담당자(model/viewpoint.ts). 고르면 메뉴 · 관제 그래프 · 요소 · 대화가 그 담당자가 맡는 범위로 바뀐다
   const [roleLens, setRoleLens] = useState<string | null>(null);
   const [lensReq, setLensReq] = useState<{ id: number; label: string; ids: string[]; text: string } | null>(null);
+  // 대시보드 대화가 넘긴 보기 말(관제로 오며 한 번 따른다)
+  const [mapCmd, setMapCmd] = useState<{ id: number; c: ChatCommand } | null>(null);
   const [applied, setApplied] = useState<Applied | null>(null);
   const [live, setLive] = useState<LiveSnapshot>(LIVE.snap);
   const [liveVersion, setLiveVersion] = useState(0);
@@ -390,7 +394,7 @@ function AppInner() {
               selected={selected}
               onSelect={setSelected}
               onCenter={(id) => { chooseRoot(id); setSelected(null); setMapView('explore'); setPage('map'); }}
-              onGo={go}
+              onGo={(c, q) => { if (c) setMapCmd({ id: Date.now(), c }); go('map', q); }}
             />
           )}
           {page === 'desk' && (
@@ -408,7 +412,7 @@ function AppInner() {
           {page === 'resources' && <ResourcePage ont={view} selected={selected} onSelect={setSelected} onCenter={(id) => { chooseRoot(id); setSelected(null); setMapView('explore'); setPage('map'); }} />}
           {page === 'infra' && <InfraPage ont={view} selected={selected} onSelect={setSelected} onCenter={(id) => { setSelected(id); setMapView('universe'); setPage('map'); }} />}
           {page === 'map' && (
-            <MapPage lens={lensReq} onLens={() => setLensReq(null)} ont={view} selected={selected} onSelect={setSelected} question={question} onQuestion={(q) => { setQuestion(q); setSelected(null); if (q) setMenuFocus(null); }} view={mapView} onView={(v) => { setMapView(v); setSelected(null); }} menuFocus={menuFocus} onMenuFocus={() => setMenuFocus(null)} root={root} onRoot={(id) => { chooseRoot(id); setSelected(null); }} hubFocus={hubFocus} onHubFocus={setHubFocus} full={full} onFull={setFullScreen} flash={flash} />
+            <MapPage lens={lensReq} onLens={() => setLensReq(null)} ont={view} selected={selected} onSelect={setSelected} question={question} onQuestion={(q) => { setQuestion(q); setSelected(null); if (q) setMenuFocus(null); }} view={mapView} onView={(v) => { setMapView(v); setSelected(null); }} menuFocus={menuFocus} onMenuFocus={() => setMenuFocus(null)} root={root} onRoot={(id) => { chooseRoot(id); setSelected(null); }} hubFocus={hubFocus} onHubFocus={setHubFocus} full={full} onFull={setFullScreen} flash={flash} cmd={mapCmd} />
           )}
           {page === 'matrix' && <MatrixPage ont={view} applied={!!applied} onSelect={(id) => { setSelected(id); setPage('data'); }} />}
           {page === 'setup' && (

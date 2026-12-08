@@ -1,5 +1,6 @@
 // 관리 조작 공용 부품: 조작 버튼 · 입력 창 · 확인 창 · 결재 판정 줄 · 변경 목록 · 결재함.
-// 전부 저장소(useManage)를 쓰고, 부르는 쪽은 온톨로지와 대상만 넘긴다. 변경은 브라우저에만 저장된다.
+// 전부 저장소(useManage)를 쓰고, 부르는 쪽은 온톨로지와 대상만 넘긴다. 조작의 길은 붙인 곳이 정한다(host().actions):
+// local 은 이 화면 안의 모의 변경(브라우저에만 저장), product 는 그 일을 하는 제품 관리 화면을 띄운다(저장 · 결재는 제품 화면이 한다).
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -11,6 +12,8 @@ import {
 import { OT, fmtValue } from '../model/schema';
 import type { Obj, World } from '../model/world';
 import type { Ontology } from '../useOntology';
+import { host } from '../host';
+import type { ScreenOpen } from './ManageScreen';
 import '../manage.css';
 
 const stop = (e: MouseEvent) => e.stopPropagation();
@@ -61,7 +64,7 @@ function Modal({ label, onClose, children }: { label: string; onClose: () => voi
     <div className="mg-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} onClick={stop} onDoubleClick={stop} onKeyDown={(e) => e.stopPropagation()}>
       <div className="mg-dialog" role="dialog" aria-modal="true" aria-label={label} ref={box}>{children}</div>
     </div>,
-    document.body,
+    host().portalRoot(),
   );
 }
 
@@ -302,7 +305,22 @@ export function OpDialog({ ont, op, target, actor, preset, onClose, onDone }: {
   );
 }
 
-/** 조작 하나를 여는 방법: 입력 칸이 있으면 입력 창, 확인이 있으면 확인 창, 둘 다 없으면 바로 실행. */
+// 제품 화면에 없는 조치(어느 화면 계약도 부르지 않는 API)는 제품에 붙인 화면에서 열 화면이 없다
+const offProduct = (def: OpDef, ctx: OpCtx) => host().actions === 'product' && tabOf(def, ctx) === null;
+/** 누를 수 없는 까닭: 조작의 조건, 제품에 붙인 화면이면 제품 화면에 없는 조치 */
+const whyOff = (def: OpDef, ctx: OpCtx) => disabledOf(def, ctx) ?? (offProduct(def, ctx) ? `${NO_TAB}(제품 보강 필요)` : null);
+const OPEN_TITLE = '그 일을 하는 제품 관리 화면을 엽니다';
+
+/** 조작 하나를 제품 관리 화면으로 여는 요청: 그 조작을 하는 화면 · 대상 · 미리 채울 값. 누를 수 없는 조작이면 까닭(off). 대화가 말로 고른 조작도 이 길로 연다 */
+export function opOpen(w: World, def: OpDef, target: string | null, actor: string | null, preset?: Values): { open: ScreenOpen; off: null } | { open: null; off: string } {
+  const ctx = ctxFor(w, def, target, actor);
+  const off = whyOff(def, ctx);
+  if (off) return { open: null, off };
+  const menu = menuOf(def, ctx);
+  return { open: { focus: target, op: def.id, preset, ...(menu && menu !== NO_TAB ? { menu } : {}) }, off: null };
+}
+
+/** 조작 하나를 여는 방법: 입력 칸이 있으면 입력 창, 확인이 있으면 확인 창, 둘 다 없으면 바로 실행. 제품에 붙인 화면이면 그 일을 하는 제품 관리 화면을 띄운다 */
 function useOp(ont: Ontology, target: string | null, actor: string | null, onDone?: (r: RunResult) => void, preset?: Values) {
   const mg = useManage();
   const w = ont.world;
@@ -318,6 +336,7 @@ function useOp(ont: Ontology, target: string | null, actor: string | null, onDon
   // ask: 확인 없이 바로 실행되는 조작도 확인 창을 먼저 띄운다
   const start = (def: OpDef, ask = false) => {
     setError(null);
+    if (host().actions === 'product') { const r = opOpen(w, def, target, actor, preset); if (r.open) mg.open?.(r.open); else setError(r.off); return; }
     const ctx = ctxFor(w, def, target, actor);
     if (fieldsOf(def, ctx).length) { setOpen({ def, form: true }); return; }
     const invalid = def.validate?.({}, ctx);
@@ -417,33 +436,33 @@ export function OpBar({ ont, target, ops, actor, compact, max = 2, moreLabel = '
   });
   const button = (d: OpDef, cls: string) => {
     const c = cOf(d);
-    const why = disabledOf(d, c);
+    const why = whyOff(d, c);
     return (
       <span key={d.id} className="mg-op-wrap">
-        <button type="button" className={`${cls} ${isDanger(d, c) ? 'mg-danger' : ''}`} data-op={d.id} disabled={!!why} title={why ?? undefined} onClick={(e) => { e.stopPropagation(); setMenu(null); op.start(d); }}>{labelOf(d, c)}</button>
+        <button type="button" className={`${cls} ${isDanger(d, c) ? 'mg-danger' : ''}`} data-ui-id="ao-op" data-op={d.id} disabled={!!why} title={why ?? (host().actions === 'product' ? OPEN_TITLE : undefined)} onClick={(e) => { e.stopPropagation(); setMenu(null); op.start(d); }}>{labelOf(d, c)}</button>
         {why && !compact ? <span className="mg-why">{why}</span> : null}
       </span>
     );
   };
   return (
-    <span className={`mg-bar ${compact ? 'compact' : ''}`} onClick={stop} onDoubleClick={stop}>
+    <span data-ui-id="ao-op-bar" className={`mg-bar ${compact ? 'compact' : ''}`} onClick={stop} onDoubleClick={stop}>
       {compact ? head.map((d) => button(d, 'mg-op')) : titled(head, 'btn small mg-op', 'mg-group-head')}
       {lost.length ? <span className="muted sm" data-mg="lost" title={lost.join(', ')}>이 설치에 없는 조작 {lost.length}개</span> : null}
       {rest.length > 0 && (
         <button
-          type="button" className="mg-op mg-more" aria-haspopup="menu" aria-expanded={!!menu}
+          type="button" className="mg-op mg-more" data-ui-id="ao-op-more" aria-haspopup="menu" aria-expanded={!!menu}
           onMouseDown={stop}
           onClick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setMenu(menu ? null : { x: r.left, top: r.top, bottom: r.bottom }); }}
         >{moreLabel}</button>
       )}
       {menu && createPortal(
-        <div
+        <div data-ui-id="ao-op-menu"
           ref={menuEl} className="mg-menu" role="menu" onMouseDown={stop} onClick={stop}
           style={place ? { left: place.left, top: place.top, maxHeight: place.maxHeight, overflowY: place.maxHeight ? 'auto' : undefined } : { left: menu.x, top: menu.bottom + 4, visibility: 'hidden' }}
         >
           {titled(rest, 'mg-menu-item', 'mg-menu-head')}
         </div>,
-        document.body,
+        host().portalRoot(),
       )}
       {op.error ? <span className="mg-error inline" data-mg="error" role="alert">{op.error}</span> : null}
       {op.layer}
@@ -473,7 +492,7 @@ export function OpButton({ ont, op, target = null, actor, preset, label, classNa
   const who = resolveActor(w, target, actor);
   const runner = useOp(ont, target, who, onDone, preset);
   const ctx = def ? ctxFor(w, def, target, who) : null;
-  const why = def && ctx ? disabledOf(def, ctx) : null;
+  const why = def && ctx ? whyOff(def, ctx) : null;
   const usable = !!def && !!ctx && applies(def, ctx) && !why;
   useEffect(() => {
     if (auto && usable && def) { onAuto?.(); runner.start(def, ask); }
@@ -482,7 +501,7 @@ export function OpButton({ ont, op, target = null, actor, preset, label, classNa
   if (!applies(def, ctx)) return runner.layer ? <>{runner.layer}</> : null;
   return (
     <>
-      <button type="button" className={className ?? 'btn small'} data-op={def.id} disabled={!!why} title={why ?? undefined} onClick={(e) => { e.stopPropagation(); runner.start(def); }}>{label ?? labelOf(def, ctx)}</button>
+      <button type="button" className={className ?? 'btn small'} data-ui-id="ao-op-one" data-op={def.id} disabled={!!why} title={why ?? (host().actions === 'product' ? OPEN_TITLE : undefined)} onClick={(e) => { e.stopPropagation(); runner.start(def); }}>{label ?? labelOf(def, ctx)}</button>
       {runner.error ? <span className="mg-error inline" data-mg="error" role="alert">{runner.error}</span> : null}
       {runner.layer}
     </>
@@ -510,6 +529,12 @@ export function DecideBar({ ont, request, compact, onDone, allow }: { ont: Ontol
   const [error, setError] = useState<string | null>(null);
   const doc = w.get(request);
   if (!doc || doc.type !== 'ApprovalRequest' || doc.props.status !== 'pending') return null;
+  // 제품에 붙인 화면: 승인 · 반려 · 회수는 결재 화면에서 한다(그 화면을 띄운다)
+  if (host().actions === 'product') return (
+    <span data-ui-id="ao-op-bar" className={`mg-bar ${compact ? 'compact' : ''}`} onClick={stop} onDoubleClick={stop}>
+      <button type="button" className={compact ? 'mg-op' : 'btn small mg-op'} data-ui-id="ao-decide" title="결재 화면에서 승인 · 반려 · 회수합니다" onClick={(e) => { e.stopPropagation(); mg.open?.({ focus: request }); }}>결재 화면에서 처리</button>
+    </span>
+  );
   const done = (d: 'approve' | 'reject' | 'cancel', why?: string) => { mg.decide(w, request, d, why); setAsk(null); setNote(''); onDone?.(); };
   const reject = () => {
     if (!note.trim()) { setError('반려 사유가 입력되지 않아 반려하지 못했습니다. 사유를 입력하십시오.'); return; }
@@ -519,7 +544,7 @@ export function DecideBar({ ont, request, compact, onDone, allow }: { ont: Ontol
   const can = (d: Decision) => !allow || allow.includes(d);
   if (allow && !allow.length) return null;
   return (
-    <span className={`mg-bar ${compact ? 'compact' : ''}`} onClick={stop} onDoubleClick={stop}>
+    <span data-ui-id="ao-op-bar" className={`mg-bar ${compact ? 'compact' : ''}`} onClick={stop} onDoubleClick={stop}>
       {can('approve') ? <button type="button" className={`${cls} mg-approve`} data-decide="approve" onClick={() => done('approve')}>승인</button> : null}
       {can('reject') ? <button type="button" className={`${cls} mg-danger`} data-decide="reject" onClick={() => { setError(null); setAsk('reject'); }}>반려</button> : null}
       {can('cancel') ? <button type="button" className={cls} data-decide="cancel" onClick={() => setAsk('cancel')}>회수</button> : null}

@@ -8,7 +8,8 @@ import {
   actionOf, deskHash, gateOf, initialValues, isApplied, opsFor, ownerOf, presetFor, productOnlyFor, requestInfo, shortcutsFor, touched,
   type ChangeSet, type OpCtx,
 } from '../model/manage';
-import { KIND_LABEL, SEVERITY_LABEL, partialNoteOf, type Finding } from '../model/rules';
+import { KIND_LABEL, SEVERITY_LABEL, basisNoteOf, partialNoteOf, type Finding } from '../model/rules';
+import { host, type SelectProps } from '../host';
 import type { Ontology } from '../useOntology';
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { RESULT_LABEL, judge, judgeDeploy, runners } from '../model/toolJudge';
@@ -44,7 +45,7 @@ function Sec({ k, title, open: def = false, children }: { k: string; title: Reac
   const open = isOpen(k, def);
   return (
     <section data-section={k} className={`fold ${open ? 'open' : ''}`}>
-      <h4><button type="button" className="fold-head" aria-expanded={open} onClick={() => toggle(k, def)}>{title}<span className="fold-mark" aria-hidden>{open ? '▾' : '▸'}</span></button></h4>
+      <h4><button data-ui-id="ao-panel-fold" type="button" className="fold-head" aria-expanded={open} onClick={() => toggle(k, def)}>{title}<span className="fold-mark" aria-hidden>{open ? '▾' : '▸'}</span></button></h4>
       {open ? children : null}
     </section>
   );
@@ -107,12 +108,14 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
   const o = w.get(id);
   if (!o) return null;
   const t = OT[o.type];
+  // 제품에 붙으면 값은 읽기만 한다. 바꾸는 일은 [관리 화면에서 열기] · 조작 단추가 띄우는 제품 관리 화면이 한다
+  const hosted = host().actions === 'product';
   // 직접 수정 대상: 통제, 도구 · 자원, 데이터 · 모델 그룹과 역할(관리자가 정하는 값). 사용자 · 에이전트 · 로그는 동기화 데이터라 수정하지 않는다
-  const editable = t.group === 'control' || t.group === 'means' || t.group === 'asset' || o.type === 'Role';
+  const editable = !hosted && (t.group === 'control' || t.group === 'means' || t.group === 'asset' || o.type === 'Role');
   const changes = mg.changes.filter((c) => touches(c, id));
   const local = marks.objects.has(id) || changes.some(isApplied);
   // 사용자별 관리 화면에서 그 사용자 자신을 보는 중이면 다시 그 화면으로 가는 버튼을 내지 않는다
-  const toDesk = o.type === 'Person' && actor !== id;
+  const toDesk = !hosted && o.type === 'Person' && actor !== id;
   const SEV = { high: 0, mid: 1, low: 2 } as const;
   const mine: Finding[] = itemGaps(w, findings, id).slice().sort((a, b) => SEV[a.severity] - SEV[b.severity]);
   const gapHead = o.type === 'Agent' ? '보완 항목(구성 포함)' : o.type === 'Person' ? '관련 보완 항목' : wideGaps(o.type) ? '보완 항목(전체 Geny)' : '보완 항목';
@@ -160,14 +163,15 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
           <div className="panel-type">{[...ancestors(o.type)].reverse().slice(1).filter((a) => a.label !== t.label).map((a) => a.label + ' › ').join('')}{t.label} <span className="mono">{t.apiName}</span></div>
           <div className="panel-name">{o.title}{local ? <> <span className="chip chip-info">로컬 변경</span></> : null}</div>
         </div>
-        <button className="icon-btn" onClick={onClose} aria-label="닫기">×</button>
+        <button type="button" data-ui-id="ao-panel-close" className="icon-btn" onClick={onClose} aria-label="닫기">×</button>
       </div>
 
       <FoldCtx.Provider value={fold}>
       <div className="panel-body" ref={body}>
-        {(onRecenter || toDesk) && (
+        {(hosted || onRecenter || toDesk) && (
           <div className="panel-actions">
-            {onRecenter ? <button className="btn small" onClick={() => onRecenter(id)}>{o.type === 'Person' ? 'Geny 관계도 보기' : '중심 이동'}</button> : null}
+            {hosted ? <button type="button" data-ui-id="ao-panel-screen" className="btn small" title="이 항목을 다루는 제품 관리 화면을 그래프 위에 엽니다" onClick={() => mg.open?.({ focus: o.id })}>관리 화면에서 열기</button> : null}
+            {onRecenter ? <button type="button" data-ui-id="ao-panel-recenter" className="btn small" onClick={() => onRecenter(id)}>{o.type === 'Person' ? 'Geny 관계도 보기' : '중심 이동'}</button> : null}
             {toDesk ? <> <button className="btn small" onClick={() => { window.location.hash = deskHash(id); }}>사용자별 관리</button></> : null}
           </div>
         )}
@@ -196,7 +200,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
             {allProps ? <div className="kv-row"><dt>식별자</dt><dd className="mono">{o.id}</dd></div> : null}
             {allProps ? <div className="kv-row"><dt>원천</dt><dd className="mono">{t.source}</dd></div> : null}
           </dl>
-          <button type="button" className="btn-text sm" onClick={() => setAllProps(!allProps)}>{allProps ? '접기' : `속성 전체 ${t.props.length + 2}`}</button>
+          <button data-ui-id="ao-panel-props-all" type="button" className="btn-text sm" onClick={() => setAllProps(!allProps)}>{allProps ? '접기' : `속성 전체 ${t.props.length + 2}`}</button>
         </section>
 
         {parts.length > 0 && (
@@ -206,7 +210,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
                 <div className="rel-name">{label} {xs.length}</div>
                 <div className="rel-items">
                   {xs.slice(0, PART_LIMIT).map((x) => (
-                    <button key={x.id} className="rel-item" onClick={() => onSelect(x.id)}>{x.title}</button>
+                    <button data-ui-id="ao-panel-rel" key={x.id} className="rel-item" onClick={() => onSelect(x.id)}>{x.title}</button>
                   ))}
                   {xs.length > PART_LIMIT ? <span className="muted sm">외 {xs.length - PART_LIMIT}개</span> : null}
                 </div>
@@ -239,13 +243,13 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
               const status = a.props.exists === false ? '결재 행위 없음' : a.props.required ? '결재 필수' : '결재 안 함';
               return (
                 <div key={a.id} className="chain">
-                  <button className="link-btn" onClick={() => onSelect(a.id)}>{a.title}</button>
+                  <button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(a.id)}>{a.title}</button>
                   <span className={a.props.exists === false ? 'chip chip-bad' : a.props.required ? 'muted sm' : 'chip chip-warn'}>{status}</span>
                   {a.props.required && (
                     <div className="chain-path">
-                      {line ? <button className="link-btn" onClick={() => onSelect(line.id)}>{line.title}</button> : <span className="muted">결재선 요청자 선택</span>}
-                      {form && <> → <button className="link-btn" onClick={() => onSelect(form.id)}>{form.title}</button></>}
-                      {ev && <> → <button className="link-btn" onClick={() => onSelect(ev.id)}>{ev.title}</button></>}
+                      {line ? <button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(line.id)}>{line.title}</button> : <span className="muted">결재선 요청자 선택</span>}
+                      {form && <> → <button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(form.id)}>{form.title}</button></>}
+                      {ev && <> → <button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(ev.id)}>{ev.title}</button></>}
                     </div>
                   )}
                 </div>
@@ -255,7 +259,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
               <div className="chain">
                 <span className="muted">통제 정책</span>{' '}
                 {policies.map((p) => (
-                  <button key={p.id} className="link-btn" onClick={() => onSelect(p.id)}>{p.title}</button>
+                  <button data-ui-id="ao-panel-link" key={p.id} className="link-btn" onClick={() => onSelect(p.id)}>{p.title}</button>
                 ))}
               </div>
             )}
@@ -269,11 +273,12 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
               // 기준이 운영 설정이면 설정 키를 보조 줄에 고정폭으로 함께 적는다(조치 문장은 설정 이름과 값 이름으로 적는다)
               const anchor = f.anchor ? w.get(f.anchor) : undefined;
               const key = anchor?.type === 'Setting' && typeof anchor.props.key === 'string' ? anchor.props.key : '';
-              // 이 공백이 기댄 제품 사실 가운데 근거 줄이 바뀐 것(scan-facts): 판정은 하되 다시 확인할 것으로 적는다
+              // 이 공백이 기댄 제품 사실 가운데 근거 줄이 바뀌었거나 이 서버 판을 확인하지 못한 것: 판정은 하되 그 근거를 함께 적는다
+              const basis = basisNoteOf(w, f);
               const recheck = (g: typeof f) => [...new Set([g.anchor, ...g.affected])].map((id) => (id ? w.get(id) : undefined)).filter((o) => Array.isArray(o?.props.staleRefs) && (o!.props.staleRefs as unknown[]).length).map((o) => o!.title);
               return (
                 <div key={f.id} className={`finding sev-${f.severity} ${openGap === f.id ? 'open' : ''}`}>
-                  <button type="button" className="finding-row" aria-expanded={openGap === f.id} onClick={() => setOpenGap(openGap === f.id ? null : f.id)}>
+                  <button data-ui-id="ao-panel-gap" type="button" className="finding-row" aria-expanded={openGap === f.id} onClick={() => setOpenGap(openGap === f.id ? null : f.id)}>
                     <span className={`finding-sev ${f.severity === 'high' ? 'bad-text' : 'muted'}`}>{SEVERITY_LABEL[f.severity]}</span>
                     <span className="finding-title">{f.title}</span>
                   </button>
@@ -281,14 +286,14 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
                     <>
                       <div className="finding-fix"><span className="muted sm">{KIND_LABEL[f.kind]} · </span>{f.fix}</div>
                       <div className="finding-where">{f.where}{key ? <span className="mono"> · {key}</span> : null}</div>
-                      {recheck(f).length ? <div className="muted sm">근거 재확인 필요: {recheck(f).join(', ')}(제품 코드의 근거 줄이 사실을 읽은 뒤 바뀜)</div> : null}
+                      {basis ? <div className="muted sm">{basis}: {recheck(f).join(', ')}</div> : null}
                       {partialNoteOf(f) ? <div className="muted sm">{partialNoteOf(f)}: 읽은 항목만으로 판정</div> : null}
                     </>
                   ) : null}
                 </div>
               );
             })}
-            {mine.length > GAP_PREVIEW && <button className="btn-text" onClick={() => setAllGaps(!allGaps)}>{allGaps ? '접기' : `나머지 ${mine.length - GAP_PREVIEW}건 보기`}</button>}
+            {mine.length > GAP_PREVIEW && <button data-ui-id="ao-panel-gaps-all" className="btn-text" onClick={() => setAllGaps(!allGaps)}>{allGaps ? '접기' : `나머지 ${mine.length - GAP_PREVIEW}건 보기`}</button>}
           </section>
         )}
 
@@ -300,7 +305,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
               <ol className="steps">
                 {lineSteps.map((s) => (
                   <li key={s.order}>
-                    {s.who ? <button className="link-btn" onClick={() => onSelect(s.who!.id)}>{s.who.title}</button> : <span className="muted">요청자 지정</span>}
+                    {s.who ? <button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(s.who!.id)}>{s.who.title}</button> : <span className="muted">요청자 지정</span>}
                     {s.who?.type === 'Role' ? (s.members.length ? <span className="muted"> · 담당 {s.members.map((p) => p.title).join(', ')}</span> : <span className="bad-text"> · 담당자 없음</span>) : null}
                   </li>
                 ))}
@@ -334,7 +339,7 @@ export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = fa
                   {g.ids.map((x) => {
                     const ob = w.get(x);
                     if (!ob) return null;
-                    return <button key={x} className="rel-item" onClick={() => onSelect(x)}>{ob.title}</button>;
+                    return <button data-ui-id="ao-panel-rel" key={x} className="rel-item" onClick={() => onSelect(x)}>{ob.title}</button>;
                   })}
                 </div>
               </div>
@@ -371,7 +376,7 @@ function ManageBox({ ont, o, actor, changes, onSelect, onClose }: { ont: Ontolog
   const productOnly = productOnlyFor(o);
   if (!info && !defs.length && !shortcuts.length && !gates.size && !changes.length && !productOnly.length) return null;
   const recent = [...changes].reverse();
-  const link = (x: Obj | undefined, none: string) => (x ? <button className="link-btn" onClick={() => onSelect(x.id)}>{x.title}</button> : none);
+  const link = (x: Obj | undefined, none: string) => (x ? <button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(x.id)}>{x.title}</button> : none);
   return (
     <section>
       <h4>관리</h4>
@@ -413,7 +418,7 @@ function ManageBox({ ont, o, actor, changes, onSelect, onClose }: { ont: Ontolog
         return (
           <div key={key} className="chain">
             <span className="muted">결재 대상 행위 ·</span>
-            {a ? <button className="link-btn" onClick={() => onSelect(a.id)}>{a.title}</button> : <span className="mono">{key}</span>}
+            {a ? <button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(a.id)}>{a.title}</button> : <span className="mono">{key}</span>}
             <span className={g.kind === 'missing' ? 'chip chip-bad' : g.kind === 'off' ? 'chip chip-warn' : 'muted sm'}>{g.kind === 'missing' ? '결재 행위 없음' : g.kind === 'off' ? '결재 필수 꺼짐' : '결재 필수'}</span>
             {g.kind === 'exempt' ? <span className="muted sm">· 슈퍼유저 면제</span> : null}
           </div>
@@ -476,13 +481,13 @@ function UsageBox({ w, agent, onSelect }: { w: World; agent: Obj; onSelect: (id:
         {who.length > 0 && (
           <div className="kv-row">
             <dt>실행 사용자</dt>
-            <dd className="chips">{who.slice(0, 4).map((p) => <button key={p.id} className="link-btn" onClick={() => onSelect(p.id)}>{p.title}</button>)}{who.length > 4 ? <span className="muted sm">외 {who.length - 4}명</span> : null}</dd>
+            <dd className="chips">{who.slice(0, 4).map((p) => <button data-ui-id="ao-panel-link" key={p.id} className="link-btn" onClick={() => onSelect(p.id)}>{p.title}</button>)}{who.length > 4 ? <span className="muted sm">외 {who.length - 4}명</span> : null}</dd>
           </div>
         )}
         {model && (
           <div className="kv-row">
             <dt>사용 모델</dt>
-            <dd className="chips"><button className="link-btn" onClick={() => onSelect(model.id)}>{model.props.modelId || model.title}</button><ModelChips model={model} /></dd>
+            <dd className="chips"><button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(model.id)}>{model.props.modelId || model.title}</button><ModelChips model={model} /></dd>
           </div>
         )}
         {serving.map((sv) => {
@@ -510,8 +515,8 @@ function UsageBox({ w, agent, onSelect }: { w: World; agent: Obj; onSelect: (id:
               const pct = limited ? usagePct(r) : null;
               const held = typeof r.props.heldFiles === 'number' ? r.props.heldFiles : 0;
               return (
-                <tr key={r.id} className="clickable" onClick={() => onSelect(r.id)}>
-                  <td><button className="link-btn">{OT[r.type].label}</button>{held > 0 ? <div className="muted sm">보류 {held.toLocaleString('ko-KR')}개</div> : null}</td>
+                <tr data-ui-id="ao-panel-row" key={r.id} className="clickable" onClick={() => onSelect(r.id)}>
+                  <td><button data-ui-id="ao-panel-link" className="link-btn">{OT[r.type].label}</button>{held > 0 ? <div className="muted sm">보류 {held.toLocaleString('ko-KR')}개</div> : null}</td>
                   <td className="num">{fmtMB(limited ? r.props.usedMB : r.props.sizeMB)}</td>
                   <td className="num">{limited ? fmtValue(r.type, 'quotaMB', r.props.quotaMB) : '-'}</td>
                   <td>{state ? <span className={USAGE_CHIP[state]}>{USAGE_LABEL[state]}{pct !== null ? ` ${pct}%` : ''}</span> : r.props.readOnly ? <span className="muted">읽기 전용</span> : '-'}</td>
@@ -540,11 +545,11 @@ function PersonUsage({ w, person, onSelect }: { w: World; person: Obj; onSelect:
         <div className="kv-row">
           <dt>실행 에이전트</dt>
           <dd className="chips">
-            {ran.slice(0, 4).map((a) => <button key={a.id} className="link-btn" onClick={() => onSelect(a.id)}>{a.title}</button>)}
+            {ran.slice(0, 4).map((a) => <button data-ui-id="ao-panel-link" key={a.id} className="link-btn" onClick={() => onSelect(a.id)}>{a.title}</button>)}
             <span className="muted sm">{ran.length > 4 ? `외 ${ran.length - 4}개 · ` : ''}작업 중 Geny 포함 {all.toLocaleString('ko-KR')}개</span>
           </dd>
         </div>
-        {workers.length > 0 && <div className="kv-row"><dt>샌드박스 워커</dt><dd className="chips">{workers.map((x) => <button key={x.id} className="link-btn" onClick={() => onSelect(x.id)}>{x.title}</button>)}</dd></div>}
+        {workers.length > 0 && <div className="kv-row"><dt>샌드박스 워커</dt><dd className="chips">{workers.map((x) => <button data-ui-id="ao-panel-link" key={x.id} className="link-btn" onClick={() => onSelect(x.id)}>{x.title}</button>)}</dd></div>}
       </dl>
     </Sec>
   );
@@ -588,7 +593,7 @@ const toSection = (e: MouseEvent<HTMLElement>, section: string) => {
 /** 토큰 현황: 상세 맨 위에 사용량과 적용 한도를 한 줄씩 보인다. 에이전트는 기본 실행 주체의 판정 결과, 사용자는 지배하는 한도와 남은 한도, 모델은 모델별 한도. */
 function TokenSummary({ w, o }: { w: World; o: Obj }) {
   const row = (label: string, body: ReactNode) => <div className="kv-row"><dt>{label}</dt><dd>{body}</dd></div>;
-  const more = (section: string, label: string) => <button type="button" className="btn-text sm" onClick={(e) => toSection(e, section)}>{label}</button>;
+  const more = (section: string, label: string) => <button data-ui-id="ao-panel-section" type="button" className="btn-text sm" onClick={(e) => toSection(e, section)}>{label}</button>;
   let rows: ReactNode;
   if (o.type === 'Agent') {
     const tokens = num(o.props.tokens90d);
@@ -653,6 +658,14 @@ function TokenSummary({ w, o }: { w: World; o: Obj }) {
   );
 }
 
+/** 판정 구역의 실행 사용자 선택지 한 줄: 사용자 이름(슈퍼유저면 표시) */
+const personOption = (w: World, p: string) => ({ value: p, label: (w.get(p)?.title ?? '') + (w.get(p)?.props.isSuperuser ? ' (슈퍼유저)' : '') });
+/** 선택 상자: 붙인 곳의 부품(제품이면 제품의 선택 상자) */
+function Pick(p: SelectProps) {
+  const S = host().Select;
+  return <S {...p} />;
+}
+
 /** 토큰 한도 판정: 이 사용자(또는 배포 · 앱 호출) × 이 Geny × 이 Geny 의 모델에 어느 정책이 적용되고 남은 한도가 얼마인가. */
 function TokenBox({ w, agentId, onSelect }: { w: World; agentId: string; onSelect: (id: string) => void }) {
   const { people, deployed, hasApp, rsi, scheduler, first } = tokenCallers(w, agentId);
@@ -664,13 +677,13 @@ function TokenBox({ w, agentId, onSelect }: { w: World; agentId: string; onSelec
     <Sec k="token-judge" title="토큰 한도 판정">
       <div className="judge-pick">
         <span className="muted sm">실행 사용자</span>
-        <select value={who} onChange={(e) => setWho(e.target.value)}>
-          {people.map((p) => <option key={p} value={p}>{w.get(p)?.title}{w.get(p)?.props.isSuperuser ? ' (슈퍼유저)' : ''}</option>)}
-          {deployed && <option value="@deploy">배포 호출(주인 할당량)</option>}
-          {hasApp && <option value="@app">앱 LLM(주인 할당량)</option>}
-          {rsi && <option value="@rsi">RSI 정리(주인 할당량)</option>}
-          {scheduler && <option value="@schedule">예약 작업(등록한 사용자 할당량)</option>}
-        </select>
+        <Pick uiId="ao-panel-token-who" size="sm" ariaLabel="실행 사용자" value={who} onChange={setWho} options={[
+          ...people.map((p) => personOption(w, p)),
+          ...(deployed ? [{ value: '@deploy', label: '배포 호출(주인 할당량)' }] : []),
+          ...(hasApp ? [{ value: '@app', label: '앱 LLM(주인 할당량)' }] : []),
+          ...(rsi ? [{ value: '@rsi', label: 'RSI 정리(주인 할당량)' }] : []),
+          ...(scheduler ? [{ value: '@schedule', label: '예약 작업(등록한 사용자 할당량)' }] : []),
+        ]} />
       </div>
       <div className="chain">
         <span className={TOKEN_CHIP[j.result] || undefined}>{TOKEN_RESULT_LABEL[j.result]}</span>
@@ -689,7 +702,7 @@ function TokenBox({ w, agentId, onSelect }: { w: World; agentId: string; onSelec
               </tr>
               {l.policies.map((p) => (
                 <tr key={p.policy}>
-                  <td><button className="link-btn" onClick={() => onSelect(p.policy)}>{w.get(p.policy)?.title ?? p.policy}</button>{p.pool ? <div className="muted sm">풀 합산</div> : null}</td>
+                  <td><button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(p.policy)}>{w.get(p.policy)?.title ?? p.policy}</button>{p.pool ? <div className="muted sm">풀 합산</div> : null}</td>
                   <td className="num">{fmtTokens(p.limit)}</td>
                   <td className="num">{fmtTokens(p.used)}</td>
                   <td className={`num ${p.exceeded ? (p.onExceed === 'block' ? 'tone-bad' : 'tone-warn') : ''}`}>{fmtTokens(p.remaining)}</td>
@@ -727,7 +740,7 @@ function PersonTokenBox({ w, personId, onSelect }: { w: World; personId: string;
               </tr>
               {rows.map((r) => (
                 <tr key={r.policy.id}>
-                  <td><button className="link-btn" onClick={() => onSelect(r.policy.id)}>{r.policy.title}</button></td>
+                  <td><button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(r.policy.id)}>{r.policy.title}</button></td>
                   <td className="num">{fmtTokens(r.limit)}</td>
                   <td className="num">{fmtTokens(r.used)}</td>
                   <td className={`num ${r.used >= r.limit ? (r.onExceed === 'block' ? 'tone-bad' : 'tone-warn') : ''}`}>{fmtTokens(r.remaining)}</td>
@@ -755,7 +768,7 @@ function MembersBox({ w, policy, onSelect }: { w: World; policy: Obj; onSelect: 
           <tbody>
             {members.slice(0, ROW_LIMIT).map((m) => (
               <tr key={m.person} className={m.included ? '' : 'muted'}>
-                <td><button className="link-btn" onClick={() => onSelect(m.person)}>{w.get(m.person)?.title ?? m.person}</button></td>
+                <td><button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(m.person)}>{w.get(m.person)?.title ?? m.person}</button></td>
                 <td className="num">{fmtTokens(m.used)}</td>
                 <td className="num">{m.included ? fmtTokens(limit - usedTokens(w, policy.id, m.person)) : '-'}</td>
                 <td className="sm">{m.governedBy ? targetLabel(m.governedBy) : '-'}</td>
@@ -777,7 +790,7 @@ function PolicyList({ policies, onSelect }: { policies: Obj[]; onSelect: (id: st
     <>
       {[...policies].sort((a, b) => active(a) - active(b)).map((p) => (
         <div key={p.id} className="chain">
-          <button className="link-btn" onClick={() => onSelect(p.id)}>{p.title}</button>
+          <button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(p.id)}>{p.title}</button>
           <span className="muted sm">{p.props.active === true ? '활성' : p.props.origin === 'recommended' ? '권고 · 미등록' : '꺼짐'}</span>
           <div className="chain-path">
             {fmtValue('TokenQuotaPolicy', 'period', p.props.period)} · {fmtValue('TokenQuotaPolicy', 'scope', p.props.scope)} · 한도 {fmtTokens(p.props.tokenLimit)} 토큰 · {fmtValue('TokenQuotaPolicy', 'onExceed', p.props.onExceed)}
@@ -799,9 +812,9 @@ function ModelBox({ w, modelId, onSelect }: { w: World; modelId: string; onSelec
         {agents.length ? (
           <div className="rel-items">
             {(all ? agents : agents.slice(0, GENY_LIMIT)).map((a) => (
-              <button key={a.id} className="rel-item" onClick={() => onSelect(a.id)}>{a.title}</button>
+              <button data-ui-id="ao-panel-rel" key={a.id} className="rel-item" onClick={() => onSelect(a.id)}>{a.title}</button>
             ))}
-            {agents.length > GENY_LIMIT ? <button className="btn-text" onClick={() => setAll(!all)}>{all ? '접기' : `나머지 ${agents.length - GENY_LIMIT}개 보기`}</button> : null}
+            {agents.length > GENY_LIMIT ? <button data-ui-id="ao-panel-more" className="btn-text" onClick={() => setAll(!all)}>{all ? '접기' : `나머지 ${agents.length - GENY_LIMIT}개 보기`}</button> : null}
           </div>
         ) : <div className="muted sm">해당 항목이 없습니다.</div>}
       </Sec>
@@ -827,7 +840,7 @@ function InstancesBox({ ont, kind, onSelect }: { ont: Ontology; kind: Obj; onSel
     <Sec k="instances" open title={`관리 대상 ${rows.length}`}>
       {rows.length ? rows.slice(0, ROW_LIMIT).map(({ x, state, sub }) => (
         <div key={x.id} className="chain">
-          <button className="link-btn" onClick={() => onSelect(x.id)}>{x.title}</button>
+          <button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(x.id)}>{x.title}</button>
           {state ? <span className={USAGE_CHIP[state]}>{USAGE_LABEL[state]}</span> : null}
           {sub ? <div className="chain-path">{sub}</div> : null}
         </div>
@@ -857,11 +870,11 @@ function JudgeBox({ ont, agentId, onSelect }: { ont: Ontology; agentId: string; 
     <Sec k="tool-judge" title="도구 권한 판정">
       <div className="judge-pick">
         <span className="muted sm">실행 사용자</span>
-        <select value={person} onChange={(e) => setPerson(e.target.value)}>
-          {people.map((p) => <option key={p} value={p}>{w.get(p)?.title}{w.get(p)?.props.isSuperuser ? ' (슈퍼유저)' : ''}</option>)}
-          {deployed && <option value="@deploy">배포 호출(주인 신원)</option>}
-          <option value="">신원 없는 호출</option>
-        </select>
+        <Pick uiId="ao-panel-judge-person" size="sm" ariaLabel="실행 사용자" value={person} onChange={setPerson} options={[
+          ...people.map((p) => personOption(w, p)),
+          ...(deployed ? [{ value: '@deploy', label: '배포 호출(주인 신원)' }] : []),
+          { value: '', label: '신원 없는 호출' },
+        ]} />
       </div>
       <table className="mini">
         <thead><tr><th style={{ width: '32%' }}>도구 묶음</th><th style={{ width: '25%' }}>판정 결과</th><th>사유</th></tr></thead>
@@ -870,7 +883,7 @@ function JudgeBox({ ont, agentId, onSelect }: { ont: Ontology; agentId: string; 
             const j = person === '@deploy' ? judgeDeploy(w, agentId, b.id) : judge(w, person || null, agentId, b.id);
             return (
               <tr key={b.id}>
-                <td><button className="link-btn" onClick={() => onSelect(b.id)}>{b.title}</button></td>
+                <td><button data-ui-id="ao-panel-link" className="link-btn" onClick={() => onSelect(b.id)}>{b.title}</button></td>
                 <td><span className={tone[j.result] || undefined}>{RESULT_LABEL[j.result]}</span></td>
                 <td className="sm">{j.step ? `${j.step}단계 · ` : ''}{j.reason}</td>
               </tr>
