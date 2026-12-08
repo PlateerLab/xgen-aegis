@@ -1,6 +1,6 @@
 {
   "name": "@xgen-aegis/console",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "XGEN Aegis console: the XGEN adapter, its governance rules, the Korean question engine, infrastructure and mock actions, on one ontology. Runs as its own site or inside a host admin console.",
   "license": "Apache-2.0",
   "type": "module",

@@ -4,6 +4,8 @@
 // 원본마다 부르는 경로는 이 제품 판에서 아는 경로다. 화면 계약(screens)을 주면 그 원본을 읽는 요소의 경로를 쓰고, 계약을 빠짐없이 읽은 판에 그 요소가 없으면 부르지 않는다(absent).
 
 import type { AdminRaw } from '../adapters/xgenAdmin';
+import { buildInfra, INFRA_GETS } from './collectInfra';
+import { own, isDict, isNum, truthy, or, g, G, each, arr, cpLen, cpSlice, pyLen, pyStr, pyInt, isPyInt, cmp, sortedSet, PY_WS, PY_LINES, pyStrip, only, rowsOf, type Dict, type J } from './py';
 
 /** GET 한 번. path 는 쿼리 포함. status 0 은 연결 실패 */
 export type Get = (path: string) => Promise<{ status: number; body: unknown }>;
@@ -61,6 +63,8 @@ export interface CollectOptions {
   screens?: ScreensDoc | null;
   /** 동시에 보내는 요청 수(기본 4) */
   concurrency?: number;
+  /** 회사 도메인(companyDomainsOf). 모델 서빙 · 데이터 서비스의 공인 주소 가운데 이 도메인 아래 주소는 외부 제공사가 아니라 회사 도메인으로 본다 */
+  companyDomains?: string[];
   /** 앞서 읽은 활동 기록(activityCarry). 그 가운데 확정된 지난 날은 다시 읽지 않고 잇는다 */
   carry?: ActivityCarry | null;
   /** 활동 기록을 뺀 나머지를 다 읽은 때 한 번 부른다(활동 기록이 없는 원본). 활동 기록을 읽는 동안 판을 먼저 보이는 데 쓴다 */
@@ -80,9 +84,6 @@ export class CollectError extends Error {
   }
 }
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type J = any; // 관리 API 응답(형식 없는 JSON)
-type Dict = Record<string, J>;
 type St = number | string;
 
 // ── 원본 ──
@@ -168,69 +169,6 @@ const OFFSET: Record<string, [string, number]> = { toolPermLogs: ['logs', 200], 
 const OFFSET_PAGES = 50;
 // 읽기만 해도 제품에 기록이 남는 GET: xgen-core 의 DB 관리 감사 · 배치 · 예약 조회는 부를 때마다 db_admin_audit_logs 에 조회 기록을 남긴다
 const PRODUCT_QUIET = ['/api/admin/database-audit/*', '/api/admin/database-batch/*', '/api/admin/database-schedule/*'];
-
-// ── Python 값 규칙(원본과 같은 결과를 내려고) ──
-const own = (o: unknown, k: string) => typeof o === 'object' && o !== null && Object.prototype.hasOwnProperty.call(o, k);
-const isDict = (v: unknown): v is Dict => typeof v === 'object' && v !== null && !Array.isArray(v);
-const isNum = (v: unknown): v is number | boolean => typeof v === 'number' || typeof v === 'boolean';
-/** Python 참거짓: None · False · 0 · '' · 빈 목록 · 빈 dict 는 거짓 */
-const truthy = (v: unknown): boolean =>
-  v === null || v === undefined || v === false || v === 0 || v === '' ? false : Array.isArray(v) ? v.length > 0 : isDict(v) ? Object.keys(v).length > 0 : true;
-/** a or b */
-const or = (a: J, b: J): J => (truthy(a) ? a : b);
-/** d.get(k): dict 가 아니면 None(흐름 쪽, 모양이 달라도 계속 간다) */
-const g = (d: unknown, k: string): J => (isDict(d) && own(d, k) ? d[k] : null);
-/** d.get(k): dict 가 아니면 멈춘다(줄이기 쪽, 그 원본만 shape 로 버린다) */
-const G = (d: unknown, k: string): J => {
-  if (!isDict(d)) throw new TypeError(`'${Array.isArray(d) ? 'list' : typeof d}' has no get(${k})`);
-  return own(d, k) ? d[k] : null;
-};
-/** for x in (v or []): 목록 · dict 키 · 글자. 그 밖은 멈춘다 */
-const each = (v: J): J[] => {
-  if (!truthy(v)) return [];
-  if (Array.isArray(v)) return v;
-  if (isDict(v)) return Object.keys(v);
-  if (typeof v === 'string') return Array.from(v);
-  throw new TypeError(`'${typeof v}' is not iterable`);
-};
-/** 흐름 쪽 목록: 목록이 아니면 빈 목록 */
-const arr = (v: J): J[] => (Array.isArray(v) ? v : []);
-const cpLen = (s: string) => Array.from(s).length;
-const cpSlice = (s: string, n: number) => Array.from(s).slice(0, n).join('');
-const pyLen = (v: J): number => {
-  if (Array.isArray(v)) return v.length;
-  if (typeof v === 'string') return cpLen(v);
-  if (isDict(v)) return Object.keys(v).length;
-  throw new TypeError(`'${typeof v}' has no len()`);
-};
-/** str(v) */
-const pyStr = (v: unknown): string =>
-  v === null || v === undefined ? 'None' : v === true ? 'True' : v === false ? 'False' : typeof v === 'string' ? v : typeof v === 'number' ? String(v) : JSON.stringify(v);
-/** int(v), 못 바꾸면 NaN */
-const pyInt = (v: unknown): number =>
-  typeof v === 'boolean' ? Number(v) : typeof v === 'number' ? Math.trunc(v) : typeof v === 'string' && /^\s*[-+]?\d+\s*$/.test(v) ? parseInt(v, 10) : NaN;
-/** isinstance(v, int) (bool 포함) */
-const isPyInt = (v: unknown): v is number | boolean => typeof v === 'boolean' || (typeof v === 'number' && Number.isInteger(v));
-const cmp = (a: J, b: J) => (a < b ? -1 : a > b ? 1 : 0);
-/** sorted(set(xs)) */
-const sortedSet = (xs: J[]) => [...new Set(xs)].sort(cmp);
-// Python 의 공백(str.isspace) · 줄 바꿈(splitlines)
-const PY_WS = '\\t\\n\\x0b\\x0c\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000';
-const PY_STRIP = new RegExp(`^[${PY_WS}]+|[${PY_WS}]+$`, 'g');
-const PY_LINES = /\r\n|[\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]/;
-const pyStrip = (s: string) => s.replace(PY_STRIP, '');
-/** dict 에서 그 칸만 남긴다(dict 가 아니면 빈 dict) */
-const only = (d: unknown, ...names: string[]): Dict => {
-  const out: Dict = {};
-  if (isDict(d)) names.forEach((k) => { if (own(d, k)) out[k] = d[k]; });
-  return out;
-};
-/** 목록 응답의 줄: 그대로 목록이거나, 이름 붙은 칸 아래 목록 */
-const rowsOf = (body: J, ...names: string[]): J[] => {
-  if (Array.isArray(body)) return body;
-  if (isDict(body)) for (const n of names) if (own(body, n) && Array.isArray(body[n])) return body[n];
-  return [];
-};
 
 // ── 경로 ──
 const PARAM = /^(\{.*\}|\$\{.*\}|:\w+|<.*>|\[.*\])$/;
@@ -1031,8 +969,19 @@ export async function collect(opt: CollectOptions): Promise<AdminRaw & { failed:
   // 나머지를 기다리는 동안 활동 기록이 멈춤(수집 중단)으로 끝나도 처리하지 않은 거절로 남지 않게 한다. 결과는 아래에서 기다린다
   activity.catch(() => undefined);
 
-  const [log, screenRes, alerts, formRes, roleRes, grantRes, tok, exec, fail, usage, modelRes, defs] = await Promise.all([
-    approvalLog, screenReads, alertHistory, formReads, roleReads, grantReads, tokenPolicies, executionStats, failureStats, tokenUsage, modelReads, definitions]);
+  // 인프라(collectInfra.ts): 호스트 · GPU · 모델 서빙 · 샌드박스 워커 · 클러스터 현황을 읽는 제품 GET. 경로는 위 원본과 같은 규칙으로 정한다.
+  // 설정은 위에서 같은 경로로 읽어 비밀값을 지운 것을 그대로 쓴다. 응답은 인프라 원본을 만드는 데만 쓰고 원본(data)에 두지 않는다.
+  // 읽지 못한 것(이 설치에 없는 API 포함)은 그 칸을 비운 채 만든다
+  const infraReads = Promise.all(Object.entries(INFRA_GETS).map(async ([k, [op, known]]): Promise<[string, J]> => {
+    if (k === 'config') return [k, status.config === 200 ? data.config : null];
+    const path = apiOf(screens, op, known, complete, apiPaths);
+    if (path === null) return [k, null];
+    const [st, body] = await read(path);
+    return [k, st === 200 ? body : null];
+  }));
+
+  const [log, screenRes, alerts, formRes, roleRes, grantRes, tok, exec, fail, usage, modelRes, defs, infraRes] = await Promise.all([
+    approvalLog, screenReads, alertHistory, formReads, roleReads, grantReads, tokenPolicies, executionStats, failureStats, tokenUsage, modelReads, definitions, infraReads]);
 
   // 원본 수집기와 같은 차례로 넣는다
   [status.approvalLog, data.approvalLog] = log;
@@ -1066,9 +1015,10 @@ export async function collect(opt: CollectOptions): Promise<AdminRaw & { failed:
   modelRes.forEach(([s, ids], i) => { modelCodes.push(s); if (ids !== null) data.llmCatalogWorkflows[pyStr(usedTop[i].id)] = ids.filter((w) => listedIds.has(w)); });
   status.llmCatalogWorkflows = firstBad(modelCodes);
   data.definitions = defs;
+  const infra = buildInfra(Object.fromEntries(infraRes.filter(([, v]) => v !== null)), stamp(), opt.companyDomains ?? []);
   const failedOf = () => Object.entries(status).filter(([, s]) => s !== 200 && s !== 'absent' && s !== 'quiet').map(([k]) => k);
   // 활동 기록을 뺀 나머지는 다 읽었다
-  opt.onEarly?.({ readAt: stamp(), base: '', data: { ...data }, status: { ...status }, urls: Object.fromEntries(Object.entries(urls).filter(([k]) => k !== 'activity')), failed: failedOf(), ...(Object.keys(partial).length ? { partial: { ...partial } } : {}) });
+  opt.onEarly?.({ readAt: stamp(), base: '', data: { ...data }, status: { ...status }, urls: Object.fromEntries(Object.entries(urls).filter(([k]) => k !== 'activity')), infra, failed: failedOf(), ...(Object.keys(partial).length ? { partial: { ...partial } } : {}) });
 
   const act = await activity;
   const days: Dict = {};
@@ -1080,5 +1030,5 @@ export async function collect(opt: CollectOptions): Promise<AdminRaw & { failed:
   status.activity = actSt;
   data.activity = { days: Object.fromEntries(Object.entries(days).sort(([a], [b]) => cmp(b, a))), windowDays: ACT_DAYS };
 
-  return { readAt: stamp(), base: '', data, status, urls, failed: failedOf(), ...(Object.keys(partial).length ? { partial } : {}) };
+  return { readAt: stamp(), base: '', data, status, urls, infra, failed: failedOf(), ...(Object.keys(partial).length ? { partial } : {}) };
 }

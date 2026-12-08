@@ -2,6 +2,7 @@
 export { caseFromSnapshot, fromAdminApis, diffSnapshots, type AdaptOptions, type AdminRaw, type LiveSnapshot } from './adapters/xgenAdmin';
 export { LIVE, putLive } from './cases/live';
 export { activityCarry, collect, CollectError, type ActivityCarry, type CollectOptions, type Get, type ScreenApi, type ScreenContract, type ScreensDoc } from './live/collect';
+export { companyDomainsOf } from './live/collectInfra';
 export { buildSnapshot, type BuildInput, type BuildResult } from './live/build';
 export { PROMPT_FIELDS, systemPrompt } from './live/prompt';
 export { exportSearch, type SearchGraph } from './live/exportSearch';
