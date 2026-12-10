@@ -121,14 +121,14 @@ const kindOf = (fn: string) => KIND_EXACT[fn] ?? KIND_PREFIX.find(([p]) => fn.st
 const resOf = (fn: string) => RES_EXACT[fn] ?? RES_PREFIX.find(([p]) => fn.startsWith(p))?.[1];
 
 // 설치마다 다른 조직 값(기준안이 쓰는 값). 메일 도메인은 원본 사용자 메일에서 가장 많은 도메인이다.
-// 공개 화면은 원본 메일을 싣지 않으므로 이름만 보인다(기준안 미리보기의 값 표기)
+// 공개 화면은 원본 메일 · 호출 대상을 싣지 않으므로 이름만 보인다(기준안 미리보기의 값 표기)
 const orgFrom = (users: J[]): OrgValues => {
   const n = new Map<string, number>();
   users.forEach((u) => { const m = /@([^@\s]+)$/.exec(String(u?.email ?? '')); if (m) n.set(m[1].toLowerCase(), (n.get(m[1].toLowerCase()) ?? 0) + 1); });
   const top = [...n.entries()].sort((a, b) => b[1] - a[1])[0];
   return top ? { mailDomain: top[0] } : {};
 };
-const PUBLIC_ORG: OrgValues = { mailDomain: '사내 메일 도메인' };
+const PUBLIC_ORG: OrgValues = { mailDomain: '사내 메일 도메인', apiHosts: '사내 시스템 호스트' };
 
 const STAGE: Record<string, string> = { idle: 'idle', development: 'idle', deployed: 'deployed', pending_approval: 'pending', revoked: 'revoked', rejected: 'rejected' };
 const RISK: Record<string, string> = { critical: 'critical', high: 'high', medium: 'medium', low: 'low', 안전: 'low' };

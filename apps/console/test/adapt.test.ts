@@ -6,7 +6,7 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 
-import { type AdminRaw, basisNoteOf, buildSnapshot, type CaseData, collect, exportSearch, fromAdminApis, type Get, judge, LT, OT, partialNoteOf, RULES, World } from '../src/engine';
+import { type AdminRaw, basisNoteOf, buildOntology, buildSnapshot, type CaseData, caseFromSnapshot, collect, exportSearch, fromAdminApis, type Get, judge, LT, OT, partialNoteOf, RULES, World } from '../src/engine';
 
 // 관리자가 자기 권한으로 읽은 판이라 이름을 가리지 않는다(제품과 같다)
 const ADAPT = { mask: false };
@@ -185,6 +185,21 @@ test('판 확인: 어댑터가 뒤에 만든 코드 사실(기본 도구 패밀�
   assert.equal(x?.props.value, 'a,b');
   assert.equal(x?.props.basis, '다른 판 에서 다시 읽음');
   assert.equal(x?.props.unverified, true, '근거 줄을 확인하지 못했으면 판정에 쓰지 않는다');
+});
+
+test('공개 판의 기준안: API 도구를 쓰는 에이전트가 있으면 허용 호스트를 자리표시 값으로 채워, 전체 강화에 설정 보완 항목이 남지 않는다', () => {
+  const { snap } = buildSnapshot({ raw: rawOf(), screens: null });
+  const agent = snap.objects.find((o) => o.type === 'Agent');
+  assert.ok(agent);
+  snap.objects.push({ id: 'api-x', type: 'ApiTool', title: '사내 API', props: {} });
+  snap.links.push({ type: 'uses', from: agent.id, to: 'api-x' });
+  const hosts = snap.objects.find((o) => o.props.key === 'XGEN_API_TARGET_ALLOW_HOSTS');
+  if (hosts) hosts.props.value = '';
+  else snap.objects.push({ id: 'set-hosts', type: 'Setting', title: 'API 도구 대상 허용 호스트', props: { key: 'XGEN_API_TARGET_ALLOW_HOSTS', value: '', exists: true } });
+  const data = caseFromSnapshot(snap);
+  const hit = (s: Parameters<typeof buildOntology>[1]) => buildOntology(data, s).findings.some((f) => f.rule === 'api-hosts');
+  assert.ok(hit(null), '현행에는 보완 항목이 있다');
+  assert.ok(!hit({ withProduct: false, strict: data.baseline.options.map((o) => o.id) }));
 });
 
 test('관리 화면: 여러 화면이 같은 설정 목록을 읽어도 설정은 설정 화면, 통제 정책은 그 정책을 켜는 설정이 있는 화면이 대표다', () => {
