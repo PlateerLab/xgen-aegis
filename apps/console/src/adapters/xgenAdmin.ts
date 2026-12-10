@@ -394,7 +394,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const gateOn = (g: string) => (g.startsWith('env:') ? !OFF.test(String(deploy.get(g.slice(4)) ?? '').trim()) : famOn(g));
   const toolOn = (id: string) => { const g = String(objects.find((x) => x.id === id)?.props.gate ?? ''); return !g || g.split('|').some(gateOn); };
   const sttSet = String(objects.find((x) => x.type === 'Setting' && x.props.key === 'GENY_STT_API_URL')?.props.value ?? '').trim() !== '';
-  o('set-toolfamilies', 'Setting', '기본 도구 패밀리', {
+  if (!raw.factOverlays?.[raw.branches?.default?.branch ?? '']?.['set-toolfamilies']?.absent) o('set-toolfamilies', 'Setting', '기본 도구 패밀리', {
     key: 'GENY_TOOLS_<FAMILY>_ENABLED', value: TOOL_FAMILIES.filter((f) => famOn(f) && (f !== 'audio' || sttSet)).join(','), exists: true, readFrom: 'code', basis,
     ...(factsVerified ? {} : { unverified: true }),
   });

@@ -1,5 +1,6 @@
 // 판 만들기: 관리 API 원본(collect.ts) → 어댑터 → 관리 화면 잇기(화면 계약) → 앞 판과 비교 → 화면이 보는 판(LiveSnapshot).
-// 관리자 화면 안에서 돈다(Web Worker). 제품 사실은 사실을 읽은 가지(develop) 코드 기준으로 판정하고, 서버가 자기 커밋을 알려 주지 않아 이 서버 판은 미확인으로 적는다(가지별 덮어쓰기 없음).
+// 관리자 화면 안에서 돈다(Web Worker). 제품 사실은 사실을 읽은 가지(develop) 코드 기준으로 판정하고, 서버가 자기 커밋을 알려 주지 않아 이 서버 판은 미확인으로 적는다.
+// 붙인 곳이 자기 가지의 코드로 다시 확인한 사실(facts)을 넘기면 그 가지 기준으로 판정한다.
 // 이름은 가리지 않는다: 관리자가 자기 권한으로 읽은 것을 자기 화면에 보인다.
 import { diffSnapshots, fromAdminApis, isEmptyChange, type AdaptOptions, type AdminRaw, type LiveSnapshot } from '../adapters/xgenAdmin';
 import { FACT_BASIS } from '../cases/geny';
@@ -19,11 +20,21 @@ type Api = Screen['apis'][number];
 // 화면 계약 요소 역할 중 「고르는 칸」(선택 · 필터 · 검색 · 입력). 이 칸이 부르는 GET 은 고를 거리를 읽는 것이라 화면 목록과 가른다
 const PICK_ROLES = new Set(['switch', 'checkbox', 'combobox', 'listbox', 'radio', 'radiogroup', 'textbox', 'spinbutton', 'searchbox']);
 
+/** 제품 가지 하나에서 다시 확인한 사실: 가지 이름 · 근거 판 표시 글 · 근거 줄 확인 결과(tools/scan-facts.mjs) · 그 가지에 없거나 다른 사실(AdminRaw.factOverlays 의 한 가지) */
+export interface HostFacts {
+  branch: string;
+  from: string;
+  results: Record<string, string>;
+  overlays?: NonNullable<AdminRaw['factOverlays']>[string];
+}
+
 export interface BuildInput {
   raw: AdminRaw;
   screens: ScreensDoc | null;
   /** 앞 판(이 브라우저에 남긴 것). 바뀐 것 이력을 잇는다 */
   prev?: LiveSnapshot | null;
+  /** 붙인 곳이 자기 제품 가지의 코드로 다시 확인한 사실. 없으면 사실을 읽은 가지(develop) 기준으로 판정한다 */
+  facts?: HostFacts | null;
   /** 진행 알림(단계 이름) */
   onStep?: (step: string) => void;
 }
@@ -45,14 +56,16 @@ const kin = (tpl: string, path: string) => {
   return n >= Math.max(b.length - 1, 4);
 };
 
-export function buildSnapshot({ raw: input, screens: screensIn, prev = null, onStep }: BuildInput): BuildResult {
+export function buildSnapshot({ raw: input, screens: screensIn, prev = null, facts = null, onStep }: BuildInput): BuildResult {
   const step = (s: string) => onStep?.(s);
   // 제품 안에서 도는 판이라 사실을 읽은 가지(develop)로 판정한다. 다만 서버가 자기 커밋을 알려 주지 않아 이 서버가 그 판인지는 확인하지 못한다:
-  // 근거 줄 확인 결과를 비워 두어(모두 unknown) 코드 사실마다 「근거 재확인 필요」(staleRefs)를 달고, 보완 항목은 그대로 내되 근거가 이 서버 판 미확인임을 적는다
+  // 근거 줄 확인 결과를 비워 두어(모두 unknown) 코드 사실마다 「근거 재확인 필요」(staleRefs)를 달고, 보완 항목은 그대로 내되 근거가 이 서버 판 미확인임을 적는다.
+  // 붙인 곳이 자기 가지에서 다시 확인한 사실을 넘기면 그 가지로 판정한다: 근거가 확인되지 않은 사실은 판정에 쓰지 않고, 그 가지에 없는 사실은 뺀다
   const raw: AdminRaw = {
     ...input, data: { ...input.data }, urls: { ...(input.urls ?? {}) },
-    branches: { default: { branch: FACT_BASIS.branch, from: `${FACT_BASIS.branch} 코드 기준(서버가 커밋을 알려 주지 않아 이 서버 판 미확인)` } },
-    facts: { results: {} },
+    ...(facts
+      ? { branches: { default: { branch: facts.branch, from: facts.from } }, facts: { results: facts.results }, factOverlays: { [facts.branch]: facts.overlays ?? {} } }
+      : { branches: { default: { branch: FACT_BASIS.branch, from: `${FACT_BASIS.branch} 코드 기준(서버가 커밋을 알려 주지 않아 이 서버 판 미확인)` } }, facts: { results: {} } }),
   };
   const status = raw.status ?? {};
   const bad = Object.entries(status).filter(([, s]) => s !== 200 && s !== 'quiet' && s !== 'absent');

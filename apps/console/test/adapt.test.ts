@@ -163,6 +163,17 @@ test('판 확인: 제품 안 판은 develop 코드 기준으로 판정하고, �
   assert.match(String(snap.structure?.front), /이 서버 판 미확인/);
 });
 
+test('판 확인: 붙인 곳이 자기 가지에서 다시 확인한 사실을 넘기면 그 가지에 없는 사실은 빠지고, 근거가 바뀐 사실은 판정에 쓰지 않는다', () => {
+  const facts = { branch: '다른 판', from: '다른 판 코드 기준', results: {}, overlays: { sbx: { absent: true } } };
+  const { snap } = buildSnapshot({ raw: rawOf(vmList), screens: null, facts });
+  const w = new World(snap.objects, snap.links);
+  assert.equal(w.get('sbx'), undefined);
+  assert.ok(!judge(w).findings.some((f) => f.id === 'sandbox-corpdb:sbx'));
+  assert.equal(snap.structure?.front, '다른 판 코드 기준');
+  assert.ok(snap.objects.some((o) => o.props.unverified === true), '확인하지 못한 사실은 「판 확인 안 됨」으로 남는다');
+  assert.ok(!judge(w).findings.some((f) => /develop/.test(basisNoteOf(w, f) ?? '')));
+});
+
 test('일부만 읽음: 건 단위 목록은 끝까지 넘겨 읽고, 상한에 걸리거나 넘기지 못하면 읽은 수 · 전체 수를 남긴다', async () => {
   const logs = Array.from({ length: 450 }, (_, i) => ({ id: i, workflow_id: 'a1', decision: 'allow' }));
   const vmItems = Array.from({ length: 230 }, (_, i) => ({ workflow_id: `v${i}`, use: 'sandbox', network: { mode: 'legacy' } }));
