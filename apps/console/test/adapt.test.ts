@@ -174,6 +174,19 @@ test('판 확인: 붙인 곳이 자기 가지에서 다시 확인한 사실을 �
   assert.ok(!judge(w).findings.some((f) => /develop/.test(basisNoteOf(w, f) ?? '')));
 });
 
+test('판 확인: 어댑터가 뒤에 만든 코드 사실(기본 도구 패밀리)에도 그 가지의 덮어쓰기가 걸린다', () => {
+  const on = (overlays: object) => buildSnapshot({ raw: rawOf(vmList), screens: null, facts: { branch: '다른 판', from: '다른 판 코드 기준', results: {}, overlays } }).snap;
+  const gone = on({ 'set-toolfamilies': { absent: true } });
+  assert.equal(gone.objects.find((o) => o.id === 'set-toolfamilies'), undefined);
+  assert.ok(!gone.links.some((l) => l.from === 'set-toolfamilies' || l.to === 'set-toolfamilies'));
+  const moved = on({ 'set-toolfamilies': { props: { key: 'OTHER_FAMILIES', value: 'a,b' }, evidence: 'WF@1b744f54 editor/host.py:50-54' } });
+  const x = moved.objects.find((o) => o.id === 'set-toolfamilies');
+  assert.equal(x?.props.key, 'OTHER_FAMILIES');
+  assert.equal(x?.props.value, 'a,b');
+  assert.equal(x?.props.basis, '다른 판 에서 다시 읽음');
+  assert.equal(x?.props.unverified, true, '근거 줄을 확인하지 못했으면 판정에 쓰지 않는다');
+});
+
 test('관리 화면: 여러 화면이 같은 설정 목록을 읽어도 설정은 설정 화면, 통제 정책은 그 정책을 켜는 설정이 있는 화면이 대표다', () => {
   const CFG = '/api/config/persistent';
   const read = { method: 'GET', path: CFG, operation: 'getConfigs' }, write = { method: 'PUT', path: `${CFG}/{p}`, operation: 'setConfig' };

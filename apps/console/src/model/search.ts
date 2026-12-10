@@ -484,7 +484,10 @@ const VERBS: [RegExp, Rel][] = [
 ];
 const NEG_RE = /없는|없고|없음|안쓰는|안쓰고|쓰지않는|사용하지않는|사용안하는|미사용|안걸린|미적용|아닌|제외한|빼고/;
 const STOP = new Set(['것', '거', '것은', '목록', '리스트', '전체', '모두', '모든', '현황', '보여줘', '보여주세요', '알려줘', '알려주세요', '찾아줘', '찾아주세요', '어떤', '어느', '무엇', '뭐', '있나', '있나요', '있어', '인가요', '인가', '입니까', '이야', '좀', '현재', '지금', '나열', '표시', '조회', '검색', '찾기', '각', '별', '얼마나', '몇', '개수', '총', '들', '는지', '인지']);
-const PARTICLE_TAIL = /(은|는|이|가|을|를|의|에|에서|로|으로|와|과|도|만|들|요|[?!.,])+$/;
+const TAIL_WORDS = '은|는|이|가|을|를|의|에|에서|로|으로|와|과|도|만|들|요|[?!.,]';
+const PARTICLE_TAIL = new RegExp(`(${TAIL_WORDS})+$`);
+/** 끝 조사 하나 */
+const PARTICLE_LAST = new RegExp(`(${TAIL_WORDS})$`);
 const PARTICLE_HEAD = /^(은|는|이|가|을|를|의|에|와|과|도|[?!.,])+/;
 /** 해 달라는 끝말(동사 줄기 + 줘 · 주세요 · 줄래) */
 const REQUEST = /^[가-힣]{1,4}(줘|주세요|줄래|주라|줘요)$/;
@@ -728,10 +731,15 @@ function tokenize(c: Ctx, q: string): Tok[] {
     while (j < q.length && !used[j]) j++;
     const raw = q.slice(i, j);
     const bare = raw.replace(PARTICLE_HEAD, '');
-    // 조사를 다 떼면 낱말 끝 글자까지 떨어질 수 있다(「한도가」 → 「한」). 조사를 덜 뗀 말로 이름이 찾아지면 그 말이다
-    const least = bare.replace(/(은|는|이|가|을|를|의|에서|에|로|으로|와|과|[?!.,])$/, '');
+    // 조사를 다 떼면 낱말 끝 글자까지 떨어질 수 있다(「한도가」 → 「한」). 뗀 것이 없는 말부터 끝 조사를 하나씩 떼며 이름이 찾아지는 가장 긴 말을 쓰고, 없으면 다 뗀 말
     const most = bare.replace(PARTICLE_TAIL, '');
-    const word = least !== most && least.length >= 3 && partialName(c, least).length ? least : most;
+    let word = most;
+    for (let w = bare; w.length > most.length && w.length >= 3; ) {
+      if (partialName(c, w).length) { word = w; break; }
+      const next = w.replace(PARTICLE_LAST, '');
+      if (next === w) break;
+      w = next;
+    }
     const at = i + raw.indexOf(word);
     // 종류 이름의 한 낱말 · 설치가 더한 종류의 이름(「서비스」 · 「데이터베이스」)은 이름 일부로 찾지 않는다(아래 읽지 못한 말로)
     const found = word.length >= 3 && !STOP.has(word) && !typeish(word) && /[a-z0-9가-힣]/.test(word) ? partialName(c, word) : [];

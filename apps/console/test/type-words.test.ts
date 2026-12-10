@@ -52,4 +52,9 @@ test('조사와 같은 글자로 끝나는 낱말은 끝 글자까지 떼지 않
   const limits = new World([o('set-1', 'Setting', '에이전트별 토큰 한도', { key: 'A_LIMIT', exists: true }), o('set-2', 'Setting', '전체 토큰 한도', { key: 'B_LIMIT', exists: true }), o('r-1', 'Role', '심사부')], []);
   const r = ask(limits, [], '토큰 한도가 걸린 역할은?');
   assert.ok(r && r.text.includes('「토큰한도」'), r?.text);
+  // 조사 없이 끝 글자가 조사와 같은 말, 조사가 두 겹인 말
+  const bare = ask(limits, [], '토큰 한도 걸린 역할은?');
+  assert.ok(bare && bare.text.includes('「토큰한도」'), bare?.text);
+  const twice = ask(limits, [], '토큰 한도에서 걸린 역할은?');
+  assert.ok(twice && twice.text.includes('「토큰한도」'), twice?.text);
 });

@@ -219,25 +219,37 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   // 그 가지에 없는 것(absent)은 그래프에서 빼고, 다르게 동작하는 것은 속성을 고치고, 근거 줄은 그 가지의 것으로 바꾼다
   const factBranch = (x: Obj) => { const r = parseEvidence(x.props.evidence, EVIDENCE_REPOS, FACT_BASIS.commits)[0]; return r ? branchOf(r.repo) : raw.branches?.default?.branch; };
   const reread = new Set<string>();
-  for (let i = objects.length - 1; i >= 0; i--) {
-    const x = objects[i];
-    const b = factBranch(x);
-    const ov = b ? raw.factOverlays?.[b]?.[x.id] : undefined;
-    if (!ov) continue;
-    if (ov.absent) { objects.splice(i, 1); has.delete(x.id); continue; }
-    if (ov.props) Object.assign(x.props, ov.props);
-    if (ov.title) x.title = ov.title;
-    if (ov.evidence) { x.props.evidence = ov.evidence; reread.add(x.id); }
-  }
+  // 덮어쓰기를 아직 거치지 않은 항목에 건다. 사실 표의 항목은 여기서, 어댑터가 뒤에 만든 코드 사실(기본 도구 패밀리 등)은 항목을 다 만든 뒤 한 번 더
+  const overlaid = new Set<string>();
+  const overlay = () => {
+    for (let i = objects.length - 1; i >= 0; i--) {
+      const x = objects[i];
+      if (overlaid.has(x.id)) continue;
+      overlaid.add(x.id);
+      const b = factBranch(x);
+      const ov = b ? raw.factOverlays?.[b]?.[x.id] : undefined;
+      if (!ov) continue;
+      if (ov.absent) {
+        objects.splice(i, 1); has.delete(x.id);
+        for (let k = links.length - 1; k >= 0; k--) if (links[k].from === x.id || links[k].to === x.id) links.splice(k, 1);
+        continue;
+      }
+      if (ov.props) Object.assign(x.props, ov.props);
+      if (ov.title) x.title = ov.title;
+      if (ov.evidence) { x.props.evidence = ov.evidence; reread.add(x.id); }
+    }
+  };
+  overlay();
   /** 근거 글이 있는 사실이 이 설치에서 확인됐나(근거 글이 없으면 표와 같이 가지 일치) */
   const factOk = (evidence: unknown) => {
     const refs = parseEvidence(evidence, EVIDENCE_REPOS, FACT_BASIS.commits);
     return refs.length ? refs.every((r) => onBasis(r.repo) || factResults?.[r.key] === 'same') : factsVerified;
   };
-  objects.forEach((x) => {
+  const settle = (x: Obj) => {
     x.props.basis = reread.has(x.id) ? `${factBranch(x)} 에서 다시 읽음` : basis;
     if (!factOk(x.props.evidence)) x.props.unverified = true;
-  });
+  };
+  objects.forEach(settle);
   const markStale = (x: Obj) => {
     if (!factResults) return;
     const refs = parseEvidence(x.props.evidence, EVIDENCE_REPOS, FACT_BASIS.commits);
@@ -394,7 +406,7 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const gateOn = (g: string) => (g.startsWith('env:') ? !OFF.test(String(deploy.get(g.slice(4)) ?? '').trim()) : famOn(g));
   const toolOn = (id: string) => { const g = String(objects.find((x) => x.id === id)?.props.gate ?? ''); return !g || g.split('|').some(gateOn); };
   const sttSet = String(objects.find((x) => x.type === 'Setting' && x.props.key === 'GENY_STT_API_URL')?.props.value ?? '').trim() !== '';
-  if (!raw.factOverlays?.[raw.branches?.default?.branch ?? '']?.['set-toolfamilies']?.absent) o('set-toolfamilies', 'Setting', '기본 도구 패밀리', {
+  o('set-toolfamilies', 'Setting', '기본 도구 패밀리', {
     key: 'GENY_TOOLS_<FAMILY>_ENABLED', value: TOOL_FAMILIES.filter((f) => famOn(f) && (f !== 'audio' || sttSet)).join(','), exists: true, readFrom: 'code', basis,
     ...(factsVerified ? {} : { unverified: true }),
   });
@@ -410,24 +422,26 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   setProp('sbx', 'confine', confine?.props.readFrom === 'deploy' ? String(confine.props.value) : 'unknown');
   const keepDays = int(d.genyWorkspaces?.retention_days);
   if (keepDays !== undefined) S('set-gc', '작업 공간 버전 보관', 'XGEN_CLOUD_GC_VERSION_DAYS', String(keepDays), 'genyWorkspaces');
-  const piiOn = truthy(cfg.IS_AVAILABLE_PIIS);
+  // 통제 정책마다 켜고 끄는 설정 키. 켜짐 판정과 그 설정을 보이는 화면(policyScreen)이 같은 키를 쓴다
+  const PII_KEY = 'IS_AVAILABLE_PIIS', FORBID_KEY = 'IS_AVAILABLE_FORBIDDEN_WORDS', GUARD_KEY = 'GUARDER_PROVIDER';
+  const piiOn = truthy(cfg[PII_KEY]);
   const points = [truthy(cfg.PII_BLOCK_CHAT_INPUT) && 'chat_input', truthy(cfg.PII_BLOCK_MODEL_INPUT) && 'model_input', truthy(cfg.PII_STRIP_CHAT_UPLOAD) && 'upload'].filter(Boolean) as string[];
   // 통제 정책 켜짐 · 꺼짐은 설정 저장소 값이다. 설정을 못 읽으면 미연결(꺼짐으로 보지 않는다)
   const cfgUnread: Obj['props'] = read('config') ? {} : { unread: true };
   // 그 정책을 켜고 끄는 설정을 보이는 화면
   const policyScreen = (key: string): Obj['props'] => { const menu = key in cfg ? settingScreen(key) : ''; return menu ? { menu } : {}; };
-  o('cp-pii', 'ControlPolicy', `개인정보 마스킹(규칙 ${(d.piis ?? []).filter((x: J) => x.is_active).length}개)`, { policyType: 'pii', enabled: piiOn, points: piiOn ? points : [], failOpen: false, onGeny: true, exists: true, ...policyScreen('IS_AVAILABLE_PIIS'), ...cfgUnread });
-  const fwOn = truthy(cfg.IS_AVAILABLE_FORBIDDEN_WORDS);
-  o('cp-forbid', 'ControlPolicy', `금칙어(규칙 ${(d.forbiddenWords ?? []).filter((x: J) => x.is_active).length}개)`, { policyType: 'forbidden', enabled: fwOn, points: fwOn && truthy(cfg.FORBIDDEN_WORDS_BLOCK_CHAT_INPUT) ? ['chat_input'] : [], failOpen: false, onGeny: true, exists: true, ...policyScreen('IS_AVAILABLE_FORBIDDEN_WORDS'), ...cfgUnread });
-  const gp = String(cfg.GUARDER_PROVIDER ?? 'none');
+  o('cp-pii', 'ControlPolicy', `개인정보 마스킹(규칙 ${(d.piis ?? []).filter((x: J) => x.is_active).length}개)`, { policyType: 'pii', enabled: piiOn, points: piiOn ? points : [], failOpen: false, onGeny: true, exists: true, ...policyScreen(PII_KEY), ...cfgUnread });
+  const fwOn = truthy(cfg[FORBID_KEY]);
+  o('cp-forbid', 'ControlPolicy', `금칙어(규칙 ${(d.forbiddenWords ?? []).filter((x: J) => x.is_active).length}개)`, { policyType: 'forbidden', enabled: fwOn, points: fwOn && truthy(cfg.FORBIDDEN_WORDS_BLOCK_CHAT_INPUT) ? ['chat_input'] : [], failOpen: false, onGeny: true, exists: true, ...policyScreen(FORBID_KEY), ...cfgUnread });
+  const gp = String(cfg[GUARD_KEY] ?? 'none');
   // 가드레일이 어느 에이전트에 걸리나는 사실 set-canvasguard 가 정한다(그 노드 종류 nodes, 에이전트별 값을 어디서 읽나 perAgent, Geny 실행에도 걸리나 onGeny)
   const guardFact = objects.find((x) => x.id === 'set-canvasguard' && !x.props.unverified);
-  o('cp-guard', 'ControlPolicy', '가드레일', { policyType: 'guarder', enabled: gp !== 'none' && gp !== '', points: [], failOpen: truthy(cfg.GUARDER_FAIL_OPEN), onGeny: guardFact?.props.onGeny === true, exists: true, ...policyScreen('GUARDER_PROVIDER'), ...cfgUnread });
+  o('cp-guard', 'ControlPolicy', '가드레일', { policyType: 'guarder', enabled: gp !== 'none' && gp !== '', points: [], failOpen: truthy(cfg.GUARDER_FAIL_OPEN), onGeny: guardFact?.props.onGeny === true, exists: true, ...policyScreen(GUARD_KEY), ...cfgUnread });
   // 관리자가 에이전트별로 정하는 판(perAgent agentPolicies): 목록에 없는 에이전트는 기본 적용이다. 목록을 일부만 읽었으면 목록에 없는 에이전트는 모른다
   const policyGuard: Record<string, boolean> | null = guardFact?.props.perAgent === 'agentPolicies' && read('agentPolicies')
     ? Object.fromEntries(rowsOf(d.agentPolicies, 'items').filter((x: J) => x?.workflow_id).map((x: J) => [String(x.workflow_id), x.guarder_enabled !== false])) : null;
   const policyGuardFull = !raw.partial?.agentPolicies;
-  l('configures', sid('GUARDER_PROVIDER'), 'cp-guard'); l('configures', 'set-tpdefault', 'set-toolperm');
+  l('configures', sid(GUARD_KEY), 'cp-guard'); l('configures', 'set-tpdefault', 'set-toolperm');
   l('configures', sid('SHARE_POLICY'), aid('agent.share')); l('configures', 'set-exempt', aid('agent.deploy')); l('configures', 'set-apfail', aid('agent.deploy'));
   objects.filter((x) => x.type === 'ToolBundle').forEach((b) => l('configures', 'set-toolperm', b.id));
   l('configures', sid('SMTP_ALLOWED_DOMAINS'), 'tb-msg');
@@ -914,6 +928,10 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   addRights(d, { o, l, has: (id) => has.has(id), objects, screens: raw.screens });
   addSettingGroups(d, { o, l, has: (id) => has.has(id), objects, screens: raw.screens });
 
+  const readBefore = new Set(reread);
+  overlay();
+  // 뒤에 만든 코드 사실을 그 가지에서 다시 읽었으면 앞의 사실과 같이 판정한다(만들 때 단 「판 확인 안 됨」은 다시 본다)
+  objects.filter((x) => reread.has(x.id) && !readBefore.has(x.id)).forEach((x) => { delete x.props.unverified; settle(x); markStale(x); });
   // 코드 사실끼리의 링크(오브젝트를 다 만든 뒤). 설정이 닿는 대상과 자원 종류의 결재 행위는 양끝이 있는 것만 이어진다
   CODE_FACT_LINKS.forEach((x) => l(x.type, x.from, x.to));
   const fixtureKey = new Map(GENY.objects.filter((x) => x.type === 'Setting').map((x) => [x.id, String(x.props.key)]));
