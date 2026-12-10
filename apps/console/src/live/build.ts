@@ -270,6 +270,12 @@ export function buildSnapshot({ raw: input, screens: screensIn, prev = null, fac
     const handles = (m: J, k: string) => m.apis.filter((a: Api) => kin(a.path, urls[k])).length;
     const menus = [...byMenu.values()];
     const near = (m: J, t: string) => Math.min(...m.sources.map((k: string) => dist(k, t)));
+    // 항목이 스스로 적은 화면(운영 설정의 「화면」) 가운데 가장 많은 것
+    const toldBy = (os: Obj[]) => {
+      const n = new Map<string, number>();
+      os.forEach((o) => { if (typeof o.props.menu === 'string' && byMenu.has(o.props.menu)) n.set(o.props.menu, (n.get(o.props.menu) ?? 0) + 1); });
+      return [...n].sort((a, b) => b[1] - a[1])[0]?.[0];
+    };
     for (const t of Object.keys(base.all)) {
       const ranked = menus.map((m) => ({ m, d: near(m, t) })).filter((x) => x.d < Infinity);
       if (!ranked.length) continue;
@@ -281,7 +287,10 @@ export function buildSnapshot({ raw: input, screens: screensIn, prev = null, fac
       // 화면 목록(screen:<화면>)이 만든 종류는 그 화면이 대표다
       const mine = (m: J) => Number(home(m).some((k: string) => k.startsWith('screen:') && (m.ids ?? []).includes(k.slice(7))));
       const owners = ranked.filter((x) => x.d === best && mine(x.m));
-      const top = (owners.length ? owners : ranked.filter((x) => x.d === best)).sort((a, b) => mine(b.m) - mine(a.m) || w(b.m) - w(a.m) || h(b.m) - h(a.m) || a.m.sources.length - b.m.sources.length || b.m.apis.length - a.m.apis.length);
+      // 항목이 자기 화면을 적은 종류는 그 화면이 대표다. 같은 원본을 여러 화면이 읽으면(설정 목록) 적지 않은 종류도 그 원본의 항목이 적은 화면을 따른다
+      const told = toldBy(c.objects.filter((o) => o.type === t)) ?? toldBy(c.objects.filter((o) => (makersOf.get(o.id) ?? []).some((k) => dist(k, t) === best)));
+      const says = (m: J) => Number(m.menu === told);
+      const top = (owners.length ? owners : ranked.filter((x) => x.d === best || says(x.m))).sort((a, b) => says(b.m) - says(a.m) || mine(b.m) - mine(a.m) || w(b.m) - w(a.m) || h(b.m) - h(a.m) || a.m.sources.length - b.m.sources.length || b.m.apis.length - a.m.apis.length);
       top.forEach((x) => { x.m.types = [...(x.m.types ?? []), t]; });
       top[0].m.primary = [...(top[0].m.primary ?? []), t];
       // 그 종류를 가장 좁게 다루는 원본을 그대로 읽는 화면도 그 종류를 보인다(대표는 그대로)

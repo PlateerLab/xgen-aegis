@@ -727,7 +727,11 @@ function tokenize(c: Ctx, q: string): Tok[] {
     let j = i;
     while (j < q.length && !used[j]) j++;
     const raw = q.slice(i, j);
-    const word = raw.replace(PARTICLE_HEAD, '').replace(PARTICLE_TAIL, '');
+    const bare = raw.replace(PARTICLE_HEAD, '');
+    // 조사를 다 떼면 낱말 끝 글자까지 떨어질 수 있다(「한도가」 → 「한」). 조사를 덜 뗀 말로 이름이 찾아지면 그 말이다
+    const least = bare.replace(/(은|는|이|가|을|를|의|에서|에|로|으로|와|과|[?!.,])$/, '');
+    const most = bare.replace(PARTICLE_TAIL, '');
+    const word = least !== most && least.length >= 3 && partialName(c, least).length ? least : most;
     const at = i + raw.indexOf(word);
     // 종류 이름의 한 낱말 · 설치가 더한 종류의 이름(「서비스」 · 「데이터베이스」)은 이름 일부로 찾지 않는다(아래 읽지 못한 말로)
     const found = word.length >= 3 && !STOP.has(word) && !typeish(word) && /[a-z0-9가-힣]/.test(word) ? partialName(c, word) : [];

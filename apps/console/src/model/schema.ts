@@ -393,6 +393,7 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'failOpen', label: '실패한 경우 통과', type: 'bool' },
       { key: 'onGeny', label: 'Geny 실행에 적용', type: 'bool' },
       { key: 'exists', label: '제품 지원', type: 'bool' },
+      { key: 'menu', label: '화면', type: 'string', readonly: true },
     ],
   },
   {

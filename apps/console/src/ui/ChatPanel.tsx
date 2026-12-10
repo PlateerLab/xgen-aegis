@@ -15,6 +15,7 @@ import { LIVE } from '../cases/live';
 import { World, applyOps, type Obj } from '../model/world';
 import { planFor, replayPlan, type Plan } from '../model/fixPlan';
 import type { ScreenOpen } from './ManageScreen';
+import { screenCalled, screenNamed } from '../model/screenName';
 import { host } from '../host';
 import { ResizeHandle, type useWidth } from './resize';
 import './chat.css';
@@ -345,7 +346,7 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       if (q) onScreen(lp.open);
     }
   };
-  /** 답이 오면 그 결과를 관리 화면 창(그래프의 80%)으로 바로 띄운다: 제안이 있으면 대상 줄과 제안(적용 · 취소), 목록이면 그 항목들, 이름만 찾았으면 그 항목.
+  /** 답이 오면 그 결과를 관리 화면 창(그래프의 80%)으로 바로 띄운다: 제안이 있으면 대상 줄과 제안(적용 · 취소), 목록이면 그 항목들, 이름만 찾았으면 그 항목, 항목 없이 화면만 짚었으면 그 화면.
    * 보는 자리에서 바로 조치하게 한다(줄마다 조작, 제안은 창 맨 위) */
   const popResult = (q: string, reply: Msg) => {
     const open = (reply.proposals ?? []).filter((pp) => w.has(pp.target));
@@ -356,7 +357,11 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
     // 제안이 있으면 그 대상 줄이 먼저(답 목록이 다른 종류여도 대상 줄이 빠지지 않게)
     const targets = open.map((p) => p.target);
     const result = { q, text: reply.text.split('\n')[0], ids: [...new Set([...targets, ...(ids.length ? ids : found)])], hint };
-    if (!result.ids.length) return;
+    if (!result.ids.length) {
+      const menu = screenNamed(ont.data.menus, reply.text);
+      if (menu) onScreen({ menu });
+      return;
+    }
     const req: ScreenOpen = {
       focus: open[0]?.target ?? (result.ids.length === 1 ? result.ids[0] : null),
       result,
@@ -480,11 +485,11 @@ export function ChatPanel({ ont, selected, onSelect, onFocus, focused, onCommand
       post(q, { text: 'screen' in c.cmd && !screenOpen ? '열려 있는 관리 화면 창이 없습니다.' : c.reply });
       return;
     }
-    // 관리 화면 열기: 「<화면 이름> 열어줘」, 고른 항목이 있으면 「관리 화면」
-    const screenHit = ont.data.menus.find((m) => { const page = plain(m.menu.split('>').pop() ?? ''); return page.length >= 3 && plain(q).includes(page); });
-    if (screenHit && /(열어|화면|보여|띄워|가자|들어가)/.test(q)) {
-      onScreen({ menu: screenHit.menu });
-      post(q, { text: `「${screenHit.menu.replace('>', '›')}」 화면을 열었습니다. 그래프 위 화면에서 바로 바꿀 수 있습니다.` });
+    // 관리 화면 열기: 「<화면 이름>」 · 「<화면 이름> 열어줘」 · 「<화면 이름> 어디 있어」, 고른 항목이 있으면 「관리 화면」
+    const screenHit = screenCalled(ont.data.menus, q);
+    if (screenHit) {
+      onScreen({ menu: screenHit });
+      post(q, { text: `「${screenHit.replace('>', '›')}」 화면을 열었습니다. 그래프 위 화면에서 바로 바꿀 수 있습니다.` });
       return;
     }
     if (/^(관리화면|관리화면열어줘|화면열어줘|관리화면보여줘)$/.test(plain(q)) && sel) {

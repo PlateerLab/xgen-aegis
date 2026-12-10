@@ -47,3 +47,9 @@ test('그룹 지표는 그룹 이름으로 답하고, 그룹의 예전 이름으
   assert.equal(now.text, old.text);
   assert.ok(now.text.startsWith(`${asset.label}이 가장 많은 에이전트는`));
 });
+
+test('조사와 같은 글자로 끝나는 낱말은 끝 글자까지 떼지 않는다(「한도가」 의 「도」)', () => {
+  const limits = new World([o('set-1', 'Setting', '에이전트별 토큰 한도', { key: 'A_LIMIT', exists: true }), o('set-2', 'Setting', '전체 토큰 한도', { key: 'B_LIMIT', exists: true }), o('r-1', 'Role', '심사부')], []);
+  const r = ask(limits, [], '토큰 한도가 걸린 역할은?');
+  assert.ok(r && r.text.includes('「토큰한도」'), r?.text);
+});

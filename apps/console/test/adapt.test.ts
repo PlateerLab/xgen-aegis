@@ -174,6 +174,29 @@ test('판 확인: 붙인 곳이 자기 가지에서 다시 확인한 사실을 �
   assert.ok(!judge(w).findings.some((f) => /develop/.test(basisNoteOf(w, f) ?? '')));
 });
 
+test('관리 화면: 여러 화면이 같은 설정 목록을 읽어도 설정은 설정 화면, 통제 정책은 그 정책을 켜는 설정이 있는 화면이 대표다', () => {
+  const CFG = '/api/config/persistent';
+  const read = { method: 'GET', path: CFG, operation: 'getConfigs' }, write = { method: 'PUT', path: `${CFG}/{p}`, operation: 'setConfig' };
+  const screen = (id: string, title: string, keys: string[], more: object[] = []) => ({ id, title, scope: 'admin', menu: ['설정', title], route: `/admin?view=${id}`, derived: true, keys, apis: [read, write, ...more] });
+  // 음성 화면은 설정 목록 API 를 가장 많이 다루지만 제 설정은 하나뿐이다
+  const doc = { screens: [
+    screen('voice', '음성', ['VOICE_PROVIDER'], [{ method: 'POST', path: `${CFG}/refresh`, operation: 'refresh' }]),
+    screen('all', '전체 설정', ['APP_A', 'APP_B', 'LLM_A']),
+    screen('policy', '통제 정책 관리', ['IS_AVAILABLE_FORBIDDEN_WORDS']),
+  ] };
+  const raw = rawOf();
+  const cats: Record<string, string[]> = { app: ['APP_A', 'APP_B'], llm: ['LLM_A', 'LLM_B'], voice: ['VOICE_PROVIDER'], safety: ['IS_AVAILABLE_FORBIDDEN_WORDS'] };
+  const configs = Object.values(cats).flat().map((env_name) => ({ env_name, current_value: 'true' }));
+  raw.data.config = { persistent_summary: { configs }, categories: Object.fromEntries(Object.entries(cats).map(([c, ks]) => [c, { configs: Object.fromEntries(ks.map((k) => [k, {}])) }])) };
+  raw.status = { ...raw.status, config: 200 };
+  raw.urls = { config: CFG };
+  const { snap } = buildSnapshot({ raw, screens: doc as never });
+  const home = (t: string) => snap.menus.find((m) => (m as { primary?: string[] }).primary?.includes(t))?.menu;
+  assert.equal(home('Setting'), '설정 > 전체 설정');
+  assert.equal(home('SettingGroup'), '설정 > 전체 설정');
+  assert.equal(snap.objects.find((o) => o.id === 'cp-forbid')?.props.menu, '설정 > 통제 정책 관리');
+});
+
 test('일부만 읽음: 건 단위 목록은 끝까지 넘겨 읽고, 상한에 걸리거나 넘기지 못하면 읽은 수 · 전체 수를 남긴다', async () => {
   const logs = Array.from({ length: 450 }, (_, i) => ({ id: i, workflow_id: 'a1', decision: 'allow' }));
   const vmItems = Array.from({ length: 230 }, (_, i) => ({ workflow_id: `v${i}`, use: 'sandbox', network: { mode: 'legacy' } }));

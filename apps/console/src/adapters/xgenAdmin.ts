@@ -414,13 +414,15 @@ export function fromAdminApis(raw: AdminRaw, opt: AdaptOptions): CaseData {
   const points = [truthy(cfg.PII_BLOCK_CHAT_INPUT) && 'chat_input', truthy(cfg.PII_BLOCK_MODEL_INPUT) && 'model_input', truthy(cfg.PII_STRIP_CHAT_UPLOAD) && 'upload'].filter(Boolean) as string[];
   // 통제 정책 켜짐 · 꺼짐은 설정 저장소 값이다. 설정을 못 읽으면 미연결(꺼짐으로 보지 않는다)
   const cfgUnread: Obj['props'] = read('config') ? {} : { unread: true };
-  o('cp-pii', 'ControlPolicy', `개인정보 마스킹(규칙 ${(d.piis ?? []).filter((x: J) => x.is_active).length}개)`, { policyType: 'pii', enabled: piiOn, points: piiOn ? points : [], failOpen: false, onGeny: true, exists: true, ...cfgUnread });
+  // 그 정책을 켜고 끄는 설정을 보이는 화면
+  const policyScreen = (key: string): Obj['props'] => { const menu = key in cfg ? settingScreen(key) : ''; return menu ? { menu } : {}; };
+  o('cp-pii', 'ControlPolicy', `개인정보 마스킹(규칙 ${(d.piis ?? []).filter((x: J) => x.is_active).length}개)`, { policyType: 'pii', enabled: piiOn, points: piiOn ? points : [], failOpen: false, onGeny: true, exists: true, ...policyScreen('IS_AVAILABLE_PIIS'), ...cfgUnread });
   const fwOn = truthy(cfg.IS_AVAILABLE_FORBIDDEN_WORDS);
-  o('cp-forbid', 'ControlPolicy', `금칙어(규칙 ${(d.forbiddenWords ?? []).filter((x: J) => x.is_active).length}개)`, { policyType: 'forbidden', enabled: fwOn, points: fwOn && truthy(cfg.FORBIDDEN_WORDS_BLOCK_CHAT_INPUT) ? ['chat_input'] : [], failOpen: false, onGeny: true, exists: true, ...cfgUnread });
+  o('cp-forbid', 'ControlPolicy', `금칙어(규칙 ${(d.forbiddenWords ?? []).filter((x: J) => x.is_active).length}개)`, { policyType: 'forbidden', enabled: fwOn, points: fwOn && truthy(cfg.FORBIDDEN_WORDS_BLOCK_CHAT_INPUT) ? ['chat_input'] : [], failOpen: false, onGeny: true, exists: true, ...policyScreen('IS_AVAILABLE_FORBIDDEN_WORDS'), ...cfgUnread });
   const gp = String(cfg.GUARDER_PROVIDER ?? 'none');
   // 가드레일이 어느 에이전트에 걸리나는 사실 set-canvasguard 가 정한다(그 노드 종류 nodes, 에이전트별 값을 어디서 읽나 perAgent, Geny 실행에도 걸리나 onGeny)
   const guardFact = objects.find((x) => x.id === 'set-canvasguard' && !x.props.unverified);
-  o('cp-guard', 'ControlPolicy', '가드레일', { policyType: 'guarder', enabled: gp !== 'none' && gp !== '', points: [], failOpen: truthy(cfg.GUARDER_FAIL_OPEN), onGeny: guardFact?.props.onGeny === true, exists: true, ...cfgUnread });
+  o('cp-guard', 'ControlPolicy', '가드레일', { policyType: 'guarder', enabled: gp !== 'none' && gp !== '', points: [], failOpen: truthy(cfg.GUARDER_FAIL_OPEN), onGeny: guardFact?.props.onGeny === true, exists: true, ...policyScreen('GUARDER_PROVIDER'), ...cfgUnread });
   // 관리자가 에이전트별로 정하는 판(perAgent agentPolicies): 목록에 없는 에이전트는 기본 적용이다. 목록을 일부만 읽었으면 목록에 없는 에이전트는 모른다
   const policyGuard: Record<string, boolean> | null = guardFact?.props.perAgent === 'agentPolicies' && read('agentPolicies')
     ? Object.fromEntries(rowsOf(d.agentPolicies, 'items').filter((x: J) => x?.workflow_id).map((x: J) => [String(x.workflow_id), x.guarder_enabled !== false])) : null;
