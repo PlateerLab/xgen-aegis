@@ -1195,10 +1195,9 @@ export function searchObjects(w: World, text: string, limit = 8): SearchHit[] {
 export function examples(w: World): string[] {
   const out: string[] = [];
   const model = w.ofType('LlmModel').map((o) => ({ o, n: w.in(o.id, 'uses').filter((x) => x.type === 'Agent').length })).sort((a, b) => b.n - a.n)[0]?.o;
-  if (model) {
-    const id = String(model.props.modelId ?? model.title);
-    out.push(`${josa(id, '을', '를')} 쓰는 에이전트 중 위험도 평가가 없는 에이전트는?`);
-  }
+  // 모델 id 가 빈 값이면 이름으로 부른다(이름도 없으면 이 질문을 만들지 않는다)
+  const id = String(model?.props.modelId || model?.title || '').trim();
+  if (id) out.push(`${josa(id, '을', '를')} 쓰는 에이전트 중 위험도 평가가 없는 에이전트는?`);
   if (w.ofType('LlmModel').some((m) => m.props.network === 'external')) out.push('외부 모델을 쓰는 에이전트 중 배포된 에이전트');
   if (w.ofType('Agent').some((a) => num(a.props.tokens90d) !== null)) out.push('토큰을 가장 많이 쓰는 에이전트 5개');
   out.push('보완 항목이 가장 많은 에이전트');

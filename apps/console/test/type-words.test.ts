@@ -6,7 +6,7 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 
-import { ask, GROUPS, type Link, type Obj, World } from '../src/engine';
+import { ask, examples, GROUPS, type Link, type Obj, World } from '../src/engine';
 
 const o = (id: string, type: string, title: string, props: Obj['props'] = {}): Obj => ({ id, type, title, props });
 const uses = (from: string, to: string): Link => ({ type: 'uses', from, to });
@@ -57,4 +57,12 @@ test('조사와 같은 글자로 끝나는 낱말은 끝 글자까지 떼지 않
   assert.ok(bare && bare.text.includes('「토큰한도」'), bare?.text);
   const twice = ask(limits, [], '토큰 한도에서 걸린 역할은?');
   assert.ok(twice && twice.text.includes('「토큰한도」'), twice?.text);
+});
+
+test('자주 쓰는 질문: 모델 id 가 빈 값이면 모델 이름으로 묻고, 이름도 없으면 그 질문을 만들지 않는다', () => {
+  const ag = o('a-1', 'Agent', '상담 봇');
+  const named = examples(new World([ag, o('m-1', 'LlmModel', 'auto · 기본', { modelId: '' })], [uses('a-1', 'm-1')]));
+  assert.ok(named.some((q) => q.startsWith('auto · 기본') && q.includes('쓰는 에이전트 중 위험도 평가가 없는')), named.join(' | '));
+  const blank = examples(new World([ag, o('m-1', 'LlmModel', '', { modelId: '' })], [uses('a-1', 'm-1')]));
+  assert.ok(!blank.some((q) => q.startsWith('를') || q.startsWith('을')), blank.join(' | '));
 });
