@@ -1,4 +1,4 @@
-# XGEN Aegis console
+# XGEN Operations Intelligence console (운영 인텔리전스)
 
 The console for one XGEN installation: everything its admin screens govern, in one knowledge graph, with the gaps the rules find,
 one chat box, and the installation's own screens and actions (simulated, never sent).

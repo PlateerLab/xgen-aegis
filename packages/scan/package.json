@@ -1,7 +1,7 @@
 {
   "name": "@xgen-aegis/scan",
   "version": "0.1.0",
-  "description": "Read a host's screen contracts and menu tree into Aegis screens.",
+  "description": "Read a host's screen contracts and menu tree into Operations Intelligence screens.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": { ".": "./src/index.ts" },

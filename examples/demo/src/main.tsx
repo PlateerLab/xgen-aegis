@@ -14,6 +14,6 @@ const server = new URLSearchParams(location.search).get('server');
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <AegisApp adapter={host} rules={RULES} title="Aegis demo" mode="live" ask={server ? (q, aegis, findings, history) => askServer(server, aegis, findings, q, { labels: host.labels, history }) : undefined} />
+    <AegisApp adapter={host} rules={RULES} title="Operations Intelligence demo" mode="live" ask={server ? (q, aegis, findings, history) => askServer(server, aegis, findings, q, { labels: host.labels, history }) : undefined} />
   </StrictMode>,
 );

@@ -120,7 +120,7 @@ export function GenyFlowPage({ ont, onFocus }: { ont: Ontology; onFocus: (typeOr
       <div className="card">
         <div className="card-head"><h3>코드 검증 결과</h3></div>
         <table className="table">
-          <thead><tr><th>검증 항목</th><th>출처</th><th>결과</th><th>근거</th><th>온톨로지 반영</th></tr></thead>
+          <thead><tr><th>검증 항목</th><th>출처</th><th>결과</th><th>근거</th><th>지식 그래프 반영</th></tr></thead>
           <tbody>
             {VERIFIED.map((v) => (
               <tr key={v.claim}>

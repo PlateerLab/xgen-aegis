@@ -215,7 +215,7 @@ export function SetupPage({ ont, applied, onApply, onReset, onGo }: Props) {
               <div className="applied-title">적용 완료</div>
               <p>보완 항목이 {preview.before.length}건에서 {preview.after.length}건으로 변경되었습니다.</p>
               <div className="card-foot left">
-                <button className="btn primary" onClick={() => onGo('map')}>온톨로지 맵 보기</button>
+                <button className="btn primary" onClick={() => onGo('map')}>지식 그래프 보기</button>
                 <button className="btn" onClick={() => onGo('matrix')}>통제 매트릭스 보기</button>
                 <button className="btn danger" onClick={onReset}>현행으로 되돌리기</button>
               </div>

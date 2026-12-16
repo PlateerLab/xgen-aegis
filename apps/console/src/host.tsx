@@ -72,7 +72,7 @@ function NativeSelect({ uiId, ariaLabel, value, onChange, options }: SelectProps
 
 let HOST: Host = {
   name: '관제',
-  self: 'Aegis',
+  self: '운영 인텔리전스',
   actions: 'local',
   chat: null,
   screen: null,

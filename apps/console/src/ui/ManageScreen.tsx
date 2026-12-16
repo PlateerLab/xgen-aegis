@@ -134,7 +134,7 @@ export function ManageScreen({ ont, req, onClose, onSelect, onDetail, onDone }: 
           <div className="ms-title">
             <span className="ms-path">{path}</span>
             <b>{page}</b>
-            {own && <span className="ms-route">{hosted ? '제품에 이 종류의 관리 화면이 없어 그래프의 목록을 보입니다' : `제품에 관리 화면이 없어 ${host().self} 에서 다룹니다`}</span>}
+            {own && <span className="ms-route">{hosted ? '제품에 이 종류의 관리 화면이 없어 그래프의 목록을 보입니다' : `제품에 관리 화면이 없어 ${host().self}에서 다룹니다`}</span>}
             {req.route && (hosted
               ? <a className="ms-route" data-ui-id="ao-list-open-tab" href={req.route} target="_blank" rel="noreferrer">{req.route.startsWith('/main') ? '작업실에서 열기' : '새 탭에서 열기'}</a>
               : base
@@ -217,7 +217,7 @@ export function ManageScreen({ ont, req, onClose, onSelect, onDetail, onDone }: 
             </tbody>
           </table>
           {rows.length > ROWS && <div className="muted sm ms-more">외 {rows.length - ROWS}개. 이름으로 찾아 좁히세요.</div>}
-          {!rows.length && <div className="muted sm ms-more">{req.types.length ? '해당 항목이 없습니다.' : hasOps ? '이 화면의 목록은 읽지 못했습니다(목록 API 가 대상 값을 꼭 받아야 하는 화면). 위의 화면 조작은 쓸 수 있습니다.' : 'Aegis 가 이 화면에서 읽는 항목 · 조작이 없습니다. 제품의 같은 화면에서 봅니다.'}</div>}
+          {!rows.length && <div className="muted sm ms-more">{req.types.length ? '해당 항목이 없습니다.' : hasOps ? '이 화면의 목록은 읽지 못했습니다(목록 API 가 대상 값을 꼭 받아야 하는 화면). 위의 화면 조작은 쓸 수 있습니다.' : '운영 인텔리전스가 이 화면에서 읽는 항목 · 조작이 없습니다. 제품의 같은 화면에서 봅니다.'}</div>}
         </div>
       </div>
     </div>

@@ -1,14 +1,14 @@
-# XGEN Aegis
+# XGEN Operations Intelligence (운영 인텔리전스)
 
 **AI governance, management and control in one knowledge graph, done by chat.**
 
 In XGEN this is the **Operations Intelligence** (운영 인텔리전스) menu: every element an XGEN admin manages, linked in one
 knowledge graph and looked up, analysed, managed and controlled in plain language.
 
-![XGEN Aegis: one installation's governance on one orbit graph, asked from the bar below](docs/images/graph.png)
+![XGEN Operations Intelligence: one installation's governance on one orbit graph, asked from the bar below](docs/images/graph.png)
 
 An AI platform spreads its governance over many admin screens: who may build and share agents, which models and tools they
-use, what needs approval, token limits, policies, and what is failing right now. Aegis plugs into the platform's admin
+use, what needs approval, token limits, policies, and what is failing right now. It plugs into the platform's admin
 console through one adapter and puts all of it into **one knowledge graph**: users, roles, agents, models, tools, data, approval
 rules, policies, and the platform's own health (services, error logs, alerts), linked to each other. An admin then works from
 **one chat box** instead of hopping between screens:
@@ -29,7 +29,7 @@ rules, policies, and the platform's own health (services, error logs, alerts), l
 - **Trace activity**: the last 30 days of logins, approvals, admin actions, alerts and failures are items too, linked to the
   person who acted and what they acted on ("who changed role permissions last week?").
 
-There is no hand-written menu or action table. Aegis learns the console's screens from the console:
+There is no hand-written menu or action table. The library learns the console's screens from the console:
 
 - **Screens and menus** come from *screen contracts* (one small file per admin screen: title, route, and the API each UI
   element calls) and the console's menu tree.
@@ -40,7 +40,7 @@ There is no hand-written menu or action table. Aegis learns the console's screen
   page) does not put users on that page, unless it is the only list the page has (some consoles label a list with the search
   box that loads it).
 - **Every screen has something.** A screen the adapter does not read still has a list in its contract: with an optional
-  `get(path)` Aegis reads it (GET only) and keeps the rows as items of that screen, with only safe columns (ids, numbers, flags,
+  `get(path)` the library reads it (GET only) and keeps the rows as items of that screen, with only safe columns (ids, numbers, flags,
   short words; no secrets, contact details, free text, names or bodies), rows keyed by their own id, and id columns linked to the
   items they point at. A list that repeats a resource another source already makes is dropped. A screen with nothing to list
   still shows up with its actions.
@@ -104,7 +104,7 @@ the failure trace to the error group and the service that is down.
 | `@xgen-aegis/scan` | Reads screen contracts and the menu tree from a git ref of the console's repo (the working tree is not touched). CLI `aegis-scan`. |
 | `@xgen-aegis/react` | `<AegisApp adapter rules />`: the console's menu tree, the graph, the chat, and console screens opened over the graph. The parts (`AegisGraph`, `AegisChat`, `AegisScreen`) work on their own. |
 | `server/` (`xgen-aegis-server`, Python) | OmniFuse search over the graph and LLM tool calling (any OpenAI-compatible endpoint). Read tools only; actions are proposed, never run. |
-| `apps/console` | The full XGEN Aegis console for an XGEN installation: the XGEN adapter (admin APIs, infrastructure, logs and alerts), its governance rules, the Korean question engine, mock management actions, and the collectors that read an installation (GET only). One install file says which installation it reads; see [apps/console](apps/console/README.md). |
+| `apps/console` | The full XGEN Operations Intelligence console for an XGEN installation: the XGEN adapter (admin APIs, infrastructure, logs and alerts), its governance rules, the Korean question engine, mock management actions, and the collectors that read an installation (GET only). One install file says which installation it reads; see [apps/console](apps/console/README.md). |
 
 Packages ship TypeScript sources: use a bundler (Vite, webpack, esbuild), or Node 22.18+ which runs `.ts` directly.
 
@@ -130,7 +130,7 @@ export const adapter: HostAdapter = {
   async screens() { return screensFromContracts(CONTRACTS, MENU_TREE); },
   // Run an approved action. You know the console's API, so you build the request body.
   async call(method, path, input, action) { return send(method, path, bodyFor(action.operation, input)); },
-  // Optional: one GET, so Aegis can read the lists of screens read() does not cover.
+  // Optional: one GET, so the library can read the lists of screens read() does not cover.
   async get(path) { return get(path); },
   lists: { rows: 30, named: true },   // named: false numbers the rows instead of showing their names (for a public deployment)
   labels: { Agent: 'Agent' },
@@ -164,7 +164,7 @@ affected items with that value, and asking about the gap by name ("Fix this: ...
 
 ### Mock and live
 
-Aegis starts in **mock** mode: approving a proposal sends nothing to the host. The proposal is marked `simulated` with the
+The console starts in **mock** mode: approving a proposal sends nothing to the host. The proposal is marked `simulated` with the
 call it would have made, and if the adapter has `simulate(proposal, snapshot)` the graph shows the change, so gaps can be seen
 closing before anything is touched. Switch to **live** when you mean it: approving then calls the host through `call()`.
 
@@ -225,7 +225,7 @@ Then open the demo with `?server=http://localhost:7842`.
 
 **Any AI.** The server talks to an OpenAI-compatible `/chat/completions` endpoint with tool calling: point `AEGIS_LLM_URL`,
 `AEGIS_LLM_MODEL` and `AEGIS_LLM_KEY` at any provider or gateway that offers one (a hosted API, a self-hosted vLLM or Ollama
-server, an LLM proxy). The model only reads through tools and proposes; Aegis keeps the facts,
+server, an LLM proxy). The model only reads through tools and proposes; the console keeps the facts,
 the lists and the approvals, so swapping models does not change what is allowed. Without an LLM the chat still answers from
 the graph (`ask` in `@xgen-aegis/core`).
 
@@ -248,7 +248,7 @@ is mock by default and an approval policy is checked first. Not yet: approval li
 proposals, and packaged npm/PyPI releases.
 
 Next: from a diagnosed failure to a fix of the platform itself, in the same chat. An error group already knows its function,
-endpoint and the agents it hits; linking it to the code that raises it would let Aegis propose a code change as one more
+endpoint and the agents it hits; linking it to the code that raises it would let the console propose a code change as one more
 action that waits for approval.
 
 ## License

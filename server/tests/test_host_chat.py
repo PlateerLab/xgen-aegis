@@ -135,10 +135,10 @@ def test_actions_without_a_product_screen_follow_the_host():
     assert "error" in r and not s.proposals
     s = G.Session(A.AegisIndex(graph))
     assert s.propose_action("model:m1", "model.retire", "시험") == {"ok": True}
-    # 모델이 받는 말의 이름은 부르는 쪽이 정한다(사이트 Aegis, 관리 콘솔은 그 메뉴 이름)
+    # 모델이 받는 말의 이름은 부르는 쪽이 정한다(관리 콘솔은 그 메뉴 이름, 없으면 운영 인텔리전스)
     assert "Aegis" not in G.SYSTEM + json.dumps(G.TOOLS, ensure_ascii=False)
     assert "{NO_SCREEN}" in G.SYSTEM and "{SCREENLESS}" in G.SYSTEM
-    assert G.vocab(A.AegisIndex(graph), "운영 인텔리전스")["WHO"].startswith("XGEN 운영 인텔리전스") and G.vocab(A.AegisIndex(graph))["NAME"] == "Aegis"
+    assert G.vocab(A.AegisIndex(graph), "관제 도우미")["WHO"].startswith("XGEN 관제 도우미") and G.vocab(A.AegisIndex(graph))["NAME"] == "운영 인텔리전스"
 
 
 def test_answer_that_copies_the_computed_list_is_sent_back_once():

@@ -311,7 +311,7 @@ function AppInner() {
       <main className="main">
         <header className="top">
           <div className="top-title mg-top-title">
-            <h1><button type="button" className="top-home" title={HOME === 'dashboard' ? '대시보드로' : '관제 그래프로'} onClick={() => { setFull(false); setMapView('universe'); go(HOME); setSelected(null); }}>XGEN Aegis</button></h1>
+            <h1><button type="button" className="top-home" title={HOME === 'dashboard' ? '대시보드로' : '관제 그래프로'} onClick={() => { setFull(false); setMapView('universe'); go(HOME); setSelected(null); }}>XGEN {selfTitle()}</button></h1>
             <nav className="top-nav" aria-label="요소">
               {(HOME === 'dashboard' ? (['dashboard', 'map'] as Page[]) : (['map'] as Page[])).map((k) => (
                 <button key={k} type="button" className={page === k ? 'on' : ''} onClick={() => go(k)}>{k === 'map' ? '관제' : '대시보드'}</button>

@@ -133,7 +133,7 @@ export function homeMenu(types: string[]): string {
 const DAY = 86400000;
 const STATES: ChangeState[] = ['direct', 'pending', 'approved', 'rejected', 'canceled'];
 const OP_KINDS = ['set', 'addLink', 'removeLink', 'addObject', 'removeObject'];
-const NO_CHANGE = '온톨로지 변경 없음';
+const NO_CHANGE = '지식 그래프 변경 없음';
 
 const set = (obj: string, prop: string, value: Val): Op => ({ op: 'set', obj, prop, value });
 const add = (type: string, from: string, to: string, order?: number): Op => ({ op: 'addLink', link: order === undefined ? { type, from, to } : { type, from, to, order } });

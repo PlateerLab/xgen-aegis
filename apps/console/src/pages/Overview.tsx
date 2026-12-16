@@ -106,7 +106,7 @@ export function Overview({ ont, onGo, onSelect }: Props) {
         <section className="card">
           <div className="card-head">
             <h3>주요 보완 항목</h3>
-            <button className="btn-text" onClick={() => onGo('map', 'all')}>온톨로지 맵에서 보기</button>
+            <button className="btn-text" onClick={() => onGo('map', 'all')}>지식 그래프에서 보기</button>
           </div>
           <table className="table ov-findings">
             <thead><tr><th>심각도</th><th>보완 항목</th><th>조치 구분</th></tr></thead>

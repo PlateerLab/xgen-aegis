@@ -1,6 +1,6 @@
 # xgen-aegis-server
 
-The chat server behind the console's chat panel: OmniFuse search over the installation's Aegis graph (`/search`) and
+The chat server behind the console's chat panel: OmniFuse search over the installation's Operations Intelligence graph (`/search`) and
 LLM tool calling that reads the graph and only proposes actions (`/ask`). See the main README.
 
 The graph file comes from the console: `AEGIS_HOME=<install folder> node apps/console/tools/export-search.mjs <out>`.
@@ -39,8 +39,8 @@ r = agent.ask(idx, question, chat=chat, name="<menu name>", screenless=False)
 reply = answer.ask_reply(idx, r)                    # the shape the chat panel reads
 ```
 
-`name` is what the assistant calls the console's graph (`Aegis` by default). `screenless=False` keeps the assistant from
-proposing actions that have no host screen to open (the Aegis site simulates them, so its default is `True`).
+`name` is what the assistant calls the console's graph (`운영 인텔리전스` by default). `screenless=False` keeps the assistant from
+proposing actions that have no host screen to open (the standalone console simulates them, so its default is `True`).
 `answer.search_reply(idx, q, version)` gives the model-free search answer.
 
 The tests run on a graph made from the console's product example (`tests/fixtures/example-graph.json`):

@@ -793,7 +793,7 @@ def _ordered(c: Dict[Any, int]) -> List[Any]:
     return sorted(c, key=lambda k: -c[k])
 
 
-def vocab(idx: A.AegisIndex, name: str = "Aegis") -> Dict[str, str]:
+def vocab(idx: A.AegisIndex, name: str = "운영 인텔리전스") -> Dict[str, str]:
     """프롬프트에 넣는 이름 · 예시: 그래프(search-graph.json)의 종류 · 속성 · 연결 이름에서 뽑는다(손으로 적은 이름 없음).
     그래프에 그 구조가 없으면 그 문장을 비운다. 그래프 판마다 한 번 만든다."""
     got = getattr(idx, "_vocab", None)
@@ -880,7 +880,7 @@ def vocab(idx: A.AegisIndex, name: str = "Aegis") -> Dict[str, str]:
     return v
 
 
-def ask(idx: A.AegisIndex, question: str, *, chat: Optional[Any] = None, model: str = "", name: str = "Aegis", screenless: bool = True,
+def ask(idx: A.AegisIndex, question: str, *, chat: Optional[Any] = None, model: str = "", name: str = "운영 인텔리전스", screenless: bool = True,
         selected: Optional[str] = None, history: Optional[List[Dict[str, str]]] = None,
         local: Optional[str] = None, local_ids: Optional[List[str]] = None, general: bool = False) -> Dict[str, Any]:
     """도구 호출 루프. 실패하면 예외를 그대로 올린다(호출부가 omnifuse 답으로 내려간다).

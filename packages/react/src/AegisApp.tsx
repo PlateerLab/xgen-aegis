@@ -36,7 +36,7 @@ interface Open { menu: string; focus?: string | null; action?: string | null; in
 // display names of every type (adapter labels and screen-list titles), for the graph-only answer
 const listLabels = (a: Aegis) => Object.fromEntries(a.graph.types().map((t) => [t, a.label(t)]));
 
-export function AegisApp({ adapter, rules = [], ask, answerWords, words = UI, title = 'Aegis', hostBase, user = 'chat', mode = 'mock', policy }: AegisAppProps) {
+export function AegisApp({ adapter, rules = [], ask, answerWords, words = UI, title = 'Operations Intelligence', hostBase, user = 'chat', mode = 'mock', policy }: AegisAppProps) {
   const [aegis, setAegis] = useState<Aegis | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [focus, setFocus] = useState<Set<string> | null>(null);

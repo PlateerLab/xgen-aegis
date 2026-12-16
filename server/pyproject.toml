@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "xgen-aegis-server"
 version = "0.2.0"
-description = "Aegis search server and chat engine: OmniFuse over the governance graph, LLM tool calling that only proposes actions, with the host's own model."
+description = "Search server and chat engine of XGEN Operations Intelligence: OmniFuse over the governance graph, LLM tool calling that only proposes actions, with the host's own model."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"

@@ -25,7 +25,7 @@ export interface SearchGraph {
   gaps: unknown[];
 }
 
-/** product: 이 그래프가 지키는 설치 이름(대화 서버가 「<설치>를 지키는 Aegis」로 소개한다). 없으면 판의 source */
+/** product: 이 그래프가 지키는 설치 이름(대화 서버가 「<설치> 운영 인텔리전스」로 소개한다). 없으면 판의 source */
 export function exportSearch(snap: LiveSnapshot, opt: { product?: string } = {}): SearchGraph {
   const w = new World(snap.objects, snap.links);
   const findings = evaluate(w);
