@@ -6,6 +6,7 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 
+import { judgeToken } from '../src/model/tokenJudge';
 import { type AdminRaw, basisNoteOf, buildOntology, buildSnapshot, type CaseData, caseFromSnapshot, collect, exportSearch, fromAdminApis, type Get, judge, LT, OT, partialNoteOf, RULES, World } from '../src/engine';
 
 // 관리자가 자기 권한으로 읽은 판이라 이름을 가리지 않는다(제품과 같다)
@@ -175,7 +176,7 @@ test('판 확인: 붙인 곳이 자기 가지에서 다시 확인한 사실을 �
 });
 
 test('판 확인: 어댑터가 뒤에 만든 코드 사실(기본 도구 패밀리)에도 그 가지의 덮어쓰기가 걸린다', () => {
-  const on = (overlays: object) => buildSnapshot({ raw: rawOf(vmList), screens: null, facts: { branch: '다른 판', from: '다른 판 코드 기준', results: {}, overlays } }).snap;
+  const on = (overlays: NonNullable<AdminRaw['factOverlays']>[string]) => buildSnapshot({ raw: rawOf(vmList), screens: null, facts: { branch: '다른 판', from: '다른 판 코드 기준', results: {}, overlays } }).snap;
   const gone = on({ 'set-toolfamilies': { absent: true } });
   assert.equal(gone.objects.find((o) => o.id === 'set-toolfamilies'), undefined);
   assert.ok(!gone.links.some((l) => l.from === 'set-toolfamilies' || l.to === 'set-toolfamilies'));
@@ -219,7 +220,7 @@ test('관리 화면: 여러 화면이 같은 설정 목록을 읽어도 설정�
   raw.status = { ...raw.status, config: 200 };
   raw.urls = { config: CFG };
   const { snap } = buildSnapshot({ raw, screens: doc as never });
-  const home = (t: string) => snap.menus.find((m) => (m as { primary?: string[] }).primary?.includes(t))?.menu;
+  const home = (t: string) => snap.menus?.find((m) => (m as { primary?: string[] }).primary?.includes(t))?.menu;
   assert.equal(home('Setting'), '설정 > 전체 설정');
   assert.equal(home('SettingGroup'), '설정 > 전체 설정');
   assert.equal(snap.objects.find((o) => o.id === 'cp-forbid')?.props.menu, '설정 > 통제 정책 관리');
@@ -410,4 +411,21 @@ test('에이전트 종류: 노드 목록을 읽지 못한 설치는 저장된 �
     x1: ['Agent Xgen', null], x2: ['Agent Xgen', null], p1: ['Agent Planflow', null], g1: ['Geny', null],
     h1: ['Agent Harness', null], m1: ['Agent Harness · Agent Xgen', null], r1: ['에이전트 노드 없음', null],
   });
+});
+
+test('AI Chat 한도: 적용 대상 설정이 없거나 적용 안 함이면 게스트를 말하지 않고, 게스트만 대상인 판에서만 게스트를 가린다', () => {
+  const on = (value?: string) => {
+    const c = fromAdminApis(rawOf(vmList), ADAPT);
+    c.objects = c.objects.filter((o) => o.props.key !== 'AI_CHAT_QUOTA_SCOPE');
+    if (value !== undefined) c.objects.push({ id: 'set-aichatquota', type: 'Setting', title: 'AI Chat 토큰 한도 적용 대상', props: { key: 'AI_CHAT_QUOTA_SCOPE', value } });
+    const w = new World(c.objects, c.links);
+    const person = c.objects.find((o) => o.type === 'Person')!.id;
+    const gap = judge(w).findings.find((f) => f.rule === 'aichat-quota');
+    return { reason: judgeToken(w, person, 'a1', null, 'ai_chat').reason, detail: gap?.detail };
+  };
+  assert.equal(on().reason, 'AI Chat 한도 적용 안 함');
+  assert.equal(on('off').reason, 'AI Chat 한도 적용 안 함');
+  assert.doesNotMatch(on('off').detail ?? '게스트', /게스트/);
+  assert.equal(on('guest').reason, 'AI Chat 한도는 게스트만 대상');
+  assert.match(on('guest').detail ?? '', /게스트가 아닌 사용자가 AI Chat/);
 });

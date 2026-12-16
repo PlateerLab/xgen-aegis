@@ -82,5 +82,5 @@ export const FACT_EVIDENCE: Record<string, string> = {
   'act-control-policy': 'CORE@6cab9fe2 controller/config/configBaseController.py:61-73,99-104,359-360,410 · service/deploy/approval_action.py:28-29,35 · WF@501adaf7 service/approval/service.py:42-43,209,211,217,221,227,235,244,249,256,262,267,272,276,284,291,297,302,319,329',
   'act-teams-invite': 'WF@501adaf7 controller/teams/room_controller.py:940-945,966,975-979,994-998,1027 · service/approval/service.py:42-43,209,211,217,221,227,235,244,249,256,262,267,272,276,284,291,297,302,319,329 · CORE@6cab9fe2 service/deploy/approval_action.py:28-29,35',
   'cp-prompt': 'CORE@6cab9fe2 controller/admin/adminGovernanceEvidenceController.py:126 · controller/admin/adminGovernancePolicyEventController.py:114 · WF@501adaf7 editor/geny_bridge/control_policy.py:1-5',
-  'tq-rec-all': 'CORE@6cab9fe2 controller/admin/adminUserTokenPolicyController.py:91-99 · service/guest_account.py:80-89',
+  'tq-rec-all': 'CORE@6cab9fe2 controller/admin/adminUserTokenPolicyController.py:91-99',
 };

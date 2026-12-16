@@ -220,7 +220,7 @@ export const ENTRIES = [
   { name: '예약 작업(도구 · 스크립트)', version: '모델을 거치지 않음', identity: '작업을 만든 실행자', tools: '판정을 모두 건너뜀', approval: '없음', quota: '판정 없음' },
   { name: '하위 에이전트', version: '원본', identity: '부모 실행자(부모가 API 키 배포인 경우 주인)', tools: '공개 배포에서만 막힘', approval: '없음', quota: '상위 실행의 사용자 · 입구 + 노드 · 막음' },
   { name: 'RSI 정리', version: '해당 없음', identity: '에이전트 주인', tools: '해당 없음', approval: '없음', quota: '에이전트 주인 · 두 층 동시 · 판정 실패한 경우 통과, 초과한 경우 정리 건너뜀' },
-  { name: 'AI Chat', version: '해당 없음', identity: '요청한 사용자(로그인)', tools: '화면 · 캔버스 조작 도구(에이전트 실행 경로 아님)', approval: '없음', quota: '요청한 사용자 · 모든 모델 · 기본은 게스트만 대상, 슈퍼유저 면제' },
+  { name: 'AI Chat', version: '해당 없음', identity: '요청한 사용자(로그인)', tools: '화면 · 캔버스 조작 도구(에이전트 실행 경로 아님)', approval: '없음', quota: '요청한 사용자 · 모든 모델 · 기본은 적용 안 함, 슈퍼유저 면제' },
   { name: 'Teams 방 실행', version: '원본', identity: '방장(방 구성원이 실행, 실행 기록은 방장 명의)', tools: '없음(캔버스 · 채팅과 같은 실행 코어)', approval: '없음(방에 등록된 에이전트를 구성원이 실행)', quota: '방장 · 입구 + 노드 · 막음' },
 ];
 

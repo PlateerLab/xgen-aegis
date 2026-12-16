@@ -1,6 +1,6 @@
 # XGEN Aegis console
 
-The console for one XGEN installation: everything its admin screens govern, in one ontology, with the gaps the rules find,
+The console for one XGEN installation: everything its admin screens govern, in one knowledge graph, with the gaps the rules find,
 one chat box, and the installation's own screens and actions (simulated, never sent).
 
 - **Adapter** (`src/adapters`): XGEN admin APIs, infrastructure (cluster, nodes, GPUs, model serving, network, storage,
@@ -26,7 +26,8 @@ nodes), namespaces (`namespaces.product` also tells this install's images from a
 company domains, paths never to read, the alert rules the collector account's own login sets off, the request pace for a
 shared server (`limits.rps`), the branch when nothing else tells it (`branch`, or `branches` per repo), the console's
 first page (`console.home`: `dashboard` or the graph; the dashboard exists only on installs that choose it), whether the
-console offers the role view (`console.roleLayers`: off unless set) and the operator policy (`policy`: near-limit percent, superuser
+console offers the role view (`console.roleLayers`: off unless set), the name on the console's own tab (`console.title`:
+`운영 인텔리전스`, Operations Intelligence, unless set) and the operator policy (`policy`: near-limit percent, superuser
 share, days an approval may wait). Start from [`install.example.json`](install.example.json).
 
 To see what an installation gives before scheduling it, run `AEGIS_HOME=<install folder> python tools/probe.py`: one pass

@@ -1063,8 +1063,8 @@ export interface LiveSnapshot {
   types?: DynamicType[];
   /** 설치 구조(build-live): 읽은 프론트 판(가지 · 커밋, 어디서 정했는지) · 권한 자원 수 · 이 설치에 없는 화면 */
   structure?: { front?: string | null; head?: string | null; frontFrom?: string | null; rights?: number; notHere?: string[] };
-  /** 설치의 화면 설정(설치 파일 console): 첫 화면(home: dashboard · map), 역할 층 */
-  console?: { home?: 'dashboard' | 'map'; roleLayers?: boolean };
+  /** 설치의 화면 설정(설치 파일 console): 첫 화면(home: dashboard · map), 역할 층, 왼쪽 큰 탭의 이름(title) */
+  console?: { home?: 'dashboard' | 'map'; roleLayers?: boolean; title?: string };
   /** 미연결: 이번 판에 읽지 못한 원본(응답 코드), 일부러 읽지 않은 원본, 그래서 판정하지 못한 규칙 */
   unread?: { failed: Record<string, number | string>; carried?: Record<string, string>; quiet: string[]; absent?: string[]; rules: { rule: string; title: string; objects: string[]; missing?: string[] }[];
     /** 일부만 읽은 원본(최근 몇 건만 읽는 목록 · 상한을 둔 상세): 원본 키, 그 원본이 만드는 종류, 그 원본을 읽는 관리 화면, 읽은 수 · 전체 수(모르면 null) */

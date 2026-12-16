@@ -267,10 +267,11 @@ export function judgeToken(w: World, personId: string | null, agentId: string, m
   // 0 할당량 주체
   if (!payer) return end('nolimit', 0, NO_PAYER, both(false, 'nolimit', NO_PAYER));
   if (route === 'ai_chat') {
-    const scope = String(w.setting('AI_CHAT_QUOTA_SCOPE')?.props.value ?? 'guest');
-    const guest = w.out(payer, 'hasRole').some((r) => r.props.guest === true || r.props.key === 'guest');
-    if (scope === 'off' || (scope !== 'all' && !guest)) {
-      const why = scope === 'off' ? 'AI Chat 한도 적용 안 함' : 'AI Chat 한도는 게스트만 대상';
+    const scope = String(w.setting('AI_CHAT_QUOTA_SCOPE')?.props.value ?? 'off');
+    // 게스트만 대상으로 두는 값은 게스트 계정이 있는 판의 설정에만 있다
+    const guest = scope === 'guest' && w.out(payer, 'hasRole').some((r) => r.props.guest === true || r.props.key === 'guest');
+    if (scope !== 'all' && !guest) {
+      const why = scope === 'guest' ? 'AI Chat 한도는 게스트만 대상' : 'AI Chat 한도 적용 안 함';
       return end('nolimit', 0, why, both(false, 'nolimit', why));
     }
   }

@@ -1,12 +1,15 @@
 # XGEN Aegis
 
-**AI governance, management and control in one ontology, done by chat.**
+**AI governance, management and control in one knowledge graph, done by chat.**
+
+In XGEN this is the **Operations Intelligence** (운영 인텔리전스) menu: every element an XGEN admin manages, linked in one
+knowledge graph and looked up, analysed, managed and controlled in plain language.
 
 ![XGEN Aegis: one installation's governance on one orbit graph, asked from the bar below](docs/images/graph.png)
 
 An AI platform spreads its governance over many admin screens: who may build and share agents, which models and tools they
 use, what needs approval, token limits, policies, and what is failing right now. Aegis plugs into the platform's admin
-console through one adapter and puts all of it into **one ontology**: users, roles, agents, models, tools, data, approval
+console through one adapter and puts all of it into **one knowledge graph**: users, roles, agents, models, tools, data, approval
 rules, policies, and the platform's own health (services, error logs, alerts), linked to each other. An admin then works from
 **one chat box** instead of hopping between screens:
 
@@ -14,14 +17,14 @@ rules, policies, and the platform's own health (services, error logs, alerts), l
   down?") and see the answer lit up in the graph, with what was found and the exact list. The answer pops up over the graph as
   the console's own screen with just those rows and their actions (or the proposal's row with the action ready), so the work
   happens where you are looking; the whole screen is one click away.
-- **Find gaps**: your governance rules run over the ontology and say what is open and what would close it.
+- **Find gaps**: your governance rules run over the graph and say what is open and what would close it.
 - **Act**: an answer that can fix something shows the change itself (*Approval required: false → true*). Say "yes" (or press
   Apply) and a safe change with a decided value goes through; say "no" to drop it, or just say the other value ("make it off
   instead"). Anything that cannot be undone, or still needs a value, opens the console's own screen over the graph (80% of it)
   with the action filled in, and a person approves there. Nothing changes without a person saying so, and by default nothing
   reaches the host at all: approving is simulated until you switch to live (see [Mock and live](#mock-and-live)). An answer
   that finds a control gap but proposes nothing offers one **Fix it** button.
-- **Diagnose** without reading server logs: error logs and alerts are items in the same ontology, linked to the agents they hit
+- **Diagnose** without reading server logs: error logs and alerts are items in the same graph, linked to the agents they hit
   and the services they came from.
 - **Trace activity**: the last 30 days of logins, approvals, admin actions, alerts and failures are items too, linked to the
   person who acted and what they acted on ("who changed role permissions last week?").
@@ -69,12 +72,12 @@ screen opens over the graph with just those rows and their actions.
 
 ![An answer with the console's screen opened over the graph](docs/images/answer.png)
 
-**Find gaps.** Governance rules run over the ontology; each control gap has a severity and says how it closes (a setting, a
+**Find gaps.** Governance rules run over the graph; each control gap has a severity and says how it closes (a setting, a
 product change, or an operations task).
 
 ![Control gaps with severity and how each one closes](docs/images/gaps.png)
 
-**See the ontology.** Object types, their properties and where each value is read from, link types, actions, rules and
+**See the schema.** Object types, their properties and where each value is read from, link types, actions, rules and
 integrity checks.
 
 ![The schema: object types, properties and their sources](docs/images/schema.png)

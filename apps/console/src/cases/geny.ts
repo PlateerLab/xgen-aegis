@@ -573,7 +573,7 @@ const td = (level: number, title: string, key: string, priority: number, measure
 const TOKEN_DEPTHS: Obj[] = [
   td(1, '설치 전체', 'all_users', 5, 'per_user', {
     control: '「모든 사용자」 정책(슈퍼유저를 포함한 사용자 각자에게 같은 한도), AI Chat 한도 적용 대상, 한도 판정에 실패한 경우의 동작',
-    defaults: '등록된 정책이 없으면 한도 없이 통과합니다. AI Chat 한도 적용 대상은 게스트만입니다.',
+    defaults: '등록된 정책이 없으면 한도 없이 통과합니다. AI Chat 한도 적용 대상은 기본이 적용 안 함입니다.',
     onFail: '실행 입구는 정책 저장소 장애나 형식 오류가 있는 경우 실행하지 않습니다. 앱 LLM 과 RSI 정리는 통과합니다.',
     missing: '설치 전체 합산 한도, 금액 한도, 부서 단위 한도, 한도 변경 · 차단 기록 조회, 한도 임박 알림 기준',
     evidence: 'WF quota_resolution.py:16-18,68,191-192 · CORE token_quota.py:73',
@@ -593,11 +593,11 @@ const TOKEN_DEPTHS: Obj[] = [
     evidence: 'WF quota_check.py:635-664 · quota_resolution.py:197-226',
   }),
   td(4, '역할(개별)', 'role', 2, 'per_user', {
-    control: '「역할(개별)」 정책(구성원 각자). 게스트 역할 기본 정책(일 100,000 토큰, 차단)',
-    defaults: '게스트 역할에만 일 100,000 토큰 차단 정책이 기본으로 등록됩니다.',
+    control: '「역할(개별)」 정책(구성원 각자)',
+    defaults: '기본으로 등록되는 정책이 없습니다.',
     onFail: '역할을 읽지 못한 경우 실행하지 않습니다.',
     missing: '',
-    evidence: 'WF quota_resolution.py:180-182 · CORE guest_account.py:43,80-90',
+    evidence: 'WF quota_resolution.py:180-182',
   }),
   td(5, '사용자', 'user', 1, 'per_user', {
     control: '「사용자」 정책(층마다 활성 1건)',

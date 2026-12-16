@@ -1648,7 +1648,7 @@ export const RULES: Rule[] = [
       return [{
         id: 'aichat-quota', rule: 'aichat-quota', title: 'AI Chat 토큰이 한도 · 집계 밖', severity: 'mid', kind: 'setting', category: 'budget',
         affected: ids(w.ofType('TokenDepth').filter((d) => d.props.key === 'all_users')), anchor: s.id,
-        detail: `${s.props.value === 'off' ? '사용자가' : '게스트가 아닌 사용자가'} AI Chat 으로 쓴 토큰은 한도 판정과 사용량 집계에 들어가지 않습니다.`,
+        detail: `${s.props.value === 'guest' ? '게스트가 아닌 사용자가 ' : ''}AI Chat 으로 쓴 토큰은 한도 판정과 사용량 집계에 들어가지 않습니다.`,
         fix: '적용 대상을 모든 사용자로 변경합니다.',
         where: placeOfType('Setting'),
       }];

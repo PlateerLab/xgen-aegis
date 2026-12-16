@@ -54,8 +54,8 @@ const hasRoleView = () => LIVE.snap?.console?.roleLayers === true;
 const homePage = (): Page => (hasDashboard() ? 'dashboard' : 'map');
 
 // 왼쪽 메뉴는 데이터의 관리 화면(실데이터는 제품 화면 계약에서 찾은 것)으로 만든다.
-// 이 관제(거버넌스 온톨로지)는 제품 관리 화면 전체를 한데 묶어 보고 고치는 자리라 제품 메뉴들 위의 큰 탭으로 둔다
-const SELF = '거버넌스 온톨로지';
+// 이 관제는 제품 관리 화면 전체를 한데 묶어 보고 고치는 자리라 제품 메뉴들 위의 큰 탭으로 둔다. 탭 이름은 설치 파일의 console.title, 없으면 제품 메뉴 이름
+const selfTitle = () => LIVE.snap?.console?.title || '운영 인텔리전스';
 const splitMenu = (menu: string): [string, string] => { const i = menu.indexOf(' > '); return i < 0 ? ['그 밖의 화면', menu] : [menu.slice(0, i), menu.slice(i + 3)]; };
 
 // 주소: #/화면[/고른 점[/가운데 Geny]] (사람별 탐색과 사용자별 관리만 뒤 두 칸을 쓴다. 공유 링크 · 뒤로 가기).
@@ -280,7 +280,7 @@ function AppInner() {
         </div>
         <nav>
           <button type="button" className={`nav-top ${page === 'map' || page === 'dashboard' ? 'on' : ''}`} title="제품 관리 화면 전체를 한데 묶어 보고 고칩니다" onClick={() => { setMenuFocus(null); go(HOME); }}>
-            <span>{SELF}</span>
+            <span>{selfTitle()}</span>
             <span className="new">새 메뉴</span>
           </button>
           {sidebar.map((s) => {
