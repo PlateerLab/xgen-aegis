@@ -4,7 +4,7 @@
 import { putInstallData, ssrServer } from './ssr.mjs';
 
 const server = await ssrServer();
-// 화면 데이터: 설치 폴더(AEGIS_HOME)의 public/data/live.json, 없으면 제품 예시(화면과 같은 규칙)
+// 화면 데이터: 설치 폴더(OPS_INTEL_HOME)의 public/data/live.json, 없으면 제품 예시(화면과 같은 규칙)
 const SNAP = await putInstallData(server);
 const m = await server.ssrLoadModule('/src/useOntology.ts');
 const SETS = {
@@ -913,7 +913,7 @@ engine('종류 이름 안의 항목 이름 · 종류 이름의 한 낱말은 항
   const optOk = !option || !opt || !!opt.generic;
   return [fullOk && partOk && optOk, `「${mcp.label}」 ${fullOk ? '종류로 읽음' : `잘못(${full?.text ?? '답 없음'})`} · 「${mcp.label.split(' ')[0]}」만 ${partOk ? '넘김' : `확정 답(${part.text})`} · 선택지 「${option ?? '없음'}」만 ${optOk ? '넘김' : `확정 답(${opt.text})`}`];
 });
-console.log(`엔진 시험 ${enginePassed}/${engineTotal}${engineSkipped ? ` · 건너뜀 ${engineSkipped}(화면 계약이 없거나 그 종류의 조작이 없는 판: 그 기능이 있는 설치 데이터로 돌리면 함께 돈다, AEGIS_HOME=<설치 폴더>)` : ''}`);
+console.log(`엔진 시험 ${enginePassed}/${engineTotal}${engineSkipped ? ` · 건너뜀 ${engineSkipped}(화면 계약이 없거나 그 종류의 조작이 없는 판: 그 기능이 있는 설치 데이터로 돌리면 함께 돈다, OPS_INTEL_HOME=<설치 폴더>)` : ''}`);
 await server.close();
 if (fail) { console.error(`검사 실패 ${fail}건`); process.exit(1); }
 console.log('검사 통과');

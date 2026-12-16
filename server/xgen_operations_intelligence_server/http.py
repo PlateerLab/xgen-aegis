@@ -1,18 +1,18 @@
-"""Aegis 관제 대화창의 검색 서버: 질문 → omnifuse(Aegis 항목 · 연결 · 통제 공백 그래프) → 답 · 근거 항목 · 강조할 항목 · 관계.
+"""운영 인텔리전스 관제 대화창의 검색 서버: 질문 → omnifuse(운영 인텔리전스 항목 · 연결 · 통제 공백 그래프) → 답 · 근거 항목 · 강조할 항목 · 관계.
 
-    AEGIS_GRAPH=<search-graph.json> AEGIS_ORIGINS=<사이트 주소> AEGIS_LLM_URL=... AEGIS_LLM_MODEL=... AEGIS_LLM_KEY=... python -m xgen_aegis_server.http
-    127.0.0.1:7842(AEGIS_PORT). 그래프는 콘솔의 tools/export-search.mjs 가 만든다
+    OPS_INTEL_GRAPH=<search-graph.json> OPS_INTEL_ORIGINS=<사이트 주소> OPS_INTEL_LLM_URL=... OPS_INTEL_LLM_MODEL=... OPS_INTEL_LLM_KEY=... python -m xgen_operations_intelligence_server.http
+    127.0.0.1:7842(OPS_INTEL_PORT). 그래프는 콘솔의 tools/export-search.mjs 가 만든다
     GET  /health   엔진 · 판 · 그래프 크기
     POST /search   {"q": "질문"} → {"answer", "items", "focus", "relations", ...}
 
 그래프 파일은 10분 동기화(live-cycle)가 새로 쓰고, 바뀌면 다음 요청에서 색인을 다시 만든다.
-다른 설치도 같은 서버를 쓸 수 있다(AEGIS_SITES). 그 설치 사이트는 자기 주소에서 요청을 받아 사이트 이름 · 열쇠를 붙여 넘기고,
+다른 설치도 같은 서버를 쓸 수 있다(OPS_INTEL_SITES). 그 설치 사이트는 자기 주소에서 요청을 받아 사이트 이름 · 열쇠를 붙여 넘기고,
 서버는 열쇠가 맞을 때만 그 설치의 그래프로 답한다(로그인을 건 사이트의 그래프가 열린 서버 주소로 새지 않게).
 공개 사이트에서 부르므로 허용 출처 · 질문 길이 · 요청 수를 제한한다. 읽기 전용이며 아무것도 쓰지 않는다.
     POST /ask      {"q", "selected"?, "history"?, "local"?, "local_ids"?, "scope"?, "general"?} → GPT 도구 호출 답(aegis_agent) · 근거 항목 · 조치 제안.
                    general: 일반 질문(개념 · 인사 · 쓰는 법)을 글로만 받을 수 있다는 화면 표시. 그렇게 답하면 {"general": true}
     scope(항목 id 목록)가 있으면 그 범위 안 항목 · 보완 항목만으로 찾고 답한다(콘솔에서 역할로 볼 때). /search 도 같다
-GPT 키는 AEGIS_LLM_KEY(없으면 대화만 꺼지고 검색은 된다). GPT 질문은 IP 당 분당 · 하루 전체 상한을 따로 둔다(비용 상한).
+GPT 키는 OPS_INTEL_LLM_KEY(없으면 대화만 꺼지고 검색은 된다). GPT 질문은 IP 당 분당 · 하루 전체 상한을 따로 둔다(비용 상한).
 """
 from __future__ import annotations
 
@@ -31,18 +31,18 @@ from . import index as A
 from .answer import ask_reply, search_reply
 
 # 검색 그래프 파일(콘솔 tools/export-search.mjs 가 만든다). 기본값 없이 환경 변수로만 정한다
-GRAPH = os.getenv("AEGIS_GRAPH", "").strip()
-# 이 서버는 터널 · 역방향 프록시 뒤에 둔다(기본 127.0.0.1). 컨테이너면 AEGIS_HOST=0.0.0.0
-HOST = os.getenv("AEGIS_HOST", "127.0.0.1")
-PORT = int(os.getenv("AEGIS_PORT", "7842"))
+GRAPH = os.getenv("OPS_INTEL_GRAPH", "").strip()
+# 이 서버는 터널 · 역방향 프록시 뒤에 둔다(기본 127.0.0.1). 컨테이너면 OPS_INTEL_HOST=0.0.0.0
+HOST = os.getenv("OPS_INTEL_HOST", "127.0.0.1")
+PORT = int(os.getenv("OPS_INTEL_PORT", "7842"))
 # 허용 출처(쉼표로 여럿)는 기본값 없이 환경 변수로만 정한다. 비면 서버가 뜨지 않는다
-ORIGINS = {o.strip() for o in os.getenv("AEGIS_ORIGINS", "").split(",") if o.strip()}
-# 같은 서버를 쓰는 다른 설치 사이트: {"이름": {"graph": 검색 그래프 파일, "key": 열쇠}}. 요청 머리 X-Aegis-Site · X-Aegis-Key 로 고른다
+ORIGINS = {o.strip() for o in os.getenv("OPS_INTEL_ORIGINS", "").split(",") if o.strip()}
+# 같은 서버를 쓰는 다른 설치 사이트: {"이름": {"graph": 검색 그래프 파일, "key": 열쇠}}. 요청 머리 X-Ops-Intel-Site · X-Ops-Intel-Key 로 고른다
 SITES = {str(k): {"graph": str(v.get("graph") or ""), "key": str(v.get("key") or "")}
-         for k, v in json.loads(os.getenv("AEGIS_SITES", "").strip() or "{}").items()}
+         for k, v in json.loads(os.getenv("OPS_INTEL_SITES", "").strip() or "{}").items()}
 MAX_Q = 300
 # 요청 본문 상한: 역할 범위(항목 id 목록)를 실어 보내므로 질문만보다 크다
-MAX_BODY = int(os.getenv("AEGIS_MAX_BODY", str(512 * 1024)))
+MAX_BODY = int(os.getenv("OPS_INTEL_MAX_BODY", str(512 * 1024)))
 MAX_SCOPE = 20000
 
 
@@ -56,9 +56,9 @@ def scope_of(body: dict) -> "list[str] | None":
 def index_for(graph: str, body: dict):
     scope = scope_of(body)
     return A.index_scoped(graph, scope) if scope else A.index_from(graph)
-RATE = int(os.getenv("AEGIS_RATE", "60"))  # IP 당 분당 요청 수
-RATE_ASK = int(os.getenv("AEGIS_RATE_ASK", "20"))  # GPT 질문: IP 당 분당
-ASK_DAILY = int(os.getenv("AEGIS_ASK_DAILY", "1500"))  # GPT 질문: 하루 전체 상한(비용 상한)
+RATE = int(os.getenv("OPS_INTEL_RATE", "60"))  # IP 당 분당 요청 수
+RATE_ASK = int(os.getenv("OPS_INTEL_RATE_ASK", "20"))  # GPT 질문: IP 당 분당
+ASK_DAILY = int(os.getenv("OPS_INTEL_ASK_DAILY", "1500"))  # GPT 질문: 하루 전체 상한(비용 상한)
 _day = {"date": "", "n": 0}
 VERSION = importlib.metadata.version("xgen-omnifuse")
 _hits: dict = defaultdict(deque)
@@ -121,7 +121,7 @@ def search(q: str, graph: str = "", body: "dict | None" = None) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "aegis-search"
+    server_version = "ops-intel-search"
 
     def _cors(self) -> None:
         origin = self.headers.get("Origin", "")
@@ -145,17 +145,21 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:  # 질문 내용은 남기지 않는다
         pass
 
+    def _head(self, name: str) -> str:
+        """사이트가 붙이는 머리. 예전 이름(X-Aegis-*)으로 보내는 사이트도 받는다"""
+        return self.headers.get("X-Ops-Intel-" + name) or self.headers.get("X-Aegis-" + name, "")
+
     def _site(self) -> "tuple[str, str] | None":
         """요청한 설치의 (그래프, 질문한 사람 IP). 사이트 머리가 없으면 이 서버의 그래프, 열쇠가 틀리면 None"""
-        name = self.headers.get("X-Aegis-Site", "")
+        name = self._head("Site")
         ip = self.headers.get("CF-Connecting-IP") or self.client_address[0]
         if not name:
             return GRAPH, ip
         site = SITES.get(name)
-        if not site or not site["key"] or not hmac.compare_digest(self.headers.get("X-Aegis-Key", ""), site["key"]):
+        if not site or not site["key"] or not hmac.compare_digest(self._head("Key"), site["key"]):
             return None
         # 사이트가 넘긴 질문자 IP(요청 수 제한용)는 열쇠가 맞을 때만 믿는다
-        return site["graph"], self.headers.get("X-Aegis-Client-IP") or ip
+        return site["graph"], self._head("Client-IP") or ip
 
     def do_OPTIONS(self) -> None:
         self.send_response(204)
@@ -199,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if kind == "ask":
                 if not G.available():
-                    return self._json(503, {"error": "gpt off", "missing": G.missing_config() or ["AEGIS_LLM_KEY"]})
+                    return self._json(503, {"error": "gpt off", "missing": G.missing_config() or ["OPS_INTEL_LLM_KEY"]})
                 body["q"] = q
                 return self._json(200, ask(body, graph))
             return self._json(200, search(q, graph, body))
@@ -210,15 +214,15 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     # 꼭 정해야 하는 설정이 비었으면 이름을 대고 멈춘다(기본값으로 조용히 뜨지 않는다)
-    need = ([] if GRAPH else ["AEGIS_GRAPH"]) + ([] if ORIGINS else ["AEGIS_ORIGINS"]) + G.missing_config()
-    need += [f"AEGIS_SITES.{n}" for n, s in SITES.items() if not s["graph"] or len(s["key"]) < 24]
+    need = ([] if GRAPH else ["OPS_INTEL_GRAPH"]) + ([] if ORIGINS else ["OPS_INTEL_ORIGINS"]) + G.missing_config()
+    need += [f"OPS_INTEL_SITES.{n}" for n, s in SITES.items() if not s["graph"] or len(s["key"]) < 24]
     if need:
         print(f"설정 없음: {', '.join(need)}. 환경 변수로 정한 뒤 다시 띄워 주세요.", file=sys.stderr, flush=True)
         sys.exit(2)
     A.index_from(GRAPH)
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     sites = f" · 사이트 {', '.join(SITES)}" if SITES else ""
-    print(f"aegis-search on {HOST}:{PORT} · xgen-omnifuse {VERSION} · {GRAPH}{sites} · 대화 {'켜짐' if G.available() else '꺼짐(AEGIS_LLM_KEY 없음)'}", flush=True)
+    print(f"ops-intel-search on {HOST}:{PORT} · xgen-omnifuse {VERSION} · {GRAPH}{sites} · 대화 {'켜짐' if G.available() else '꺼짐(OPS_INTEL_LLM_KEY 없음)'}", flush=True)
     srv.serve_forever()
 
 

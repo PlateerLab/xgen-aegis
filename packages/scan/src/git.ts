@@ -1,7 +1,7 @@
 /**
  * Read a host repo's screen contracts and menu tree from a git ref (the working tree is not touched) and write screens.json.
  *
- *   aegis-scan <repo> [--ref origin/main] [--contracts "features/*\/contracts/screen.contract.ts"]
+ *   ops-intel-scan <repo> [--ref origin/main] [--contracts "features/*\/contracts/screen.contract.ts"]
  *              [--taxonomy path/to/taxonomy.ts --taxonomy-export PERMISSION_SCOPES] [--out screens.json]
  *
  * Contract and taxonomy files are TypeScript or JavaScript modules whose values are literals. They are transpiled and

@@ -13,9 +13,9 @@
     "skipLibCheck": true,
     "types": ["node"],
     "paths": {
-      "@xgen-aegis/core": ["./packages/core/src/index.ts"],
-      "@xgen-aegis/scan": ["./packages/scan/src/index.ts"],
-      "@xgen-aegis/react": ["./packages/react/src/index.ts"]
+      "@xgen-operations-intelligence/core": ["./packages/core/src/index.ts"],
+      "@xgen-operations-intelligence/scan": ["./packages/scan/src/index.ts"],
+      "@xgen-operations-intelligence/react": ["./packages/react/src/index.ts"]
     }
   },
   "include": ["packages/*/src", "packages/*/test", "examples/demo/*.ts", "examples/demo/src"]

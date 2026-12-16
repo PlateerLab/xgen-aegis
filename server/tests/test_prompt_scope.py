@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from xgen_aegis_server import agent, prompt_scope
+from xgen_operations_intelligence_server import agent, prompt_scope
 
 spec = importlib.util.spec_from_file_location("judge_prompts", Path(__file__).resolve().parents[2] / "apps" / "console" / "tools" / "judge-prompts.py")
 jp = importlib.util.module_from_spec(spec)

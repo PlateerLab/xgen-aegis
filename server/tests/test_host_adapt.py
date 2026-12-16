@@ -13,8 +13,8 @@ from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
-from xgen_aegis_server import agent as G
-from xgen_aegis_server import index as A
+from xgen_operations_intelligence_server import agent as G
+from xgen_operations_intelligence_server import index as A
 
 LABEL = {"Agent": "에이전트", "Person": "사용자", "LlmModel": "LLM 모델", "ApprovalAction": "결재 대상 행위"}
 ALIASES = {"Agent": ["에이전트", "agent"], "Person": ["사용자", "누가"], "LlmModel": ["llm모델", "모델"], "ApprovalAction": ["결재대상행위", "결재", "업무"]}
@@ -67,7 +67,7 @@ def call(name, args, n=0):
 
 def run(question: str, replies: list) -> tuple:
     model = ScriptedChat(replies=replies)
-    return G.ask(A.AegisIndex(GRAPH), question, chat=G.LangChainChat(model)), model
+    return G.ask(A.GovernanceIndex(GRAPH), question, chat=G.LangChainChat(model)), model
 
 
 def test_item_name_word_is_not_read_as_a_type():
@@ -170,7 +170,7 @@ def test_related_keeps_every_linked_item():
     g["nodes"].append({"id": "u-2", "type": "Person", "title": "사용자 을", "attrs": [], "ops": []})
     g["edges"] += [{"s": "u-2", "p": "소유", "o": f"wf-x{i}"} for i in range(40)]
     model = ScriptedChat(replies=[call("related", {"ref": "사용자 을", "type": "에이전트"}, 0), AIMessage(content="「사용자 을」이 소유한 에이전트는 40개입니다.")])
-    r = G.ask(A.AegisIndex(g), "사용자 을이 소유한 에이전트 몇 개야?", chat=G.LangChainChat(model))
+    r = G.ask(A.GovernanceIndex(g), "사용자 을이 소유한 에이전트 몇 개야?", chat=G.LangChainChat(model))
     assert len(r["list"]) == 40 and r["answer"].endswith("40개입니다.") and len(model.seen) == 2
 
 
@@ -180,7 +180,7 @@ def test_numbers_the_tools_reported_are_not_rewritten():
     g["nodes"][0]["attrs"].append(["90일 실행", "12"])
     model = ScriptedChat(replies=[call("find_items", {"type": "에이전트", "where": [["배포 단계", "=", "배포됨"]]}, 0),
                                   AIMessage(content="「업무 보고 봇」이 배포되어 있으며 최근 90일 동안 12회 실행되었습니다.")])
-    r = G.ask(A.AegisIndex(g), "배포된 에이전트 알려줘", chat=G.LangChainChat(model))
+    r = G.ask(A.GovernanceIndex(g), "배포된 에이전트 알려줘", chat=G.LangChainChat(model))
     assert r["answer"].endswith("12회 실행되었습니다.") and len(model.seen) == 2
     r, model = run("사용자 갑 에이전트와 그 모델", [
         call("related", {"ref": "사용자 갑", "type": "에이전트"}, 0),
@@ -198,7 +198,7 @@ def test_sorted_answer_in_its_own_words_is_kept():
     g["nodes"][1]["attrs"].append(["90일 실행", "3"])
     model = ScriptedChat(replies=[call("find_items", {"type": "에이전트", "sort_by": "90일 실행"}, 0),
                                   AIMessage(content="최근 석 달 동안 가장 많이 실행된 에이전트는 「업무 보고 봇」(147회)입니다.")])
-    r = G.ask(A.AegisIndex(g), "가장 많이 쓰는 에이전트는?", chat=G.LangChainChat(model))
+    r = G.ask(A.GovernanceIndex(g), "가장 많이 쓰는 에이전트는?", chat=G.LangChainChat(model))
     assert r["sort"] == {"attr": "90일 실행", "order": "desc"} and r["answer"].endswith("(147회)입니다.") and len(model.seen) == 2
 
 
@@ -222,7 +222,7 @@ def test_proposals_survive_an_empty_late_answer():
             raise G.Late()
         name, args = steps.pop(0)
         return {"choices": [{"message": {"content": "", "tool_calls": [{"id": name, "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}]}}]}
-    r = G.ask(A.AegisIndex(GRAPH), "업무 보고 봇 공유 꺼 줘", chat=chat)
+    r = G.ask(A.GovernanceIndex(GRAPH), "업무 보고 봇 공유 꺼 줘", chat=chat)
     assert r["answer"] == "" and r["late"] and [(p["target"], p["op"]) for p in r["proposals"]] == [("wf-1", "agent.share")]
 
 
@@ -231,7 +231,7 @@ def test_model_reads_types_from_the_catalogue_not_from_question_words():
     g = copy.deepcopy(GRAPH)
     g["types"]["Agent"]["desc"] = "Geny 노드 또는 캔버스로 만든 에이전트"
     model = ScriptedChat(replies=[call("type_info", {"types": ["에이전트"]}, 0), AIMessage(content="")])
-    G.ask(A.AegisIndex(g), "사용자 갑이 만든 업무 보고 봇 알려줘", chat=G.LangChainChat(model), selected="llm-1")
+    G.ask(A.GovernanceIndex(g), "사용자 갑이 만든 업무 보고 봇 알려줘", chat=G.LangChainChat(model), selected="llm-1")
     system, ctx = model.seen[0][0].content, model.seen[0][-1].content
     assert "에이전트 2(Geny 노드 또는 캔버스로 만든 에이전트)" in system and "결재 대상 행위 1" in system
     assert "질문에 나온 종류" not in ctx

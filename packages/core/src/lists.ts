@@ -1,5 +1,5 @@
 /**
- * Screens with no adapter source still show something: the list their contract reads. Aegis reads that list (GET only, through
+ * Screens with no adapter source still show something: the list their contract reads. The console reads that list (GET only, through
  * the adapter's `get`), keeps the rows as items of the screen's own type and links them to items they point at. Nothing here knows
  * a host's resources by name: candidates come from the contract (role table first), columns are kept or dropped by what a column
  * is (ids, numbers, flags, short words), and a list that repeats a resource another source already makes is dropped.

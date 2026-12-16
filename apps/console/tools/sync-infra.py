@@ -13,7 +13,7 @@
 
 주소 · 자격을 찾는 곳 · 네임스페이스 · 회사 도메인은 설치 파일에서 읽는다(tools/install.py). 자격은 출력 · 저장하지 않는다. 인증이 한 번 거절되면 그 길은 다시 시도하지 않는다.
 모델 서빙 · 데이터 서비스 · 샌드박스 러너는 이름으로 찾지 않고 설치가 말하는 것(제품 설정 · 상태 보고 · 샌드박스 응답의 주소와 파드)으로 찾는다.
-서빙 주소를 읽는 서비스는 그 설치의 이미지가 말하는 가지의 서비스 저장소 코드에서 찾는다(AEGIS_REPOS 또는 설치 파일 repos).
+서빙 주소를 읽는 서비스는 그 설치의 이미지가 말하는 가지의 서비스 저장소 코드에서 찾는다(OPS_INTEL_REPOS 또는 설치 파일 repos).
 비밀값은 남기지 않는다: Secret 은 이름 · 종류 · 키 이름만, ConfigMap · env · 제품 설정은 이름이 비밀값 낱말을 품으면 값 대신 "<set>".
 읽지 못한 것은 meta.missing 에 이유와 함께 적는다(0 이나 빈 목록과 구분).
 """
@@ -1322,7 +1322,7 @@ def git(repo, *args):
 
 def serving_callers(workloads, model_serving, state):
     """서빙 주소 설정 키 → 그 키를 읽는 워크로드(주기마다 이 설치에서 다시 정한다).
-    - 서비스와 가지: 워크로드 컨테이너 이미지 <레지스트리>/<제품>/<가지>/<서비스>:<태그> 의 마지막 두 마디. 저장소 모음 폴더(AEGIS_REPOS · 설치 파일 repos)에 그 이름의 저장소가 있는 것만 제품 서비스다
+    - 서비스와 가지: 워크로드 컨테이너 이미지 <레지스트리>/<제품>/<가지>/<서비스>:<태그> 의 마지막 두 마디. 저장소 모음 폴더(OPS_INTEL_REPOS · 설치 파일 repos)에 그 이름의 저장소가 있는 것만 제품 서비스다
     - 그 가지의 원격 참조(없으면 같은 이름의 로컬 가지) 코드(*.py · *.rs · *.ts)에서 키 이름을 찾는다
     - 이 설치의 화면 계약을 만든 커밋(screens.json head)을 가진 저장소는 설정을 보여 주는 화면이라 호출 서비스가 아니다
     - 찾은 키를 모두 적고 있는 서비스는 설정 정의(설정 저장 서비스)다: 다른 서비스가 하나도 읽지 않는 키에서만 호출 서비스로 둔다
@@ -1339,7 +1339,7 @@ def serving_callers(workloads, model_serving, state):
     except (OSError, ValueError):
         screens_head = None
     if not repos:
-        why = "no source repos folder (AEGIS_REPOS or install file repos)"
+        why = "no source repos folder (OPS_INTEL_REPOS or install file repos)"
         missing("modelServing", "which service code reads the serving addresses", why + ("; previous result kept" if prev else ""))
     images = {}
     for w in workloads:
@@ -1383,7 +1383,7 @@ def serving_callers(workloads, model_serving, state):
                             ui=bool(screens_head and git(repo, "cat-file", "-e", f"{screens_head}^{{commit}}")[0] == 0))
             info.update(heads=heads, searched=keys, screensHead=screens_head)
         else:
-            why = ("no source repos folder (AEGIS_REPOS or install file repos)" if not repos else
+            why = ("no source repos folder (OPS_INTEL_REPOS or install file repos)" if not repos else
                    f"no repo {name} in the repos folder" if not has_repo else f"branch {', '.join(sorted(im['branches']))} not in repo {name}")
             old = prev.get(name)
             if old and old.get("refs"):

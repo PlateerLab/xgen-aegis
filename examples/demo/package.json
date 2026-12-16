@@ -1,5 +1,5 @@
 {
-  "name": "xgen-aegis-demo",
+  "name": "xgen-operations-intelligence-demo",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -9,8 +9,8 @@
     "preview": "vite preview --port 5288"
   },
   "dependencies": {
-    "@xgen-aegis/core": "0.1.0",
-    "@xgen-aegis/react": "0.1.0",
+    "@xgen-operations-intelligence/core": "0.1.0",
+    "@xgen-operations-intelligence/react": "0.1.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

@@ -1,21 +1,22 @@
 // 제품 사실 확인: 사실(src/cases/geny.ts)이 근거로 든 줄이, 그 설치가 돌리는 가지의 지금 코드에서 사실을 읽은 판 이후 바뀌었는가.
 // 저장소 · 가지는 tools/branches.py 가 정한 것(branches.json), 저장소 폴더는 설치 파일 repos.
-// 사용: AEGIS_HOME=<설치 폴더> node tools/scan-facts.mjs <원본 폴더>   → <원본 폴더>/facts.json
+// 사용: OPS_INTEL_HOME=<설치 폴더> node tools/scan-facts.mjs <원본 폴더>   → <원본 폴더>/facts.json
 //   same     근거 줄이 그대로다(그 사이 바뀐 덩어리가 근거 줄과 겹치지 않음)
 //   changed  근거 줄이 바뀌었다(다시 확인할 때까지 그 사실은 판 확인 안 됨)
 //   gone     그 파일이 지금 가지에 없다
 //   unknown  저장소 · 가지 · 근거 커밋을 이 머신에서 읽지 못했다
 // 작업 트리는 건드리지 않고 git 참조에서만 읽는다. 저장소 머리 커밋이 앞 판과 같으면 다시 보지 않는다.
+import './env.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { ssrServer } from './ssr.mjs';
 
-const RAW = resolve(process.argv[2] ?? resolve(process.env.AEGIS_HOME ?? '.', '.live-raw'));
+const RAW = resolve(process.argv[2] ?? resolve(process.env.OPS_INTEL_HOME ?? '.', '.live-raw'));
 const OUT = resolve(RAW, 'facts.json');
-const installPath = process.env.AEGIS_INSTALL ?? resolve(process.env.AEGIS_HOME ?? '.', 'install.json');
+const installPath = process.env.OPS_INTEL_INSTALL ?? resolve(process.env.OPS_INTEL_HOME ?? '.', 'install.json');
 const inst = existsSync(installPath) ? JSON.parse(readFileSync(installPath, 'utf8')) : {};
-const reposDir = process.env.AEGIS_REPOS ?? inst.repos;
+const reposDir = process.env.OPS_INTEL_REPOS ?? inst.repos;
 const git = (repo, ...a) => {
   try {
     return execFileSync('git', ['-C', resolve(reposDir, repo), ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20, windowsHide: true });

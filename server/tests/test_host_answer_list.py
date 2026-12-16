@@ -12,8 +12,8 @@ from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
-from xgen_aegis_server import agent as G
-from xgen_aegis_server import index as A
+from xgen_operations_intelligence_server import agent as G
+from xgen_operations_intelligence_server import index as A
 
 GRAPH = {
     "readAt": "2026-12-01T00:00:00Z",
@@ -61,7 +61,7 @@ def call(name, args, n=0):
 def ask(answer: str):
     # 모델을 하나 열어 보고(그 항목이 「다룬 항목」 에 남는다) 에이전트 목록을 센 뒤 답한다
     replies = [call("get_item", {"ref": "test-model-large"}, 0), call("find_items", {"type": "에이전트", "where": []}, 1), AIMessage(content=answer)]
-    return G.ask(A.AegisIndex(GRAPH), "모델을 쓰는 도우미는?", chat=G.LangChainChat(ScriptedChat(replies=replies)))
+    return G.ask(A.GovernanceIndex(GRAPH), "모델을 쓰는 도우미는?", chat=G.LangChainChat(ScriptedChat(replies=replies)))
 
 
 def test_answer_that_names_the_tool_list_keeps_it():

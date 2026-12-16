@@ -100,10 +100,10 @@ the failure trace to the error group and the service that is down.
 
 | Package | What it does |
 |---|---|
-| `@xgen-aegis/core` | Graph, adapter contract, provenance, screen linking, actions and approval, rules, graph-only answers, export for the server. No dependencies. |
-| `@xgen-aegis/scan` | Reads screen contracts and the menu tree from a git ref of the console's repo (the working tree is not touched). CLI `aegis-scan`. |
-| `@xgen-aegis/react` | `<AegisApp adapter rules />`: the console's menu tree, the graph, the chat, and console screens opened over the graph. The parts (`AegisGraph`, `AegisChat`, `AegisScreen`) work on their own. |
-| `server/` (`xgen-aegis-server`, Python) | OmniFuse search over the graph and LLM tool calling (any OpenAI-compatible endpoint). Read tools only; actions are proposed, never run. |
+| `@xgen-operations-intelligence/core` | Graph, adapter contract, provenance, screen linking, actions and approval, rules, graph-only answers, export for the server. No dependencies. |
+| `@xgen-operations-intelligence/scan` | Reads screen contracts and the menu tree from a git ref of the console's repo (the working tree is not touched). CLI `ops-intel-scan`. |
+| `@xgen-operations-intelligence/react` | `<OperationsApp adapter rules />`: the console's menu tree, the graph, the chat, and console screens opened over the graph. The parts (`OperationsGraph`, `OperationsChat`, `OperationsScreen`) work on their own. |
+| `server/` (`xgen-operations-intelligence-server`, Python) | OmniFuse search over the graph and LLM tool calling (any OpenAI-compatible endpoint). Read tools only; actions are proposed, never run. |
 | `apps/console` | The full XGEN Operations Intelligence console for an XGEN installation: the XGEN adapter (admin APIs, infrastructure, logs and alerts), its governance rules, the Korean question engine, mock management actions, and the collectors that read an installation (GET only). One install file says which installation it reads; see [apps/console](apps/console/README.md). |
 
 Packages ship TypeScript sources: use a bundler (Vite, webpack, esbuild), or Node 22.18+ which runs `.ts` directly.
@@ -111,8 +111,8 @@ Packages ship TypeScript sources: use a bundler (Vite, webpack, esbuild), or Nod
 ## Plug it in
 
 ```ts
-import type { HostAdapter } from '@xgen-aegis/core';
-import { screensFromContracts } from '@xgen-aegis/scan';
+import type { HostAdapter } from '@xgen-operations-intelligence/core';
+import { screensFromContracts } from '@xgen-operations-intelligence/scan';
 
 export const adapter: HostAdapter = {
   // Read the same APIs the console's screens call. Keep the path each source came from.
@@ -126,7 +126,7 @@ export const adapter: HostAdapter = {
     const items = data.agents.items.map((a) => ({ id: `agent:${a.id}`, type: 'Agent', title: a.name, props: { shared: a.shared }, ref: { source: 'agents', key: a.id } }));
     return { items, links: [] };
   },
-  // The console's screens (or read them once with aegis-scan and load the JSON).
+  // The console's screens (or read them once with ops-intel-scan and load the JSON).
   async screens() { return screensFromContracts(CONTRACTS, MENU_TREE); },
   // Run an approved action. You know the console's API, so you build the request body.
   async call(method, path, input, action) { return send(method, path, bodyFor(action.operation, input)); },
@@ -138,10 +138,10 @@ export const adapter: HostAdapter = {
 ```
 
 ```tsx
-import { AegisApp } from '@xgen-aegis/react';
-import '@xgen-aegis/react/aegis.css';
+import { OperationsApp } from '@xgen-operations-intelligence/react';
+import '@xgen-operations-intelligence/react/operations.css';
 
-<AegisApp adapter={adapter} rules={RULES} />
+<OperationsApp adapter={adapter} rules={RULES} />
 ```
 
 Logs and health are items like any other: read the console's log and status APIs in `read()` and turn them into, say,
@@ -172,11 +172,11 @@ An **approval policy** is checked before anything runs, in both modes. The defau
 (delete, run) go ahead only with a named approver; pass your own to say who may approve what:
 
 ```ts
-const aegis = await load(adapter, {
+const ops = await load(adapter, {
   mode: 'live',
   policy: (p, by) => (p.action.risky && !admins.includes(by ?? '') ? { allow: false, reason: 'Only an admin approves this.' } : { allow: true }),
 });
-// <AegisApp adapter={adapter} rules={RULES} mode="live" policy={...} user={currentUser} />
+// <OperationsApp adapter={adapter} rules={RULES} mode="live" policy={...} user={currentUser} />
 ```
 
 A proposal the policy stops is `blocked` with the reason; nothing runs.
@@ -204,7 +204,7 @@ The menu tree lists, per category and menu, the permission resources the menu gu
 whose resources its elements use most, and named by its title.
 
 ```bash
-aegis-scan path/to/console-repo --ref origin/main \
+ops-intel-scan path/to/console-repo --ref origin/main \
   --contracts "features/*/contracts/screen.contract.ts" \
   --taxonomy packages/permissions/src/menu.ts --taxonomy-export MENU \
   --out screens.json
@@ -214,8 +214,8 @@ aegis-scan path/to/console-repo --ref origin/main \
 
 ```bash
 cd server && pip install -e ".[dev]" && pytest
-node examples/demo/export-graph.ts graph.json        # or toSearchGraph(aegis, findings) from your own code
-AEGIS_GRAPH=graph.json AEGIS_ORIGINS=http://localhost:5288 AEGIS_LLM_URL=https://api.openai.com/v1 AEGIS_LLM_MODEL=<model> AEGIS_LLM_KEY=... python -m xgen_aegis_server.http
+node examples/demo/export-graph.ts graph.json        # or toSearchGraph(ops, findings) from your own code
+OPS_INTEL_GRAPH=graph.json OPS_INTEL_ORIGINS=http://localhost:5288 OPS_INTEL_LLM_URL=https://api.openai.com/v1 OPS_INTEL_LLM_MODEL=<model> OPS_INTEL_LLM_KEY=... python -m xgen_operations_intelligence_server.http
 ```
 
 The server reads both graph files: the core's `toSearchGraph` and the XGEN console's `tools/export-search.mjs`.
@@ -223,11 +223,11 @@ Settings are in [server/README.md](server/README.md).
 
 Then open the demo with `?server=http://localhost:7842`.
 
-**Any AI.** The server talks to an OpenAI-compatible `/chat/completions` endpoint with tool calling: point `AEGIS_LLM_URL`,
-`AEGIS_LLM_MODEL` and `AEGIS_LLM_KEY` at any provider or gateway that offers one (a hosted API, a self-hosted vLLM or Ollama
+**Any AI.** The server talks to an OpenAI-compatible `/chat/completions` endpoint with tool calling: point `OPS_INTEL_LLM_URL`,
+`OPS_INTEL_LLM_MODEL` and `OPS_INTEL_LLM_KEY` at any provider or gateway that offers one (a hosted API, a self-hosted vLLM or Ollama
 server, an LLM proxy). The model only reads through tools and proposes; the console keeps the facts,
 the lists and the approvals, so swapping models does not change what is allowed. Without an LLM the chat still answers from
-the graph (`ask` in `@xgen-aegis/core`).
+the graph (`ask` in `@xgen-operations-intelligence/core`).
 
 The LLM is grounded before it starts: OmniFuse links the names in the question to items, and the types the question names are
 passed with their real attributes and example values, so filters use the right spelling. Each action comes with its input kind
@@ -236,7 +236,7 @@ follow-up that only changes the value replaces the last proposal. A sentence tha
 dropped from the answer. A question that is not about the graph (what a term means, a greeting, how to use the console) is
 answered in plain words when the request sends `general: true`: the model marks it with the `answer_general` tool, skips the
 graph tools, and the reply carries `general: true` with no items, so the console shows only the text. `POST /ask` answers with `answer`, `found`, `items`, `list`, `proposals` (`askServer` in
-`@xgen-aegis/core` turns it into the graph-only answer's shape); `POST /search` is OmniFuse alone. The graph file is re-indexed when it
+`@xgen-operations-intelligence/core` turns it into the graph-only answer's shape); `POST /search` is OmniFuse alone. The graph file is re-indexed when it
 changes. Questions are rate limited per IP and per day and are not logged. If the server is unreachable the chat answers from
 the graph.
 

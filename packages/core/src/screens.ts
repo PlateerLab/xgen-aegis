@@ -2,7 +2,7 @@
  * Host screens and how they attach to the graph.
  *
  * A host describes its admin screens with screen contracts: a title, a route, the menu it sits in and, per UI element,
- * the API it calls. Aegis never keeps a hand-written menu table. It reads the contracts, then links each screen to the
+ * the API it calls. The console never keeps a hand-written menu table. It reads the contracts, then links each screen to the
  * item types it manages by matching the screen's APIs against the APIs the adapter read the items from.
  */
 
@@ -54,7 +54,7 @@ export const INPUT_ROLES = new Set(['switch', 'checkbox', 'combobox', 'listbox',
 const inputRead = (a: ScreenApi) => String(a.method).toUpperCase() === 'GET' && INPUT_ROLES.has(String(a.role ?? ''));
 /** A screen with a list of its own (a GET behind a table, region ...): its pickers only read what to pick from. */
 const hasList = (s: Screen) => s.apis.some((a) => String(a.method).toUpperCase() === 'GET' && !inputRead(a));
-/** The list Aegis read for this screen itself (see lists.ts). */
+/** The list the console read for this screen itself (see lists.ts). */
 export const ownList = (key: string, screenId: string) => key === `list:${screenId}`;
 
 const segs = (p: string) => p.split('?')[0].replace(/\/+$/, '').split('/');

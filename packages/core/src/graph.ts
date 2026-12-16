@@ -5,7 +5,7 @@
 
 export interface Item {
   id: string;
-  /** Item type, e.g. "Agent", "Model", "ApprovalRule". Types come from the adapter, Aegis does not fix a list. */
+  /** Item type, e.g. "Agent", "Model", "ApprovalRule". Types come from the adapter, the console does not fix a list. */
   type: string;
   title: string;
   props: Record<string, unknown>;

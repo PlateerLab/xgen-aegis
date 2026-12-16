@@ -1,6 +1,6 @@
 /**
  * What can be done, read from the host's screen contracts: every element that calls a write API (POST, PUT, PATCH, DELETE)
- * is an action. Aegis proposes actions, a person approves them, and the adapter performs the call in the host.
+ * is an action. The console proposes actions, a person approves them, and the adapter performs the call in the host.
  * Nothing here knows a host's resources by name.
  */
 

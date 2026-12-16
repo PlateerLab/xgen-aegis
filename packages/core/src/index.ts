@@ -4,7 +4,7 @@ export { INPUT_ROLES, linkScreens, menuName, pathHit, pathKin, pathParams, pathU
 export { dropCoveredLists, LIST, listGraph, listPaths, listType, readLists, sameFamily, trimList, type ListOptions, type ListRow, type ScreenList } from './lists.ts';
 export { actionsFor, actionsOf, bindActions, collectionActions, decide, defaultPolicy, fillPath, propose, type Action, type ActionInput, type ActionKind, type ApprovalPolicy, type Mode, type PolicyCheck, type Proposal, type ProposalStatus } from './actions.ts';
 export type { HostAdapter } from './adapter.ts';
-export { load, type Aegis, type LoadOptions } from './aegis.ts';
+export { load, type Operations, type LoadOptions } from './operations.ts';
 export { evaluate, type Finding, type Rule, type Severity } from './rules.ts';
 export { ask, EN, KO, namesIn, type Answer, type Words } from './ask.ts';
 export { settingOf, toSearchGraph, type SearchGraph } from './export.ts';

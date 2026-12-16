@@ -3,8 +3,8 @@
 종류 이름 「보완 항목」, 예전 표기 「통제 공백」, 줄인 말로 보완 항목 종류를 부르고, 끝 낱말 「항목」만으로는 부르지 않는다.
 그래프는 이 파일에서 만든 작은 합성 그래프다(설치 데이터 없음).
 """
-from xgen_aegis_server import agent as G
-from xgen_aegis_server import index as A
+from xgen_operations_intelligence_server import agent as G
+from xgen_operations_intelligence_server import index as A
 
 GRAPH = {
     "readAt": "2026-12-01T00:00:00Z",
@@ -30,21 +30,21 @@ GRAPH = {
 
 
 def test_gap_kind_is_read_from_its_label_and_old_words():
-    i = A.AegisIndex(GRAPH)
+    i = A.GovernanceIndex(GRAPH)
     for q in ("보완 항목 몇 개야", "통제 공백 몇 개야", "공백 목록", "보완 목록"):
         assert A.GAP in A.explore(i, q)["classes"], q
 
 
 def test_item_alone_does_not_read_as_the_gap_kind():
     # 끝 낱말 「항목」은 어느 항목에나 쓰는 말이라 보완 항목 종류로 읽지 않는다
-    i = A.AegisIndex(GRAPH)
+    i = A.GovernanceIndex(GRAPH)
     assert "항목" not in i.part_words
     for q in ("모든 항목 보여줘", "에이전트 항목 목록"):
         assert A.GAP not in A.explore(i, q)["classes"], q
 
 
 def test_gap_count_filter_and_sort_take_the_new_and_old_name():
-    i = A.AegisIndex(GRAPH)
+    i = A.GovernanceIndex(GRAPH)
     s = G.Session(i)
     assert i.gap_count["agent:a1"] > i.gap_count["agent:a2"]
     for key in (A.GAP_LABEL, "통제 공백"):

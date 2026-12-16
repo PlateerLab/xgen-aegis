@@ -1,8 +1,8 @@
-"""Aegis 거버넌스 그래프 위의 omnifuse 검색(자원 찾기 · 질문).
+"""운영 인텔리전스 거버넌스 그래프 위의 omnifuse 검색(자원 찾기 · 질문).
 
 제주 관리 설정 에이전트 온톨로지의 어댑터(xgen-documents `service/ontology/agent_omnifuse.py`)와 같은 방식이다.
 문서 청크가 없으므로 **항목 하나가 근거 한 줄**이다: 이름 · 종류 · 요약 속성 · 1홉 관계(상대 이름까지)를 한 줄로 만들어
-어휘 색인에 넣고, 그래프 저장소에는 Aegis 항목 · 종류 노드 · 연결 · 통제 공백(대상 · 기준 연결)을 그대로 올린다.
+어휘 색인에 넣고, 그래프 저장소에는 운영 인텔리전스 항목 · 종류 노드 · 연결 · 통제 공백(대상 · 기준 연결)을 그대로 올린다.
 엔진 알고리즘(어휘 검색 + 라벨 링킹 1홉 + 종류 전수 + 그래프 융합 + MMR + 적응형 컷 + personalized PageRank)은
 라이브러리 것을 그대로 쓰고, 이 모듈은 어댑터(항목 → 근거 한 줄, 종류 별칭, 집계 정렬, 시드 항목 주입)와 프롬프트만 맡는다.
 라이브러리는 공개 API(GraphStore · VectorStore 프로토콜, prompt_builder, synthesize=False)로만 쓴다.
@@ -25,9 +25,9 @@ from omnifuse.backends.memory import InMemoryGraph, InMemoryVector
 from omnifuse.models import Chunk, Node, Triple
 from omnifuse.oneshot import OmniFuse
 
-SEED_LIMIT = int(os.getenv("AEGIS_SEEDS", "30"))
-VECTOR_K = int(os.getenv("AEGIS_VECTOR_K", "60"))
-CLASS_LIST_CAP = int(os.getenv("AEGIS_CLASS_LIST", "150"))
+SEED_LIMIT = int(os.getenv("OPS_INTEL_SEEDS", "30"))
+VECTOR_K = int(os.getenv("OPS_INTEL_VECTOR_K", "60"))
+CLASS_LIST_CAP = int(os.getenv("OPS_INTEL_CLASS_LIST", "150"))
 NAMES_CAP = 8
 PASSAGE_MAX = 420
 NEIGHBORS_EXACT_CAP = 400
@@ -81,7 +81,7 @@ _CORE_INPUT = {"toggle": "bool", "choice": "text", "text": "text"}
 
 
 def from_core(data: Dict[str, Any]) -> Dict[str, Any]:
-    """코어 패키지(@xgen-aegis/core 의 toSearchGraph: 어느 관리 콘솔에나 붙이는 쪽)가 만든 그래프를 이 색인이 읽는 모양
+    """코어 패키지(@xgen-operations-intelligence/core 의 toSearchGraph: 어느 관리 콘솔에나 붙이는 쪽)가 만든 그래프를 이 색인이 읽는 모양
     (콘솔 tools/export-search.mjs)으로 맞춘다. 코어 그래프는 연결이 [from, 관계, to] 줄이고, 항목의 조치가 actions(입력 칸 하나),
     통제 공백에 분류 · 조치 구분 · 위치가 없다. 이미 콘솔 모양이면 그대로 돌려준다."""
     nodes, edges = data.get("nodes") or [], data.get("edges") or []
@@ -109,7 +109,7 @@ def from_core(data: Dict[str, Any]) -> Dict[str, Any]:
             "labels": data.get("labels") or {"severity": order + sorted({g["severity"] for g in gaps} - set(order)), "kind": {}}}
 
 
-class AegisIndex:
+class GovernanceIndex:
     """search-graph.json 한 벌의 omnifuse 색인(항목 근거 한 줄 + 그래프). 코어 그래프도 읽는다(from_core)."""
 
     def __init__(self, data: Dict[str, Any]):
@@ -279,10 +279,10 @@ def _noun_at(text: str, end: int) -> bool:
     return not nxt or not ("가" <= nxt <= "힣") or nxt in "은는이가을를의에도만와과로들랑나"
 
 
-class AegisGraph:
+class GovernanceGraph:
     """omnifuse GraphStore. 질문 하나의 수명. 라벨 링킹에 정확 일치 · 종류 말을, 전수에 집계 정렬을 얹는다."""
 
-    def __init__(self, idx: AegisIndex, question: str):
+    def __init__(self, idx: GovernanceIndex, question: str):
         self.idx = idx
         self.q = question
         self.ql = question.lower()
@@ -427,7 +427,7 @@ class AegisGraph:
 class SeededVector:
     """omnifuse VectorStore. 어휘 검색 결과에 라벨 링킹 시드의 근거 한 줄을 얹는다(제주 어댑터와 같은 자리)."""
 
-    def __init__(self, idx: AegisIndex, g: AegisGraph):
+    def __init__(self, idx: GovernanceIndex, g: GovernanceGraph):
         self.idx, self.g = idx, g
 
     def search(self, query: str, *, limit: int = 20) -> List[Tuple[Chunk, float]]:
@@ -461,7 +461,7 @@ class SeededVector:
         return [self.idx.chunk_of[i] for i in ids if i in self.idx.chunk_of]
 
 
-def prompt_builder(g: AegisGraph, rel_cap: int):
+def prompt_builder(g: GovernanceGraph, rel_cap: int):
     """거버넌스 그래프용 프롬프트. 근거는 청크가 아니라 항목 한 줄이다. 잘라 쓴 관계는 used 로 돌려준다."""
     used: Dict[str, List[str]] = {"relations": []}
 
@@ -496,11 +496,11 @@ _cache: Dict[str, Any] = {}
 
 
 # 범위(역할로 보기)마다 색인 하나. 그래프 파일 · 범위가 같으면 다시 쓴다(최근 것 몇 개만 둔다)
-_scoped: "OrderedDict[tuple, AegisIndex]" = OrderedDict()
+_scoped: "OrderedDict[tuple, GovernanceIndex]" = OrderedDict()
 SCOPED_KEEP = 16
 
 
-def _load(path: str) -> "tuple[float, Dict[str, Any], AegisIndex]":
+def _load(path: str) -> "tuple[float, Dict[str, Any], GovernanceIndex]":
     mt = os.path.getmtime(path)
     with _lock:
         hit = _cache.get(path)
@@ -508,15 +508,15 @@ def _load(path: str) -> "tuple[float, Dict[str, Any], AegisIndex]":
             return hit
         with open(path, encoding="utf-8") as f:
             data = from_core(json.load(f))
-        _cache[path] = (mt, data, AegisIndex(data))
+        _cache[path] = (mt, data, GovernanceIndex(data))
         return _cache[path]
 
 
-def index_from(path: str) -> AegisIndex:
+def index_from(path: str) -> GovernanceIndex:
     return _load(path)[2]
 
 
-def index_scoped(path: str, scope: List[str]) -> AegisIndex:
+def index_scoped(path: str, scope: List[str]) -> GovernanceIndex:
     """범위 안 항목만 남긴 색인: 항목 · 연결(두 끝이 범위 안) · 통제 공백(기준이나 대상이 범위 안, 대상은 범위 안 것만).
     콘솔이 역할로 볼 때 보내는 범위(그 역할에게 보이는 항목)를 그대로 따른다."""
     mt, data, _ = _load(path)
@@ -530,7 +530,7 @@ def index_scoped(path: str, scope: List[str]) -> AegisIndex:
             for g in data.get("gaps") or [] if g.get("anchor") in ids or any(a in ids for a in g.get("affected") or [])]
     sub = {**data, "nodes": [n for n in data["nodes"] if n["id"] in ids],
            "edges": [e for e in data["edges"] if e["s"] in ids and e["o"] in ids], "gaps": gaps}
-    idx = AegisIndex(sub)
+    idx = GovernanceIndex(sub)
     with _lock:
         _scoped[key] = idx
         while len(_scoped) > SCOPED_KEEP:
@@ -538,9 +538,9 @@ def index_scoped(path: str, scope: List[str]) -> AegisIndex:
     return idx
 
 
-def explore(idx: AegisIndex, question: str, *, evidence_k: int = 24, rel_limit: int = 80) -> Dict[str, Any]:
+def explore(idx: GovernanceIndex, question: str, *, evidence_k: int = 24, rel_limit: int = 80) -> Dict[str, Any]:
     """omnifuse 원샷 탐색(LLM 0회). 근거 · 관계 · 종류 전수 · 순위 항목과 합성용 프롬프트를 돌려준다."""
-    g = AegisGraph(idx, question)
+    g = GovernanceGraph(idx, question)
     build, used = prompt_builder(g, rel_limit)
     fuse = OmniFuse(g, SeededVector(idx, g), None, vector_k=VECTOR_K, sem_ratio=0.55, sem_min=4, sem_max=40, mmr_lambda=0.72,
                     evidence_k=evidence_k, rel_limit=max(rel_limit * 4, 300), seed_label_limit=SEED_LIMIT,
@@ -565,7 +565,7 @@ def explore(idx: AegisIndex, question: str, *, evidence_k: int = 24, rel_limit: 
             "exact": list(g.exact_ids)}
 
 
-def cited(idx: AegisIndex, ex: Dict[str, Any], answer: str = "", limit: int = 40) -> List[str]:
+def cited(idx: GovernanceIndex, ex: Dict[str, Any], answer: str = "", limit: int = 40) -> List[str]:
     """답이 이름을 부른 항목 먼저, 그다음 이름 시드 · 전수 · 근거 · 순위 항목. 그래프 강조에 그대로 쓴다."""
     order = list(dict.fromkeys((ex.get("exact") or []) + (ex.get("enumerated") or [])[:CLASS_LIST_CAP]
                                + (ex.get("evidence") or []) + (ex.get("seeds") or []) + (ex.get("ranked") or [])))
@@ -583,7 +583,7 @@ def josa(word: str, a: str, b: str) -> str:
     return a if c in "013678" else b
 
 
-def plain_answer(idx: AegisIndex, ex: Dict[str, Any]) -> str:
+def plain_answer(idx: GovernanceIndex, ex: Dict[str, Any]) -> str:
     """LLM 답이 없을 때의 한두 문장: 순위 질문은 상위 항목, 아니면 찾은 통제 공백 · 항목을 센다. 종류 전수는 끝에 수를 붙인다."""
     if ex.get("enumerated") and ex.get("classes") and ex.get("agg"):
         lab = idx.type_label.get(ex["classes"][0], ex["classes"][0])
@@ -614,7 +614,7 @@ def plain_answer(idx: AegisIndex, ex: Dict[str, Any]) -> str:
     return out
 
 
-def item(idx: AegisIndex, u: str, first: str = "") -> Dict[str, Any]:
+def item(idx: GovernanceIndex, u: str, first: str = "") -> Dict[str, Any]:
     """목록 한 줄. first: 답 목록을 정렬한 속성(그 값이 줄 맨 앞에 온다. 정렬 기준이 줄에 보이게)."""
     attrs, _ = idx.facts(u)
     short = [f"{k} {v}" for k, v in attrs if len(str(v)) <= 24 and k != first][:3]

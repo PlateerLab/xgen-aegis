@@ -1,5 +1,5 @@
 /**
- * One call to plug Aegis into a host: read through the adapter, read the lists of screens no source covers, build the graph,
+ * One call to plug the console into a host: read through the adapter, read the lists of screens no source covers, build the graph,
  * find which source makes which type, link the host's screens to types, and bind every write action of every screen.
  * Re-run `load()` whenever the host may have changed.
  */
@@ -18,7 +18,7 @@ export interface LoadOptions {
   policy?: ApprovalPolicy;
 }
 
-export interface Aegis {
+export interface Operations {
   /** In mock mode, simulated changes are applied here (through the adapter's simulate) and the graph is replaced. */
   graph: Graph;
   mode: Mode;
@@ -46,7 +46,7 @@ export interface Aegis {
   decide(p: Proposal, approve: boolean, by?: string): Promise<Proposal>;
 }
 
-export async function load(adapter: HostAdapter, options: LoadOptions = {}): Promise<Aegis> {
+export async function load(adapter: HostAdapter, options: LoadOptions = {}): Promise<Operations> {
   const mode = options.mode ?? 'mock';
   const [raw, screens] = await Promise.all([adapter.read(), adapter.screens()]);
   // screens the adapter does not read still have a list: read it (GET only) and keep the rows as items of that screen
@@ -70,7 +70,7 @@ export async function load(adapter: HostAdapter, options: LoadOptions = {}): Pro
   const label = (t: string) => adapter.labels?.[t] ?? listLabels[t] ?? t;
   const bound = bindActions(menus, screens, provenance, raw.urls, (t) => [t, label(t)]);
   const item = (x: Item | string | undefined) => (typeof x === 'string' ? self.graph.get(x) : x);
-  const self: Aegis = {
+  const self: Operations = {
     graph,
     mode,
     simulated: [],

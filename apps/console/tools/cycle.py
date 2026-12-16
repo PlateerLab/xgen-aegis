@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """한 설치의 실시간 반영 한 바퀴: 읽기 → 옮기기 → 검색 그래프 → 올리기. 작업 스케줄러 · cron 이 주기마다(예: 10분) 부른다.
 
-    AEGIS_HOME=<설치 폴더> [AEGIS_INSTALL=<설치 파일>] python tools/cycle.py
+    OPS_INTEL_HOME=<설치 폴더> [OPS_INTEL_INSTALL=<설치 파일>] python tools/cycle.py
 
 한 바퀴:
   수집     tools/sync-xgen.py(관리 API GET)
@@ -47,7 +47,7 @@ RAW.mkdir(parents=True, exist_ok=True)
 if sys.stdout:
     sys.stdout.reconfigure(encoding="utf-8")
 # 콘솔 도구가 이 설치를 읽고 쓰게 한다(설치 폴더 · 설치 파일)
-ENV = {**os.environ, "AEGIS_HOME": str(HOME), "AEGIS_INSTALL": str(install.path()), "PYTHONIOENCODING": "utf-8"}
+ENV = {**os.environ, "OPS_INTEL_HOME": str(HOME), "OPS_INTEL_INSTALL": str(install.path()), "PYTHONIOENCODING": "utf-8"}
 # XGEN 제품 레포 이름(제품이 정한 이름이라 설치마다 같다). 관리 화면 목록은 프론트 레포의 화면 계약, 도구 묶음 정의는 workflow 레포에서 읽는다
 FRONT_REPO, WORKFLOW_REPO = "xgen-frontend", "xgen-workflow"
 STEPS = []
@@ -204,13 +204,13 @@ def repo_dir(env_name, name):
 
 
 def sync_screens():
-    """프론트 가지의 커밋이 바뀌었을 때만 화면 목록(.live-raw/screens.json)을 다시 만든다. 가지는 환경 변수(AEGIS_FRONTEND_REF), 아니면
+    """프론트 가지의 커밋이 바뀌었을 때만 화면 목록(.live-raw/screens.json)을 다시 만든다. 가지는 환경 변수(OPS_INTEL_FRONTEND_REF), 아니면
     tools/branches.py 가 정한 것. 가지를 모르거나 레포가 없으면 앞 판을 그대로 쓴다(다른 가지의 화면 계약으로 채우지 않는다)."""
-    front = repo_dir("AEGIS_FRONTEND", FRONT_REPO)
+    front = repo_dir("OPS_INTEL_FRONTEND", FRONT_REPO)
     if not front or not (front / ".git").exists():
         return
     branch, known = branch_of(FRONT_REPO)
-    env_ref = os.environ.get("AEGIS_FRONTEND_REF")
+    env_ref = os.environ.get("OPS_INTEL_FRONTEND_REF")
     if not env_ref and not branch:
         log("화면 목록: 프론트 가지를 모름(설치 파일 · 이미지 · 번들 지문 모두 없음) · 앞 판 그대로")
         return
@@ -243,7 +243,7 @@ def sync_screens():
 def sync_kinds():
     """그 설치가 돌리는 workflow 가지의 도구 묶음 정의(.live-raw/kinds.json)를 가지 · 커밋이 바뀌었을 때만 다시 읽는다.
     가지를 모르거나 레포가 없으면 앞 판을 그대로 쓴다(어댑터는 앞 판도 없으면 제품 사실 표를 판을 확인한 경우에만 쓴다)."""
-    wf = repo_dir("AEGIS_WORKFLOW_REPO", WORKFLOW_REPO)
+    wf = repo_dir("OPS_INTEL_WORKFLOW_REPO", WORKFLOW_REPO)
     branch, known = branch_of(WORKFLOW_REPO)
     if not wf or not (wf / ".git").exists() or not branch:
         return
@@ -263,7 +263,7 @@ def sync_kinds():
 def publish(changed):
     """설치 파일 publish 대로 올린다: dir 에 공개 데이터를 끼우고(판 정보는 데이터 뒤에), command 는 판이 바뀌었거나 every 초가 지났을 때만.
     돌려주는 값: (올렸나, 결과 한 줄). 올릴 것이 없으면 (None, 까닭)"""
-    if os.environ.get("AEGIS_NO_PUBLISH"):
+    if os.environ.get("OPS_INTEL_NO_PUBLISH"):
         return None, "올리지 않음(진단 실행)"
     pub = INSTALL.get("publish") or {}
     if pub.get("dir"):

@@ -11,8 +11,8 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
-from xgen_aegis_server import agent as G
-from xgen_aegis_server import index as A
+from xgen_operations_intelligence_server import agent as G
+from xgen_operations_intelligence_server import index as A
 
 RULE = "판단하지 못한 경우 통과하는 동작"
 
@@ -89,7 +89,7 @@ def call(name, args, n=0):
 
 
 def test_index_finds_an_item_by_name_and_answers_without_a_model():
-    i = A.AegisIndex(GRAPH)
+    i = A.GovernanceIndex(GRAPH)
     ex = A.explore(i, "보고서 작성 도우미 에 걸린 통제 공백")
     assert "agent:a1" in ex["exact"]
     assert "보고서 작성 도우미" in A.plain_answer(i, ex)
@@ -102,7 +102,7 @@ def test_index_finds_an_item_by_name_and_answers_without_a_model():
 
 
 def test_tools_count_list_and_propose_on_the_graph():
-    s = G.Session(A.AegisIndex(GRAPH))
+    s = G.Session(A.GovernanceIndex(GRAPH))
     assert s.find_items("에이전트", [["공유", "=", "예"]])["count"] == 1
     assert s.find_items("에이전트", [["공유", "=", "없는 값"]])["count"] == 0
     r = s.list_gaps(rule=RULE, limit=30)
@@ -121,7 +121,7 @@ def test_answer_list_is_every_match_while_the_model_sees_a_few():
     # 모델에게는 앞 몇 개만 주고, 화면이 보일 답 목록은 조건에 맞는 것 전부다(답의 「41개」와 목록 수가 같게)
     graph = copy.deepcopy(GRAPH)
     graph["nodes"] += [{"id": f"agent:x{i}", "type": "Agent", "title": f"시험 에이전트 {i}", "attrs": [["공유", "예"]], "ops": []} for i in range(40)]
-    s = G.Session(A.AegisIndex(graph))
+    s = G.Session(A.GovernanceIndex(graph))
     r = s.find_items("에이전트", [["공유", "=", "예"]], limit=10)
     assert r["count"] == 41 and len(r["items"]) == 10 and len(s.last_list) == 41
 
@@ -130,38 +130,38 @@ def test_actions_without_a_product_screen_follow_the_host():
     # 관리 콘솔에 끼운 쪽(screenless=False)은 열 관리 화면이 없는 조치를 제안하지 않고, 모의 조작인 사이트(기본)는 제안한다
     graph = copy.deepcopy(GRAPH)
     graph["nodes"][2]["ops"] = [{"op": "model.retire", "label": "모델 내리기", "tab": G.NO_SCREEN, "fields": []}]
-    s = G.Session(A.AegisIndex(graph), screenless=False)
+    s = G.Session(A.GovernanceIndex(graph), screenless=False)
     r = s.propose_action("model:m1", "model.retire", "시험")
     assert "error" in r and not s.proposals
-    s = G.Session(A.AegisIndex(graph))
+    s = G.Session(A.GovernanceIndex(graph))
     assert s.propose_action("model:m1", "model.retire", "시험") == {"ok": True}
     # 모델이 받는 말의 이름은 부르는 쪽이 정한다(관리 콘솔은 그 메뉴 이름, 없으면 운영 인텔리전스)
-    assert "Aegis" not in G.SYSTEM + json.dumps(G.TOOLS, ensure_ascii=False)
+    assert "운영 인텔리전스" not in G.SYSTEM + json.dumps(G.TOOLS, ensure_ascii=False)
     assert "{NO_SCREEN}" in G.SYSTEM and "{SCREENLESS}" in G.SYSTEM
-    assert G.vocab(A.AegisIndex(graph), "관제 도우미")["WHO"].startswith("XGEN 관제 도우미") and G.vocab(A.AegisIndex(graph))["NAME"] == "운영 인텔리전스"
+    assert G.vocab(A.GovernanceIndex(graph), "관제 도우미")["WHO"].startswith("XGEN 관제 도우미") and G.vocab(A.GovernanceIndex(graph))["NAME"] == "운영 인텔리전스"
 
 
 def test_answer_that_copies_the_computed_list_is_sent_back_once():
     # 화면이 확정 계산(문장 · 목록)을 답 맨 앞에 보이므로, 모델이 그 머리말 · 목록을 옮겨 적으면 한 번 되돌려 다시 쓰게 한다
     model = ScriptedChat(replies=[AIMessage(content="확정 계산: 항목: 「보고서 작성 도우미」, 「일정 정리 비서」"), AIMessage(content="")])
-    r = G.ask(A.AegisIndex(GRAPH), "공유한 에이전트는?", chat=G.LangChainChat(model), local="에이전트 2개입니다.", local_ids=["agent:a1", "agent:a2"])
+    r = G.ask(A.GovernanceIndex(GRAPH), "공유한 에이전트는?", chat=G.LangChainChat(model), local="에이전트 2개입니다.", local_ids=["agent:a1", "agent:a2"])
     assert r["answer"] == "" and len(model.seen) == 2
     assert "내부 말" in model.seen[1][0][-1].content
     # 도구 결과 없이 글을 쓴 답(대상 없는 「없습니다」 등)도 한 번 되돌린다(답의 낱말이 아니라 도구를 부르지 않은 것으로 본다)
     model = ScriptedChat(replies=[AIMessage(content="없습니다."), AIMessage(content="")])
-    assert G.ask(A.AegisIndex(GRAPH), "공유한 에이전트는?", chat=G.LangChainChat(model), local="에이전트 2개입니다.", local_ids=["agent:a1"])["answer"] == ""
+    assert G.ask(A.GovernanceIndex(GRAPH), "공유한 에이전트는?", chat=G.LangChainChat(model), local="에이전트 2개입니다.", local_ids=["agent:a1"])["answer"] == ""
     assert "도구로 확인하지 않고" in model.seen[1][0][-1].content
 
 
 def test_own_type_prefix_reads_the_items_own_attribute():
     # 점 표기는 「<이어진 종류>.<속성>」 이다. 찾는 종류 자신을 붙여도(「에이전트.공유」) 그 종류끼리 이어진 항목이 없으면 자기 속성으로 센다
-    s = G.Session(A.AegisIndex(GRAPH))
+    s = G.Session(A.GovernanceIndex(GRAPH))
     assert s.find_items("에이전트", [["에이전트.공유", "=", "예"]])["count"] == 1
     assert s.find_items("에이전트", [["공유", "=", "예"]], sort_by="에이전트.90일 실행")["sorted_by"] == "90일 실행"
     # 같은 종류끼리 이어져 있으면(하위 에이전트) 점 표기는 그대로 이어진 항목의 속성이다
     graph = copy.deepcopy(GRAPH)
     graph["edges"].append({"s": "agent:a1", "p": "하위 에이전트", "o": "agent:a2"})
-    s = G.Session(A.AegisIndex(graph))
+    s = G.Session(A.GovernanceIndex(graph))
     assert [it["id"] for it in s.find_items("에이전트", [["에이전트.공유", "=", "아니요"]])["items"]] == ["agent:a1"]
 
 
@@ -169,13 +169,13 @@ def test_zero_result_is_rechecked_once_before_answering():
     # find_items 가 조건에 맞는 것이 없다며 표기를 돌려줬는데 다시 찾지 않고 「없습니다」로 답하면 한 번 되돌린다
     model = ScriptedChat(replies=[call("find_items", {"type": "에이전트", "where": [["공유됨", "=", "예"]]}), AIMessage(content="공유한 에이전트는 없습니다."),
                                   call("find_items", {"type": "에이전트", "where": [["공유", "=", "예"]]}, 1), AIMessage(content="공유한 에이전트는 1개입니다.")])
-    r = G.ask(A.AegisIndex(GRAPH), "공유한 에이전트는?", chat=G.LangChainChat(model))
+    r = G.ask(A.GovernanceIndex(GRAPH), "공유한 에이전트는?", chat=G.LangChainChat(model))
     assert r["answer"] == "공유한 에이전트는 1개입니다." and r["list"] == ["agent:a1"]
     assert "다시 찾지 않고" in model.seen[2][0][-1].content
     # 고쳐 찾아도 0 이면 그 답을 그대로 쓴다(두 번 되돌리지 않는다)
     model = ScriptedChat(replies=[call("find_items", {"type": "에이전트", "where": [["공유", "=", "없는 값"]]}), AIMessage(content="없습니다."),
                                   call("find_items", {"type": "에이전트", "where": [["공유", "=", "없는 값"]]}, 1), AIMessage(content="0개입니다.")])
-    assert G.ask(A.AegisIndex(GRAPH), "공유한 에이전트는?", chat=G.LangChainChat(model))["answer"] == "0개입니다." and len(model.seen) == 4
+    assert G.ask(A.GovernanceIndex(GRAPH), "공유한 에이전트는?", chat=G.LangChainChat(model))["answer"] == "0개입니다." and len(model.seen) == 4
 
 
 # ── 모델 부르기(LangChain) ──

@@ -4,11 +4,11 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Action, Aegis, Finding, Item, Menu, Proposal } from '@xgen-aegis/core';
+import type { Action, Operations, Finding, Item, Menu, Proposal } from '@xgen-operations-intelligence/core';
 import { UI, type UiWords } from './words.ts';
 
-export interface AegisScreenProps {
-  aegis: Aegis;
+export interface OperationsScreenProps {
+  ops: Operations;
   menu: Menu;
   findings: Finding[];
   proposals: Proposal[];
@@ -32,14 +32,14 @@ export interface AegisScreenProps {
 const COLS = 3;
 const shown = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? '✓' : '–') : v === undefined || v === null || v === '' ? '–' : String(v));
 
-function ActionEditor({ action, target, aegis, onPropose, onCancel, w, preset }: { action: Action; target?: Item; aegis: Aegis; onPropose(p: Proposal): void; onCancel(): void; w: UiWords; preset?: unknown }) {
+function ActionEditor({ action, target, ops, onPropose, onCancel, w, preset }: { action: Action; target?: Item; ops: Operations; onPropose(p: Proposal): void; onCancel(): void; w: UiWords; preset?: unknown }) {
   const [value, setValue] = useState<string>(preset !== undefined && preset !== null ? String(preset) : action.input === 'toggle' ? 'true' : '');
   const [reason, setReason] = useState('');
   const input = action.input === 'toggle' ? value === 'true' : action.input === 'none' ? undefined : value;
   return (
-    <div className="aegis-editor" role="group" aria-label={action.label}>
+    <div className="ops-editor" role="group" aria-label={action.label}>
       <b>{action.label}</b>
-      {action.risky && <span className="aegis-risky">{w.risky}</span>}
+      {action.risky && <span className="ops-risky">{w.risky}</span>}
       {action.input === 'toggle' && (
         <select value={value} onChange={(e) => setValue(e.target.value)} aria-label={action.label}>
           <option value="true">{w.on}</option>
@@ -48,14 +48,14 @@ function ActionEditor({ action, target, aegis, onPropose, onCancel, w, preset }:
       )}
       {(action.input === 'text' || action.input === 'choice') && <input value={value} onChange={(e) => setValue(e.target.value)} placeholder={action.label} aria-label={action.label} />}
       <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={w.reason} aria-label={w.reason} />
-      <button type="button" className="aegis-primary" disabled={(action.input === 'text' || action.input === 'choice') && !value.trim()} onClick={() => onPropose(aegis.propose(action, target, input, reason || undefined))}>{w.propose}</button>
+      <button type="button" className="ops-primary" disabled={(action.input === 'text' || action.input === 'choice') && !value.trim()} onClick={() => onPropose(ops.propose(action, target, input, reason || undefined))}>{w.propose}</button>
       <button type="button" onClick={onCancel}>{w.cancel}</button>
     </div>
   );
 }
 
-export function AegisScreen({ aegis, menu, findings, proposals, focus, action, input, result, onPropose, onDecide, onSelect, onClose, hostBase, words = UI }: AegisScreenProps) {
-  const g = aegis.graph;
+export function OperationsScreen({ ops, menu, findings, proposals, focus, action, input, result, onPropose, onDecide, onSelect, onClose, hostBase, words = UI }: OperationsScreenProps) {
+  const g = ops.graph;
   const [scope, setScope] = useState<'result' | 'all'>(result ? 'result' : 'all');
   const hits = useMemo(() => new Set(result?.ids ?? []), [result]);
   const resultTypes = useMemo(() => {
@@ -78,7 +78,7 @@ export function AegisScreen({ aegis, menu, findings, proposals, focus, action, i
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [editing, onClose]);
-  useEffect(() => { body.current?.querySelector('.aegis-row.on')?.scrollIntoView({ block: 'nearest' }); }, [focus, type]);
+  useEffect(() => { body.current?.querySelector('.ops-row.on')?.scrollIntoView({ block: 'nearest' }); }, [focus, type]);
 
   const gaps = useMemo(() => {
     const n = new Map<string, number>();
@@ -91,25 +91,25 @@ export function AegisScreen({ aegis, menu, findings, proposals, focus, action, i
   const cols = useMemo(() => [...new Set(g.ofType(type).flatMap((x) => Object.keys(x.props)))].slice(0, COLS), [g, type]);
   const ids = new Set(menu.types.flatMap((t) => g.ofType(t).map((x) => x.id)));
   const waiting = proposals.filter((p) => p.status === 'proposed' && (!p.target || ids.has(p.target)) && menu.screens.includes(p.action.screen));
-  const coll = aegis.collectionActions(menu);
+  const coll = ops.collectionActions(menu);
   const [path, page] = menu.menu.includes(' > ') ? menu.menu.split(' > ') : ['', menu.menu];
 
   return (
-    <div className="aegis-overlay" role="dialog" aria-label={menu.menu}>
-      <div className="aegis-screen">
-        <div className="aegis-screen-head">
-          <div className="aegis-screen-title">
-            {path && <span className="aegis-muted">{path}</span>}
+    <div className="ops-overlay" role="dialog" aria-label={menu.menu}>
+      <div className="ops-screen">
+        <div className="ops-screen-head">
+          <div className="ops-screen-title">
+            {path && <span className="ops-muted">{path}</span>}
             <b>{page}</b>
-            {menu.route && (hostBase ? <a href={`${hostBase}${menu.route}`} target="_blank" rel="noreferrer">{words.openInHost}</a> : <span className="aegis-muted">{menu.route}</span>)}
+            {menu.route && (hostBase ? <a href={`${hostBase}${menu.route}`} target="_blank" rel="noreferrer">{words.openInHost}</a> : <span className="ops-muted">{menu.route}</span>)}
           </div>
-          <button type="button" className="aegis-icon" aria-label={words.close} onClick={onClose}>×</button>
+          <button type="button" className="ops-icon" aria-label={words.close} onClick={onClose}>×</button>
         </div>
         {result && (
-          <div className="aegis-result">
-            <span className="aegis-muted">{result.q}</span>
+          <div className="ops-result">
+            <span className="ops-muted">{result.q}</span>
             <b>{result.text}</b>
-            <button type="button" className="aegis-link aegis-scope" onClick={() => {
+            <button type="button" className="ops-link ops-scope" onClick={() => {
               const next = scope === 'result' ? 'all' : 'result';
               setScope(next);
               const tabs = next === 'result' ? resultTypes : screenOrder;
@@ -117,58 +117,58 @@ export function AegisScreen({ aegis, menu, findings, proposals, focus, action, i
             }}>{scope === 'result' ? words.wholeScreen : words.onlyAnswer(result.ids.length)}</button>
           </div>
         )}
-        <div className="aegis-screen-bar">
+        <div className="ops-screen-bar">
           {order.length > 1 && (
-            <div className="aegis-tabs" role="tablist">
-              {order.map((t) => <button key={t} type="button" role="tab" aria-selected={t === type} className={t === type ? 'on' : ''} onClick={() => setType(t)}>{aegis.label(t)} {g.ofType(t).length}</button>)}
+            <div className="ops-tabs" role="tablist">
+              {order.map((t) => <button key={t} type="button" role="tab" aria-selected={t === type} className={t === type ? 'on' : ''} onClick={() => setType(t)}>{ops.label(t)} {g.ofType(t).length}</button>)}
             </div>
           )}
-          {scope === 'all' && coll.length > 0 && <span className="aegis-muted">{words.screenActions}</span>}
-          {scope === 'all' && coll.map((a) => <button key={a.id} type="button" className={a.risky ? 'aegis-risky-btn' : ''} onClick={() => setEditing({ action: a.id })}>{a.label}</button>)}
-          <input className="aegis-search" placeholder={words.findByName} value={q} onChange={(e) => setQ(e.target.value)} aria-label={words.findByName} />
+          {scope === 'all' && coll.length > 0 && <span className="ops-muted">{words.screenActions}</span>}
+          {scope === 'all' && coll.map((a) => <button key={a.id} type="button" className={a.risky ? 'ops-risky-btn' : ''} onClick={() => setEditing({ action: a.id })}>{a.label}</button>)}
+          <input className="ops-search" placeholder={words.findByName} value={q} onChange={(e) => setQ(e.target.value)} aria-label={words.findByName} />
         </div>
         {editing && !editing.row && coll.find((a) => a.id === editing.action) && (
-          <ActionEditor action={coll.find((a) => a.id === editing.action)!} aegis={aegis} w={words} preset={editing.action === action ? input : undefined} onCancel={() => setEditing(null)} onPropose={(p) => { onPropose(p); setEditing(null); }} />
+          <ActionEditor action={coll.find((a) => a.id === editing.action)!} ops={ops} w={words} preset={editing.action === action ? input : undefined} onCancel={() => setEditing(null)} onPropose={(p) => { onPropose(p); setEditing(null); }} />
         )}
         {waiting.length > 0 && (
-          <div className="aegis-waiting">
-            <div className="aegis-waiting-head">{words.waiting} {waiting.length}</div>
+          <div className="ops-waiting">
+            <div className="ops-waiting-head">{words.waiting} {waiting.length}</div>
             {waiting.map((p) => (
-              <div key={p.id} className="aegis-proposal">
+              <div key={p.id} className="ops-proposal">
                 <span>{p.action.label}{p.target ? ` · ${g.get(p.target)?.title ?? p.target}` : ''}{p.input !== undefined ? ` → ${shown(p.input)}` : ''}</span>
-                {p.reason && <span className="aegis-muted">{p.reason}</span>}
-                <button type="button" className="aegis-primary" onClick={() => onDecide(p, true)}>{words.approve}</button>
+                {p.reason && <span className="ops-muted">{p.reason}</span>}
+                <button type="button" className="ops-primary" onClick={() => onDecide(p, true)}>{words.approve}</button>
                 <button type="button" onClick={() => onDecide(p, false)}>{words.reject}</button>
               </div>
             ))}
           </div>
         )}
-        <div className="aegis-screen-body" ref={body}>
-          <table className="aegis-table">
+        <div className="ops-screen-body" ref={body}>
+          <table className="ops-table">
             <thead><tr><th>{words.name}</th>{cols.map((c) => <th key={c}>{c}</th>)}<th>{words.gaps}</th><th>{words.actions}</th></tr></thead>
             <tbody>
               {rows.map((it) => {
-                const acts = aegis.actionsFor(it);
+                const acts = ops.actionsFor(it);
                 const ed = editing?.row === it.id ? acts.find((a) => a.id === editing.action) : undefined;
                 return [
-                  <tr key={it.id} className={`aegis-row ${it.id === focus ? 'on' : ''}`} onClick={() => onSelect?.(it.id)}>
-                    <td className="aegis-name">{it.title}</td>
+                  <tr key={it.id} className={`ops-row ${it.id === focus ? 'on' : ''}`} onClick={() => onSelect?.(it.id)}>
+                    <td className="ops-name">{it.title}</td>
                     {cols.map((c) => <td key={c}>{shown(it.props[c])}</td>)}
-                    <td className={gaps.get(it.id) ? 'aegis-bad' : 'aegis-muted'}>{gaps.get(it.id) ?? 0}</td>
-                    <td className="aegis-acts" onClick={(e) => e.stopPropagation()}>
-                      {acts.map((a) => <button key={a.id} type="button" className={a.risky ? 'aegis-risky-btn' : ''} onClick={() => setEditing({ row: it.id, action: a.id })}>{a.label}</button>)}
+                    <td className={gaps.get(it.id) ? 'ops-bad' : 'ops-muted'}>{gaps.get(it.id) ?? 0}</td>
+                    <td className="ops-acts" onClick={(e) => e.stopPropagation()}>
+                      {acts.map((a) => <button key={a.id} type="button" className={a.risky ? 'ops-risky-btn' : ''} onClick={() => setEditing({ row: it.id, action: a.id })}>{a.label}</button>)}
                     </td>
                   </tr>,
                   ed ? (
                     <tr key={`${it.id}:edit`}><td colSpan={cols.length + 3}>
-                      <ActionEditor action={ed} target={it} aegis={aegis} w={words} preset={ed.id === action ? input : undefined} onCancel={() => setEditing(null)} onPropose={(p) => { onPropose(p); setEditing(null); }} />
+                      <ActionEditor action={ed} target={it} ops={ops} w={words} preset={ed.id === action ? input : undefined} onCancel={() => setEditing(null)} onPropose={(p) => { onPropose(p); setEditing(null); }} />
                     </td></tr>
                   ) : null,
                 ];
               })}
             </tbody>
           </table>
-          {!rows.length && <div className="aegis-muted aegis-pad">{order.length ? words.none : words.noList}</div>}
+          {!rows.length && <div className="ops-muted ops-pad">{order.length ? words.none : words.noList}</div>}
         </div>
       </div>
     </div>

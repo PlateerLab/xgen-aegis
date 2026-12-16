@@ -1,7 +1,7 @@
-// 공개 사이트의 대화 서버(Aegis 항목 · 연결 · 통제 공백 그래프). 빌드 때 VITE_AEGIS_SEARCH 로 준다. 없으면 그래프 안 엔진만 쓴다
+// 공개 사이트의 대화 서버(운영 인텔리전스 항목 · 연결 · 통제 공백 그래프). 빌드 때 VITE_OPS_INTEL_SEARCH 로 준다. 없으면 그래프 안 엔진만 쓴다
 import type { ChatReply, ChatTransport } from '../host';
 
-const SEARCH_API = String(import.meta.env.VITE_AEGIS_SEARCH ?? '').replace(/\/+$/, '');
+const SEARCH_API = String(import.meta.env.VITE_OPS_INTEL_SEARCH ?? '').replace(/\/+$/, '');
 /** 대화 서버가 질문 하나에 쓰는 시간 상한은 45초다(aegis_agent BUDGET_S). 화면은 그보다 넉넉히 기다린다 */
 const ASK_WAIT_MS = 60000;
 /** 서버 오류가 이보다 빨리 돌아왔으면 한 번 다시 묻는다(잠깐 실패. 다시 물어도 기다림 안에 든다) */

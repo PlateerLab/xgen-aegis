@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { settingOf, type Aegis, type Answer } from '@xgen-aegis/core';
+import { settingOf, type Operations, type Answer } from '@xgen-operations-intelligence/core';
 import { UI, type UiWords } from './words.ts';
 
 export type ChatProposal = Answer['proposals'][number];
@@ -20,8 +20,8 @@ export interface ChatTurn {
   proposals?: { target: string; action: string; label: string; value?: unknown }[];
 }
 
-export interface AegisChatProps {
-  aegis: Aegis;
+export interface OperationsChatProps {
+  ops: Operations;
   ask(question: string, history: ChatTurn[]): Promise<Answer>;
   onFocus?(ids: string[]): void;
   onSelect?(id: string): void;
@@ -44,7 +44,7 @@ const LIST = 8;
 const NL = String.fromCharCode(10);
 const show = (v: unknown) => (v === undefined || v === null || v === '' ? '–' : typeof v === 'boolean' ? String(v) : String(v));
 
-export function AegisChat({ aegis, ask, onFocus, onSelect, onOpen, onApply, notes = [], words = UI }: AegisChatProps) {
+export function OperationsChat({ ops, ask, onFocus, onSelect, onOpen, onApply, notes = [], words = UI }: OperationsChatProps) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [q, setQ] = useState('');
   const [all, setAll] = useState<Set<number>>(new Set());
@@ -110,82 +110,82 @@ export function AegisChat({ aegis, ask, onFocus, onSelect, onOpen, onApply, note
     }
     // proposals of earlier answers are no longer the latest: they stay visible but cannot be applied
     setMsgs((m) => m.map((x) => (x.id === id + 1 ? { id: x.id, me: false, text: a.text, a, states: a.proposals.map(() => 'open' as State) } : x.states ? { ...x, states: x.states.map((s) => (s === 'open' ? 'stale' : s)) } : x)));
-    const ids = [...new Set([...a.found, ...a.list, ...a.findings.flatMap((f) => f.affected)])].filter((x) => aegis.graph.has(x));
+    const ids = [...new Set([...a.found, ...a.list, ...a.findings.flatMap((f) => f.affected)])].filter((x) => ops.graph.has(x));
     onFocus?.(ids);
     // pop the result up where the work happens: the screen asked for, else the proposal's target with its action ready, else the
     // items the answer lists (or the one it found)
-    const items = (a.list.length ? a.list : a.found).filter((x) => aegis.graph.has(x));
+    const items = (a.list.length ? a.list : a.found).filter((x) => ops.graph.has(x));
     const result = { q: t, text: a.text.split(NL)[0], ids: items.length ? items : a.proposals.map((p) => p.target) };
     if (a.open) onOpen?.({ menu: a.open.menu });
     else if (a.proposals.length) onOpen?.({ focus: a.proposals[0].target, action: a.proposals[0].action.id, input: a.proposals[0].input, result });
     else if (items.length) onOpen?.({ focus: items.length === 1 ? items[0] : undefined, result });
   };
 
-  const g = aegis.graph;
+  const g = ops.graph;
   return (
-    <div className="aegis-chat">
-      <div className="aegis-log" ref={log} aria-live="polite">
+    <div className="ops-chat">
+      <div className="ops-log" ref={log} aria-live="polite">
         {msgs.map((m) => {
-          if (m.me) return <div key={m.id} data-msg={m.id} className="aegis-msg me">{m.text}</div>;
+          if (m.me) return <div key={m.id} data-msg={m.id} className="ops-msg me">{m.text}</div>;
           const a = m.a;
           const list = (a?.list ?? []).filter((x) => g.has(x));
           const more = all.has(m.id);
           const fix = a && !a.proposals.length && a.findings[0];
           return (
-            <div key={m.id} data-msg={m.id} className={`aegis-msg bot ${m.pending ? 'pending' : ''}`}>
+            <div key={m.id} data-msg={m.id} className={`ops-msg bot ${m.pending ? 'pending' : ''}`}>
               {a && a.found.length > 0 && (
-                <div className="aegis-found">
-                  <span className="aegis-muted">{words.found}</span>
-                  {a.found.filter((x) => g.has(x)).map((x) => <button key={x} type="button" onClick={() => onSelect?.(x)}>{g.get(x)!.title}<span className="aegis-muted"> · {aegis.label(g.get(x)!.type)}</span></button>)}
+                <div className="ops-found">
+                  <span className="ops-muted">{words.found}</span>
+                  {a.found.filter((x) => g.has(x)).map((x) => <button key={x} type="button" onClick={() => onSelect?.(x)}>{g.get(x)!.title}<span className="ops-muted"> · {ops.label(g.get(x)!.type)}</span></button>)}
                 </div>
               )}
               <p>{m.text}</p>
               {list.length > 0 && !(list.length === a!.found.length && list.every((x) => a!.found.includes(x))) && (
-                <ul className="aegis-list">
+                <ul className="ops-list">
                   {(more ? list : list.slice(0, LIST)).map((x) => (
-                    <li key={x}><button type="button" onClick={() => onSelect?.(x)}>{g.get(x)!.title}<span className="aegis-muted"> {aegis.label(g.get(x)!.type)}</span></button></li>
+                    <li key={x}><button type="button" onClick={() => onSelect?.(x)}>{g.get(x)!.title}<span className="ops-muted"> {ops.label(g.get(x)!.type)}</span></button></li>
                   ))}
-                  {list.length > LIST && !more && <li><button type="button" className="aegis-link" onClick={() => setAll((s) => new Set([...s, m.id]))}>{words.more(list.length - LIST)}</button></li>}
+                  {list.length > LIST && !more && <li><button type="button" className="ops-link" onClick={() => setAll((s) => new Set([...s, m.id]))}>{words.more(list.length - LIST)}</button></li>}
                 </ul>
               )}
               {a && a.findings.length > 0 && (
-                <ul className="aegis-list">
-                  {a.findings.map((f) => <li key={f.rule}><span className={`aegis-sev ${f.severity}`}>{f.severity}</span> {f.title}</li>)}
+                <ul className="ops-list">
+                  {a.findings.map((f) => <li key={f.rule}><span className={`ops-sev ${f.severity}`}>{f.severity}</span> {f.title}</li>)}
                 </ul>
               )}
               {a && a.proposals.length > 0 && (
-                <div className="aegis-proposals">
+                <div className="ops-proposals">
                   {a.proposals.map((p, i) => {
                     const it = g.get(p.target);
                     const key = it ? settingOf(it.props, p.action) : undefined;
                     const st = m.states?.[i] ?? 'open';
                     return (
-                      <div key={`${p.target}:${p.action.id}`} className={`aegis-card ${st}`}>
-                        <div><b>{p.action.label}</b> · {it?.title ?? p.target}{p.action.risky && <span className="aegis-risky"> {words.risky}</span>}</div>
-                        {p.input !== undefined && <div className="aegis-change">{key ? `${show(it!.props[key])} → ` : ''}<b>{show(p.input)}</b></div>}
-                        {p.reason && <div className="aegis-muted">{p.reason}</div>}
-                        <div className="aegis-card-acts">
-                          {st === 'open' && <button type="button" className="aegis-primary" onClick={() => void apply(m, i)}>{words.apply}</button>}
+                      <div key={`${p.target}:${p.action.id}`} className={`ops-card ${st}`}>
+                        <div><b>{p.action.label}</b> · {it?.title ?? p.target}{p.action.risky && <span className="ops-risky"> {words.risky}</span>}</div>
+                        {p.input !== undefined && <div className="ops-change">{key ? `${show(it!.props[key])} → ` : ''}<b>{show(p.input)}</b></div>}
+                        {p.reason && <div className="ops-muted">{p.reason}</div>}
+                        <div className="ops-card-acts">
+                          {st === 'open' && <button type="button" className="ops-primary" onClick={() => void apply(m, i)}>{words.apply}</button>}
                           <button type="button" onClick={() => onOpen?.({ focus: p.target, action: p.action.id, input: p.input })}>{words.openScreen}</button>
-                          {st !== 'open' && <span className="aegis-muted">{words.state[st]}</span>}
+                          {st !== 'open' && <span className="ops-muted">{words.state[st]}</span>}
                         </div>
                       </div>
                     );
                   })}
-                  {m.states?.some((s) => s === 'open') && <div className="aegis-muted aegis-hint">{words.sayYes}</div>}
+                  {m.states?.some((s) => s === 'open') && <div className="ops-muted ops-hint">{words.sayYes}</div>}
                 </div>
               )}
-              {fix && <button type="button" className="aegis-cta" onClick={() => void send(words.fixAsk(fix.title))}>{words.fixIt}</button>}
+              {fix && <button type="button" className="ops-cta" onClick={() => void send(words.fixAsk(fix.title))}>{words.fixIt}</button>}
               {a && a.found.length === 1 && !a.proposals.length && (
-                <button type="button" className="aegis-link" onClick={() => onOpen?.({ focus: a.found[0] })}>{words.openScreen}</button>
+                <button type="button" className="ops-link" onClick={() => onOpen?.({ focus: a.found[0] })}>{words.openScreen}</button>
               )}
             </div>
           );
         })}
       </div>
-      <form className="aegis-ask" onSubmit={(e) => { e.preventDefault(); void send(q); }}>
+      <form className="ops-ask" onSubmit={(e) => { e.preventDefault(); void send(q); }}>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={words.ask} aria-label={words.ask} />
-        <button type="submit" className="aegis-primary">{words.send}</button>
+        <button type="submit" className="ops-primary">{words.send}</button>
       </form>
     </div>
   );

@@ -4,10 +4,10 @@
  */
 
 import { useMemo } from 'react';
-import type { Aegis, Finding } from '@xgen-aegis/core';
+import type { Operations, Finding } from '@xgen-operations-intelligence/core';
 
-export interface AegisGraphProps {
-  aegis: Aegis;
+export interface OperationsGraphProps {
+  ops: Operations;
   findings: Finding[];
   /** Highlighted items (null: nothing highlighted). */
   focus: Set<string> | null;
@@ -25,8 +25,8 @@ function hash(s: string) {
   return (h >>> 0) / 4294967295;
 }
 
-export function AegisGraph({ aegis, findings, focus, selected, onSelect, onClear }: AegisGraphProps) {
-  const g = aegis.graph;
+export function OperationsGraph({ ops, findings, focus, selected, onSelect, onClear }: OperationsGraphProps) {
+  const g = ops.graph;
   const pos = useMemo(() => {
     const types = g.types().sort();
     const p = new Map<string, { x: number; y: number }>();
@@ -47,25 +47,25 @@ export function AegisGraph({ aegis, findings, focus, selected, onSelect, onClear
   const lit = (id: string) => !focus || focus.has(id) || id === selected;
 
   return (
-    <svg className="aegis-graph" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="governance graph" onClick={(e) => { if (e.target === e.currentTarget) onClear?.(); }}>
+    <svg className="ops-graph" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="governance graph" onClick={(e) => { if (e.target === e.currentTarget) onClear?.(); }}>
       {g.links.map((l, i) => {
         const a = pos.p.get(l.from), b = pos.p.get(l.to);
         if (!a || !b) return null;
         const on = focus ? focus.has(l.from) && focus.has(l.to) : false;
-        return <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={`aegis-edge ${on ? 'on' : focus ? 'dim' : ''}`} />;
+        return <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={`ops-edge ${on ? 'on' : focus ? 'dim' : ''}`} />;
       })}
       {pos.types.map((t) => {
         const c = pos.p.get(`type:${t}`)!;
-        return <text key={t} x={c.x} y={c.y} className="aegis-type" textAnchor="middle">{aegis.label(t)}</text>;
+        return <text key={t} x={c.x} y={c.y} className="ops-type" textAnchor="middle">{ops.label(t)}</text>;
       })}
       {g.items.map((it) => {
         const c = pos.p.get(it.id)!;
         const on = lit(it.id);
         return (
-          <g key={it.id} className={`aegis-node ${on ? '' : 'dim'} ${it.id === selected ? 'sel' : ''}`} onClick={() => onSelect?.(it.id)} data-id={it.id}>
+          <g key={it.id} className={`ops-node ${on ? '' : 'dim'} ${it.id === selected ? 'sel' : ''}`} onClick={() => onSelect?.(it.id)} data-id={it.id}>
             <circle cx={c.x} cy={c.y} r={it.id === selected ? 9 : 6} className={bad.has(it.id) ? 'bad' : ''} />
             {(focus?.has(it.id) || it.id === selected) && <text x={c.x + 10} y={c.y + 4}>{it.title}</text>}
-            <title>{`${it.title} · ${aegis.label(it.type)}`}</title>
+            <title>{`${it.title} · ${ops.label(it.type)}`}</title>
           </g>
         );
       })}

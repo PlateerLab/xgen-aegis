@@ -1,5 +1,5 @@
 {
-  "name": "@xgen-aegis/core",
+  "name": "@xgen-operations-intelligence/core",
   "version": "0.1.0",
   "description": "Host-neutral governance graph, source provenance, screen linking, actions and approval.",
   "license": "Apache-2.0",

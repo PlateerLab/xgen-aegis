@@ -1,5 +1,5 @@
-export { AegisApp, type AegisAppProps } from './AegisApp.tsx';
-export { AegisChat, type AegisChatProps, type ChatOpen, type ChatProposal, type ChatTurn } from './AegisChat.tsx';
-export { AegisGraph, type AegisGraphProps } from './AegisGraph.tsx';
-export { AegisScreen, type AegisScreenProps } from './AegisScreen.tsx';
+export { OperationsApp, type OperationsAppProps } from './OperationsApp.tsx';
+export { OperationsChat, type OperationsChatProps, type ChatOpen, type ChatProposal, type ChatTurn } from './OperationsChat.tsx';
+export { OperationsGraph, type OperationsGraphProps } from './OperationsGraph.tsx';
+export { OperationsScreen, type OperationsScreenProps } from './OperationsScreen.tsx';
 export { KO_UI, UI, type UiWords } from './words.ts';

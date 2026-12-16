@@ -8,9 +8,9 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      '@xgen-aegis/core': pkg('core/src/index.ts'),
-      '@xgen-aegis/react/aegis.css': pkg('react/src/aegis.css'),
-      '@xgen-aegis/react': pkg('react/src/index.ts'),
+      '@xgen-operations-intelligence/core': pkg('core/src/index.ts'),
+      '@xgen-operations-intelligence/react/operations.css': pkg('react/src/operations.css'),
+      '@xgen-operations-intelligence/react': pkg('react/src/index.ts'),
     },
   },
 });

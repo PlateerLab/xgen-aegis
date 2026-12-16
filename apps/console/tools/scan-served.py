@@ -30,7 +30,7 @@ pace = install.pacer(INSTALL)
 
 def get(url):
     pace()
-    req = urllib.request.Request(url, headers={"User-Agent": "xgen-aegis"})
+    req = urllib.request.Request(url, headers={"User-Agent": "xgen-operations-intelligence"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.geturl(), r.read().decode("utf-8", "replace")
 

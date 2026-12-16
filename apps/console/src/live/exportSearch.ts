@@ -1,4 +1,4 @@
-// 대화 서버(xgen_aegis_server · 붙인 곳의 대화 서버)가 읽는 검색 그래프: 항목(이름 · 종류 · 요약 속성 · 조작) · 연결(관계 이름) · 통제 공백(대상 · 기준 연결 · 조치 차례).
+// 대화 서버(xgen_operations_intelligence_server · 붙인 곳의 대화 서버)가 읽는 검색 그래프: 항목(이름 · 종류 · 요약 속성 · 조작) · 연결(관계 이름) · 통제 공백(대상 · 기준 연결 · 조치 차례).
 // 화면과 같은 스키마 · 규칙 모듈로 만든다(종류 이름 · 값 표기 · 통제 공백 판정이 화면과 같다). 판(LiveSnapshot)을 caseFromSnapshot 으로 등록한 뒤 부른다.
 // 공개 사이트는 tools/export-search.mjs 가, 붙인 곳은 화면 안에서 이 함수를 부른다.
 import type { LiveSnapshot } from '../adapters/xgenAdmin';

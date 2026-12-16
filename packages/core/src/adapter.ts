@@ -1,6 +1,6 @@
 /**
  * The only host-specific part. An adapter reads the host, turns what it read into the governance graph, lists the host's
- * screens and performs approved calls. Everything else in Aegis works from what the adapter returns.
+ * screens and performs approved calls. Everything else works from what the adapter returns.
  */
 
 import type { Action, Proposal } from './actions.ts';
@@ -20,7 +20,7 @@ export interface HostAdapter {
   screens(): Promise<Screen[]>;
   /**
    * Perform one host call after approval. `input` is what the person gave; the adapter builds the host request body from it
-   * (it knows the host API, e.g. by `action.operation`). Optional: without it Aegis only proposes.
+   * (it knows the host API, e.g. by `action.operation`). Optional: without it the console only proposes.
    */
   call?(method: string, path: string, input: unknown, action: Action): Promise<unknown>;
   /**
@@ -29,7 +29,7 @@ export interface HostAdapter {
    */
   simulate?(p: Proposal, snapshot: Snapshot): Snapshot;
   /**
-   * Read one host API (GET only). With it Aegis also reads the list of every screen the adapter does not cover, so no screen
+   * Read one host API (GET only). With it the console also reads the list of every screen the adapter does not cover, so no screen
    * is left empty (see lists.ts for what is kept). Optional.
    */
   get?(path: string): Promise<unknown>;

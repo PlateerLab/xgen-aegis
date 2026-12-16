@@ -1,4 +1,4 @@
-// The host's governance policy, as rules over the graph. Aegis evaluates them; it has none of its own.
+// The host's governance policy, as rules over the graph. The console evaluates them; it has none of its own.
 import type { Graph, Rule } from '../../packages/core/src/index.ts';
 
 export const RULES: Rule[] = [

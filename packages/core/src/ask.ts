@@ -6,7 +6,7 @@
  */
 
 import type { Action } from './actions.ts';
-import type { Aegis } from './aegis.ts';
+import type { Operations } from './operations.ts';
 import type { Item } from './graph.ts';
 import type { Finding } from './rules.ts';
 import type { Menu } from './screens.ts';
@@ -75,15 +75,15 @@ export function namesIn(items: Item[], question: string): Item[] {
   return keep;
 }
 
-export function ask(aegis: Aegis, findings: Finding[], question: string, labels: Record<string, string> = {}, words: Words = EN): Answer {
-  const g = aegis.graph;
+export function ask(ops: Operations, findings: Finding[], question: string, labels: Record<string, string> = {}, words: Words = EN): Answer {
+  const g = ops.graph;
   const q = flat(question);
   const label = (t: string) => labels[t] ?? t;
   const empty: Answer = { text: words.notFound, found: [], list: [], findings: [], proposals: [] };
   const closing = (fs: Finding[]) => fs.flatMap((f) =>
     f.affected
       .filter((id) => g.has(id))
-      .flatMap((id) => aegis.actionsFor(id).filter((a) => f.closeWith?.includes(a.label)).map((action) => ({ target: id, action, reason: f.fix, ...(f.closeValue !== undefined ? { input: f.closeValue } : {}) }))),
+      .flatMap((id) => ops.actionsFor(id).filter((a) => f.closeWith?.includes(a.label)).map((action) => ({ target: id, action, reason: f.fix, ...(f.closeValue !== undefined ? { input: f.closeValue } : {}) }))),
   ).slice(0, 3);
 
   // a control gap named in the question (the chat's "fix it" sends its title): the items it affects and the actions that close it
@@ -93,7 +93,7 @@ export function ask(aegis: Aegis, findings: Finding[], question: string, labels:
   }
 
   // a screen named in the question
-  const open = aegis.menus.find((m) => { const page = flat(m.menu.split(' > ').pop() ?? ''); return page.length >= 3 && q.includes(page); });
+  const open = ops.menus.find((m) => { const page = flat(m.menu.split(' > ').pop() ?? ''); return page.length >= 3 && q.includes(page); });
   const found = namesIn(g.items, question);
   // type names in the question (longest first, a name inside a longer one is not counted again)
   let rest = q;

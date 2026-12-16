@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// aegis-scan <repo> [--ref REF] [--contracts GLOB] [--taxonomy FILE --taxonomy-export NAME] [--out screens.json]
+// ops-intel-scan <repo> [--ref REF] [--contracts GLOB] [--taxonomy FILE --taxonomy-export NAME] [--out screens.json]
 import { writeFileSync } from 'node:fs';
 import { scanGit } from './git.ts';
 
@@ -11,7 +11,7 @@ for (let i = 0; i < argv.length; i++) {
   else rest.push(argv[i]);
 }
 if (!rest[0]) {
-  console.log('usage: aegis-scan <repo> [--ref REF] [--contracts GLOB] [--taxonomy FILE --taxonomy-export NAME] [--out screens.json]');
+  console.log('usage: ops-intel-scan <repo> [--ref REF] [--contracts GLOB] [--taxonomy FILE --taxonomy-export NAME] [--out screens.json]');
   process.exit(1);
 }
 const out = opt.out ?? 'screens.json';

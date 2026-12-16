@@ -4,7 +4,7 @@
 여러 종류가 함께 쓰는 낱말(「서버」)만으로는 어느 종류인지 정하지 않는다.
 그래프는 이 파일에서 만든 작은 합성 그래프다(설치 데이터 없음).
 """
-from xgen_aegis_server import index as A
+from xgen_operations_intelligence_server import index as A
 
 GRAPH = {
     "readAt": "2026-12-01T00:00:00Z",
@@ -31,7 +31,7 @@ GRAPH = {
 
 
 def classes(q):
-    return A.explore(A.AegisIndex(GRAPH), q)["classes"]
+    return A.explore(A.GovernanceIndex(GRAPH), q)["classes"]
 
 
 def test_multi_word_type_names_are_found_without_spaces():
@@ -46,4 +46,4 @@ def test_a_word_shared_by_several_types_does_not_pick_one():
 
 def test_types_are_not_read_from_an_alias_table():
     g = {**GRAPH, "types": {**GRAPH["types"], "McpServer": {**GRAPH["types"]["McpServer"], "aliases": ["엠씨피"]}}}
-    assert "McpServer" not in A.explore(A.AegisIndex(g), "엠씨피 목록")["classes"]
+    assert "McpServer" not in A.explore(A.GovernanceIndex(g), "엠씨피 목록")["classes"]

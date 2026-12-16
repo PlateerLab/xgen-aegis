@@ -1,8 +1,8 @@
 """관제 대화창의 도구 호출: 질문 → 모델이 읽기 도구(omnifuse 검색 · 항목 상세 · 종류별 조건 검색 · 통제 공백 · 연결 따라가기)를
 골라 부르고, 결과를 읽어 답한다. 바꾸는 일은 하지 않고 「조치 제안」만 한다(대화창이 그 제안을 단추로 띄우고 사람이 눌러 적용 · 결재).
 
-도구는 모두 검색 그래프(화면과 같은 스키마 · 규칙으로 만든 Aegis 그래프) 위에서 돈다. 모델은 부르는 쪽이 넣는다(ask 의 chat):
-Aegis 사이트 서버는 환경 변수(AEGIS_LLM_URL · AEGIS_LLM_MODEL · AEGIS_LLM_KEY)로 만든 OpenAI 호환 Chat(default_chat)을,
+도구는 모두 검색 그래프(화면과 같은 스키마 · 규칙으로 만든 운영 인텔리전스 그래프) 위에서 돈다. 모델은 부르는 쪽이 넣는다(ask 의 chat):
+운영 인텔리전스 사이트 서버는 환경 변수(OPS_INTEL_LLM_URL · OPS_INTEL_LLM_MODEL · OPS_INTEL_LLM_KEY)로 만든 OpenAI 호환 Chat(default_chat)을,
 관리 콘솔에 끼운 쪽은 그 콘솔의 모델 클라이언트를 LangChainChat 으로 감싸 넣는다. 대화창 이름(name)과
 열 관리 화면이 없는 조치를 제안할 수 있는지(screenless)도 부르는 쪽이 정한다.
 """
@@ -22,20 +22,20 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from . import index as A
 
 # 사이트 서버의 모델 주소 · 모델 이름은 기본값 없이 환경 변수로만 정한다. 비면 서버가 뜨지 않는다(http.py, missing_config)
-LLM_URL = os.getenv("AEGIS_LLM_URL", "").strip()
-LLM_MODEL = os.getenv("AEGIS_LLM_MODEL", "").strip()
+LLM_URL = os.getenv("OPS_INTEL_LLM_URL", "").strip()
+LLM_MODEL = os.getenv("OPS_INTEL_LLM_MODEL", "").strip()
 
 
 def llm_key() -> str:
-    """모델 키(AEGIS_LLM_KEY). 화면 · 기록에 내지 않는다. 없으면 빈 문자열(대화는 꺼지고 검색만 된다)"""
-    return os.getenv("AEGIS_LLM_KEY", "").strip()
+    """모델 키(OPS_INTEL_LLM_KEY). 화면 · 기록에 내지 않는다. 없으면 빈 문자열(대화는 꺼지고 검색만 된다)"""
+    return os.getenv("OPS_INTEL_LLM_KEY", "").strip()
 
 
 MAX_ROUNDS = 5
 MAX_OUT = 900
 # 질문 하나에 쓰는 시간 전체 상한(초). 화면(ChatPanel)은 /ask 를 60초 기다리고 못 받으면 화면 규칙으로 답한다:
 # 그보다 먼저 답을 돌려주도록 도구 호출 회마다 남은 시간을 그 회의 대기 시간으로 쓰고, 다 쓰면 그때까지 본 것으로 답한다
-BUDGET_S = float(os.getenv("AEGIS_ASK_BUDGET_S", "45"))
+BUDGET_S = float(os.getenv("OPS_INTEL_ASK_BUDGET_S", "45"))
 # 다시 쓰기 질문(도구 결과에 없는 수 · 내지 않은 제안 · 칸 key)은 남은 시간이 이보다 많을 때만 한다(한 번에 보통 2~6초, 12-01 실측)
 POLISH_S = 8.0
 #: 맥락 머리말이라 답에 나오면 안 되는 말. 모델이 이 말과 그 목록을 답에 옮겨 적으면 한 번 되돌린다(그 목록은 화면이 답 맨 앞에 이미 보인다)
@@ -47,7 +47,7 @@ class Late(Exception):
 
 
 #: 열 제품 관리 화면이 없는 조작의 tab 값(화면 manage.ts 의 NO_TAB). 관리 콘솔에 끼운 화면은 이 조작의 단추를 끄므로 제안하지 않고(screenless=False),
-#: Aegis 사이트는 모의 조작이라 이 관제에서 할 수 있다(screenless=True)
+#: 운영 인텔리전스 사이트는 모의 조작이라 이 관제에서 할 수 있다(screenless=True)
 NO_SCREEN = "제품 화면에 없는 조치"
 SCREENLESS_RULE = {True: "제품 화면에는 없고 이 관제에서만 할 수 있다고 말한다",
                    False: "아직 제품 관리 화면에 없는 조치라 지금은 할 수 없다(제품 보강 필요)고 말하고 제안하지 않는다"}
@@ -147,7 +147,7 @@ def same_value(have: Any, want: str) -> bool:
 class Session:
     """질문 하나의 도구 실행기. 다룬 항목 · 제안을 모아 화면에 돌려준다."""
 
-    def __init__(self, idx: A.AegisIndex, question: str = "", screenless: bool = True):
+    def __init__(self, idx: A.GovernanceIndex, question: str = "", screenless: bool = True):
         self.idx = idx
         self.question = question
         # 열 관리 화면이 없는 조치(NO_SCREEN)를 제안할 수 있는가(부르는 쪽이 정한다)
@@ -661,7 +661,7 @@ def _invoke(model: Any, messages: List[Any], deadline: float) -> Any:
             done.set()
 
     ctx = contextvars.copy_context()
-    threading.Thread(target=ctx.run, args=(run,), name="aegis-llm", daemon=True).start()
+    threading.Thread(target=ctx.run, args=(run,), name="ops-intel-llm", daemon=True).start()
     if not done.wait(wait):
         raise Late()
     if "error" in box:
@@ -708,7 +708,7 @@ class LangChainChat:
 
 
 class OpenAIChat:
-    """모델 부르기(Chat): OpenAI 호환 /chat/completions 의 function calling 을 직접 부른다(Aegis 사이트 서버)."""
+    """모델 부르기(Chat): OpenAI 호환 /chat/completions 의 function calling 을 직접 부른다(운영 인텔리전스 사이트 서버)."""
 
     def __init__(self, url: str, model: str, key: str):
         self.url, self.model, self._key = url, model, key
@@ -741,7 +741,7 @@ class OpenAIChat:
 
 def missing_config() -> List[str]:
     """비어 있는 모델 설정의 이름(사이트 서버가 뜨기 전에 본다). 키는 여기서 보지 않는다(없으면 available 이 거짓, 대화만 꺼진다)."""
-    return [n for n, v in (("AEGIS_LLM_URL", LLM_URL), ("AEGIS_LLM_MODEL", LLM_MODEL)) if not v]
+    return [n for n, v in (("OPS_INTEL_LLM_URL", LLM_URL), ("OPS_INTEL_LLM_MODEL", LLM_MODEL)) if not v]
 
 
 def available() -> bool:
@@ -793,7 +793,7 @@ def _ordered(c: Dict[Any, int]) -> List[Any]:
     return sorted(c, key=lambda k: -c[k])
 
 
-def vocab(idx: A.AegisIndex, name: str = "운영 인텔리전스") -> Dict[str, str]:
+def vocab(idx: A.GovernanceIndex, name: str = "운영 인텔리전스") -> Dict[str, str]:
     """프롬프트에 넣는 이름 · 예시: 그래프(search-graph.json)의 종류 · 속성 · 연결 이름에서 뽑는다(손으로 적은 이름 없음).
     그래프에 그 구조가 없으면 그 문장을 비운다. 그래프 판마다 한 번 만든다."""
     got = getattr(idx, "_vocab", None)
@@ -880,7 +880,7 @@ def vocab(idx: A.AegisIndex, name: str = "운영 인텔리전스") -> Dict[str, 
     return v
 
 
-def ask(idx: A.AegisIndex, question: str, *, chat: Optional[Any] = None, model: str = "", name: str = "운영 인텔리전스", screenless: bool = True,
+def ask(idx: A.GovernanceIndex, question: str, *, chat: Optional[Any] = None, model: str = "", name: str = "운영 인텔리전스", screenless: bool = True,
         selected: Optional[str] = None, history: Optional[List[Dict[str, str]]] = None,
         local: Optional[str] = None, local_ids: Optional[List[str]] = None, general: bool = False) -> Dict[str, Any]:
     """도구 호출 루프. 실패하면 예외를 그대로 올린다(호출부가 omnifuse 답으로 내려간다).
@@ -890,7 +890,7 @@ def ask(idx: A.AegisIndex, question: str, *, chat: Optional[Any] = None, model: 
     general 이면 일반 질문 도구를 준다: 모델이 일반 질문이라고 알리고 그래프 도구 없이 답하면 항목 · 목록 없이 글로만 돌려준다(general: True)."""
     chat = chat or default_chat()
     if chat is None:
-        raise RuntimeError("모델 설정이 없습니다: " + ", ".join(missing_config() or ["AEGIS_LLM_KEY"]))
+        raise RuntimeError("모델 설정이 없습니다: " + ", ".join(missing_config() or ["OPS_INTEL_LLM_KEY"]))
     model = model or str(getattr(chat, "model", "") or "")
     t0 = time.perf_counter()
     deadline = t0 + BUDGET_S

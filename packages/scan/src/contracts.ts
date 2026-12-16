@@ -9,7 +9,7 @@
  * placed under the category whose sections guard the resources its elements use most; the page name is the contract title.
  */
 
-import { INPUT_ROLES, type Screen, type ScreenApi } from '@xgen-aegis/core';
+import { INPUT_ROLES, type Screen, type ScreenApi } from '@xgen-operations-intelligence/core';
 
 export interface ContractElement {
   uiId: string;

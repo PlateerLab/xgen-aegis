@@ -1,10 +1,11 @@
-// 옴니퓨즈 검색 서버가 읽는 Aegis 그래프를 설치 폴더에 쓴다. 만드는 일은 화면과 같은 모듈(src/live/exportSearch.ts)이 한다.
-// 사용: AEGIS_HOME=<설치 폴더> node tools/export-search.mjs [출력 경로]   기본 <설치 폴더>/.live-raw/search-graph.json
+// 옴니퓨즈 검색 서버가 읽는 운영 인텔리전스 그래프를 설치 폴더에 쓴다. 만드는 일은 화면과 같은 모듈(src/live/exportSearch.ts)이 한다.
+// 사용: OPS_INTEL_HOME=<설치 폴더> node tools/export-search.mjs [출력 경로]   기본 <설치 폴더>/.live-raw/search-graph.json
+import './env.mjs';
 import { renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { putInstallData, ssrServer } from './ssr.mjs';
 
-const HOME = resolve(process.env.AEGIS_HOME ?? '.');
+const HOME = resolve(process.env.OPS_INTEL_HOME ?? '.');
 const OUT = process.argv[2] ?? resolve(HOME, '.live-raw/search-graph.json');
 const server = await ssrServer();
 try {

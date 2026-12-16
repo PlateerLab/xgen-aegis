@@ -4,8 +4,8 @@
 import copy
 import json
 
-from xgen_aegis_server import agent as G
-from xgen_aegis_server import index as A
+from xgen_operations_intelligence_server import agent as G
+from xgen_operations_intelligence_server import index as A
 
 LABEL = {"Agent": "에이전트", "Person": "사용자", "LlmModel": "LLM 모델", "ApprovalAction": "결재 대상 행위"}
 GROUP = {"Agent": "agent", "Person": "subject", "LlmModel": "asset", "ApprovalAction": "control"}
@@ -44,7 +44,7 @@ def run(monkeypatch, question: str, steps: list, graph: dict = GRAPH, **kw) -> t
         name, args = step
         return {"choices": [{"message": {"content": "", "tool_calls": [{"id": f"c{len(seen)}", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}]}}]}
     monkeypatch.setattr(G, "default_chat", lambda: chat)
-    return G.ask(A.AegisIndex(graph), question, **kw), seen
+    return G.ask(A.GovernanceIndex(graph), question, **kw), seen
 
 
 def test_item_name_word_is_not_read_as_a_type(monkeypatch):
@@ -206,7 +206,7 @@ def test_proposals_survive_an_empty_late_answer(monkeypatch):
         name, args = steps.pop(0)
         return {"choices": [{"message": {"content": "", "tool_calls": [{"id": name, "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}]}}]}
     monkeypatch.setattr(G, "default_chat", lambda: chat)
-    r = G.ask(A.AegisIndex(GRAPH), "업무 보고 봇 공유 꺼 줘")
+    r = G.ask(A.GovernanceIndex(GRAPH), "업무 보고 봇 공유 꺼 줘")
     assert r["answer"] == "" and r["late"] and [(p["target"], p["op"]) for p in r["proposals"]] == [("wf-1", "agent.share")]
 
 

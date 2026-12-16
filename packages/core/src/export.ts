@@ -4,7 +4,7 @@
  */
 
 import type { Action } from './actions.ts';
-import type { Aegis } from './aegis.ts';
+import type { Operations } from './operations.ts';
 import type { Finding } from './rules.ts';
 
 export interface SearchGraph {
@@ -26,17 +26,17 @@ export function settingOf(props: Record<string, unknown>, a: Action): string | u
   return Object.keys(props).filter((k) => flat(k).length >= 3 && text.includes(flat(k)) && typeof props[k] !== 'object').sort((x, y) => y.length - x.length)[0];
 }
 
-export function toSearchGraph(aegis: Aegis, findings: Finding[]): SearchGraph {
-  const g = aegis.graph;
+export function toSearchGraph(ops: Operations, findings: Finding[]): SearchGraph {
+  const g = ops.graph;
   return {
-    readAt: aegis.readAt,
-    types: Object.fromEntries(g.types().map((t) => [t, { label: aegis.label(t), screen: aegis.screenOf(t)?.menu }])),
+    readAt: ops.readAt,
+    types: Object.fromEntries(g.types().map((t) => [t, { label: ops.label(t), screen: ops.screenOf(t)?.menu }])),
     nodes: g.items.map((it) => ({
       id: it.id,
       type: it.type,
       title: it.title,
       attrs: Object.entries(it.props).filter(([, v]) => show(v) !== '').map(([k, v]) => [k, show(v)] as [string, string]),
-      actions: aegis.actionsFor(it).map((a) => {
+      actions: ops.actionsFor(it).map((a) => {
         const k = settingOf(it.props, a);
         return { id: a.id, label: a.label, kind: a.kind, input: a.input, ...(k ? { now: show(it.props[k]) } : {}) };
       }),

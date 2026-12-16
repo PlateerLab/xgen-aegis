@@ -3,13 +3,14 @@
 //   메뉴 위치: 권한 분류표(packages/admin-setting-shared/src/permission-taxonomy.ts)의 「분류 › 메뉴」 중, 그 화면 요소가 쓰는 권한 자원이 속한 곳
 // 제품 레포의 작업 트리는 건드리지 않고 git 참조(기본 origin/develop)에서 읽는다.
 // 사용: node tools/scan-screens.mjs <프론트 레포> [git 참조] [출력] [참조를 정한 곳(설치 이미지 · 환경 변수 · 기본값)]
+import './env.mjs';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { PICK_ROLES } from './roles.mjs';
 
-const [repo, ref = 'origin/develop', out = `${process.env.AEGIS_HOME ?? '.'}/.live-raw/screens.json`, refFrom = null, label = null] = process.argv.slice(2);
+const [repo, ref = 'origin/develop', out = `${process.env.OPS_INTEL_HOME ?? '.'}/.live-raw/screens.json`, refFrom = null, label = null] = process.argv.slice(2);
 if (!repo) {
   console.log('사용: node tools/scan-screens.mjs <프론트 레포> [git 참조] [출력] [참조를 정한 곳]');
   process.exit(1);

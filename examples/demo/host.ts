@@ -1,6 +1,6 @@
 /**
  * A small stand-in host for the example and the tests: an admin backend with agents, models, users, approval rules and
- * token policies, its own screen contracts, and an adapter for it. Aegis knows none of these names; it learns them through
+ * token policies, its own screen contracts, and an adapter for it. The console knows none of these names; it learns them through
  * the adapter and the contracts.
  */
 
@@ -20,7 +20,7 @@ export interface HostState {
   services: Row[];
   /** Calls per agent (a summary: only agents that were used appear). */
   usage: Row[];
-  /** Audit events. No adapter source reads them: Aegis reads the audit screen's list itself. */
+  /** Audit events. No adapter source reads them: the console reads the audit screen's list itself. */
   audit: Row[];
 }
 
@@ -168,7 +168,7 @@ export const CONTRACTS: ScreenContract[] = [
     ],
   },
   {
-    // No adapter source: Aegis reads this screen's list itself (through adapter.get) and keeps only the safe columns
+    // No adapter source: the console reads this screen's list itself (through adapter.get) and keeps only the safe columns
     featureId: 'audit-log', title: 'Audit log', route: '/admin?view=audit-log',
     elements: [
       el('Event table', 'table', { method: 'GET', path: '/api/admin/audit/events', operation: 'listEvents' }, ['admin.audit:read']),
@@ -271,7 +271,7 @@ export function adapter(state: HostState): HostAdapter & { screensSync(): Screen
     },
     screensSync,
     call: (method: string, path: string, input: unknown, action?: Action) => call(method, path, action?.operation && BODY[action.operation] ? BODY[action.operation](input) : input),
-    // GET only: Aegis reads the lists of screens no source covers (the audit log here)
+    // GET only: the console reads the lists of screens no source covers (the audit log here)
     get: (path: string) => call('GET', path),
   };
 }

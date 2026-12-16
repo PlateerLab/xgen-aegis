@@ -125,7 +125,7 @@ export function downloadChanges(changes: ChangeSet[], seq: number) {
   const blob = new Blob([JSON.stringify(toFile(changes, seq), null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'xgen-aegis-changes.json';
+  a.download = 'xgen-operations-intelligence-changes.json';
   a.click();
   URL.revokeObjectURL(a.href);
 }

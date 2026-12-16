@@ -3,8 +3,8 @@
 
     python tools/sync-xgen.py <원본 폴더> [--install <설치 파일>]      →  <원본 폴더>/raw.json
 
-어느 설치를 읽는지(주소 · 자격을 찾는 곳 · 읽지 않을 경로 · 수집 계정 로그인이 울리는 알림)는 설치 파일 하나에 있다(AEGIS_INSTALL, 없으면 <설치 폴더>/install.json).
-자격은 환경 변수 AEGIS_USER · AEGIS_PASSWORD, 없으면 설치 파일이 가리키는 자격 파일 줄에서 읽고 출력하지 않는다(tools/install.py).
+어느 설치를 읽는지(주소 · 자격을 찾는 곳 · 읽지 않을 경로 · 수집 계정 로그인이 울리는 알림)는 설치 파일 하나에 있다(OPS_INTEL_INSTALL, 없으면 <설치 폴더>/install.json).
+자격은 환경 변수 OPS_INTEL_USER · OPS_INTEL_PASSWORD, 없으면 설치 파일이 가리키는 자격 파일 줄에서 읽고 출력하지 않는다(tools/install.py).
 로그인은 세션이 끝났을 때만 한다: 로그인 쿠키를 <원본 폴더>/session.json 에 두고 다음 판에 다시 쓴다(로그인마다 제품에 접속 기록 · 알림이 남는다).
 읽기는 브라우저 화면을 띄우지 않고 같은 쿠키로 GET 만 보낸다. 읽기만 해도 제품 감사 기록이 남는 경로(PRODUCT_QUIET, 설치 파일 quietPaths, 활동 기록에서 배운 경로)는 읽지 않는다.
 원본마다 부르는 경로는 이 설치의 화면 계약(<원본 폴더>/screens.json)에서 그 원본을 읽는 요소의 경로다. 계약에 그 요소가 없는 원본은 이 설치에 없는 것으로 두고 부르지 않는다(status absent).
@@ -38,15 +38,15 @@ BASE = INSTALL["product"].rstrip("/")
 LOGIN = INSTALL.get("login") or {}
 # 로그인 방식(설치 파일 login.kind):
 #   browser-form  제품 로그인 화면을 브라우저로 채운다(화면이 비밀번호를 바꿔 보내는 설치도 그 화면 그대로). 기본
-#   token         로그인하지 않고 액세스 토큰(환경 변수 AEGIS_TOKEN)을 Bearer 로 보낸다
+#   token         로그인하지 않고 액세스 토큰(환경 변수 OPS_INTEL_TOKEN)을 Bearer 로 보낸다
 #   session       운영자가 브라우저로 로그인해 저장한 세션 파일(login.session, Playwright storage state)을 쓴다(SSO 설치). 끝나면 멈춘다
 # 그 밖의 방식은 읽는 척하지 않고 이름을 대고 멈춘다
 KIND = LOGIN.get("kind", "browser-form")
 if KIND not in ("browser-form", "token", "session"):
     print(f"지원하지 않는 로그인 방식: {KIND} (지원: browser-form · token · session). raw.json 은 그대로입니다.")
     sys.exit(1)
-if KIND == "token" and not os.environ.get("AEGIS_TOKEN"):
-    sys.exit("로그인 방식 token 은 환경 변수 AEGIS_TOKEN 이 있어야 합니다. raw.json 은 그대로입니다.")
+if KIND == "token" and not os.environ.get("OPS_INTEL_TOKEN"):
+    sys.exit("로그인 방식 token 은 환경 변수 OPS_INTEL_TOKEN 이 있어야 합니다. raw.json 은 그대로입니다.")
 if KIND == "session" and not (LOGIN.get("session") and Path(LOGIN["session"]).is_file()):
     sys.exit("로그인 방식 session 은 설치 파일 login.session(저장한 세션 파일)이 있어야 합니다. raw.json 은 그대로입니다.")
 # 읽기만 해도 제품에 기록이 남는 GET(제품 사실, 설치마다 같다): xgen-core 의 DB 관리 감사 · 배치 · 예약 조회는 부를 때마다
@@ -72,10 +72,10 @@ BEARER_FILE = OUT / "session-bearer.json"
 if KIND == "browser-form":
     _acct = install.product_account(INSTALL)
     if not _acct:
-        sys.exit("제품 계정을 찾지 못했습니다(AEGIS_USER · AEGIS_PASSWORD 또는 설치 파일 credentials.product).")
+        sys.exit("제품 계정을 찾지 못했습니다(OPS_INTEL_USER · OPS_INTEL_PASSWORD 또는 설치 파일 credentials.product).")
     EMAIL, PW = _acct
 else:
-    EMAIL, PW = (os.environ.get("AEGIS_USER") or ""), None
+    EMAIL, PW = (os.environ.get("OPS_INTEL_USER") or ""), None
 pace = install.pacer(INSTALL)
 
 # 날짜 창은 설치의 시간대로 센다(install.now)
@@ -481,7 +481,7 @@ with sync_playwright() as p:
     ctx = b.new_context(locale="ko-KR", storage_state=str(SESSION) if SESSION.exists() else None)
     logged_in_at = None
     try:
-        bearer = os.environ.get("AEGIS_TOKEN") if KIND == "token" else json.loads(BEARER_FILE.read_text(encoding="utf-8")).get("token")
+        bearer = os.environ.get("OPS_INTEL_TOKEN") if KIND == "token" else json.loads(BEARER_FILE.read_text(encoding="utf-8")).get("token")
     except (OSError, ValueError):
         bearer = None
     auth_mode = "bearer" if KIND == "token" else "cookie"
@@ -624,7 +624,7 @@ with sync_playwright() as p:
     if st0 in (401, 403):
         print(f"{FIRST:20s} {st0}")
         print({"browser-form": "로그인 뒤 첫 호출이 거부되어 멈춥니다. 다시 시도하지 않았고 raw.json 은 그대로입니다.",
-               "token": "액세스 토큰(AEGIS_TOKEN)이 거부되어 멈춥니다. raw.json 은 그대로입니다.",
+               "token": "액세스 토큰(OPS_INTEL_TOKEN)이 거부되어 멈춥니다. raw.json 은 그대로입니다.",
                "session": "저장한 세션(login.session)이 거부되어 멈춥니다. 브라우저로 다시 로그인해 세션을 저장하십시오. raw.json 은 그대로입니다."}[KIND])
         b.close()
         sys.exit(1)

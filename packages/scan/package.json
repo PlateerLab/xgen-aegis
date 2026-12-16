@@ -1,11 +1,11 @@
 {
-  "name": "@xgen-aegis/scan",
+  "name": "@xgen-operations-intelligence/scan",
   "version": "0.1.0",
   "description": "Read a host's screen contracts and menu tree into Operations Intelligence screens.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": { ".": "./src/index.ts" },
-  "bin": { "aegis-scan": "./src/bin.ts" },
+  "bin": { "ops-intel-scan": "./src/bin.ts" },
   "files": ["src"],
-  "dependencies": { "@xgen-aegis/core": "0.1.0", "typescript": "^5.9.3" }
+  "dependencies": { "@xgen-operations-intelligence/core": "0.1.0", "typescript": "^5.9.3" }
 }

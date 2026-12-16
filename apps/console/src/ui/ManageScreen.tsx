@@ -70,7 +70,7 @@ export function ManageScreen({ ont, req, onClose, onSelect, onDetail, onDone }: 
   onDone?: (r: RunResult) => void;
 }) {
   const w = ont.world;
-  // 이 화면의 줄: 운영 설정은 그 설정을 보이는 화면에서만(여러 화면이 같은 설정 원본을 읽는다, 설정의 메뉴). Aegis 의 종류 화면(제품에 없는 메뉴)은 전부
+  // 이 화면의 줄: 운영 설정은 그 설정을 보이는 화면에서만(여러 화면이 같은 설정 원본을 읽는다, 설정의 메뉴). 운영 인텔리전스의 종류 화면(제품에 없는 메뉴)은 전부
   const product = useMemo(() => ont.data.menus.some((m) => m.menu === req.menu), [ont.data.menus, req.menu]);
   const listOf = useMemo(() => (x: string) => w.ofType(x).filter((o) => o.type !== 'Setting' || !product || String(o.props.menu ?? '') === req.menu), [w, product, req.menu]);
   // 대화 결과: 답이 가리킨 항목의 종류(많은 순). 「대화 결과」로 보는 동안은 그 항목만 줄로 낸다

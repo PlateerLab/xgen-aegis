@@ -3,7 +3,7 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "xgen-aegis-server"
+name = "xgen-operations-intelligence-server"
 version = "0.2.0"
 description = "Search server and chat engine of XGEN Operations Intelligence: OmniFuse over the governance graph, LLM tool calling that only proposes actions, with the host's own model."
 readme = "README.md"
@@ -16,4 +16,4 @@ dependencies = ["xgen-omnifuse>=0.8.4"]
 dev = ["pytest>=8", "langchain-core>=0.3"]
 
 [tool.setuptools]
-packages = ["xgen_aegis_server"]
+packages = ["xgen_operations_intelligence_server"]

@@ -2,9 +2,9 @@
 """설치 파일: 어느 XGEN 설치를 읽는가. 설치마다 다른 값(주소 · 자격을 찾는 곳 · 서버 · 네임스페이스 · 회사 도메인 · 시간대 · 서비스 저장소 폴더)은 이 파일로만 온다.
 적지 않은 값은 개발 설치의 값으로 채우지 않는다: 설치에서 찾거나(수집기마다) 읽지 못한 것으로 남긴다.
 
-    --install <설치 파일>  또는  환경 변수 AEGIS_INSTALL, 없으면 <설치 폴더(AEGIS_HOME, 없으면 지금 폴더)>/install.json
+    --install <설치 파일>  또는  환경 변수 OPS_INTEL_INSTALL, 없으면 <설치 폴더(OPS_INTEL_HOME, 없으면 지금 폴더)>/install.json
 
-자격은 환경 변수가 먼저다(AEGIS_USER · AEGIS_PASSWORD, AEGIS_ARGOCD_USER · AEGIS_ARGOCD_PASSWORD).
+자격은 환경 변수가 먼저다(OPS_INTEL_USER · OPS_INTEL_PASSWORD, OPS_INTEL_ARGOCD_USER · OPS_INTEL_ARGOCD_PASSWORD).
 없으면 설치 파일 credentials.file 의 줄에서 찾는다(줄 모양은 그 파일의 표: | **이름** `주소` | `계정` / `비번` |). 값은 출력하지 않는다.
 """
 import json
@@ -16,17 +16,22 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+# 예전 이름(AEGIS_*)으로 준 환경 변수도 읽는다
+for _k, _v in list(os.environ.items()):
+    if _k.startswith("AEGIS_"):
+        os.environ.setdefault("OPS_INTEL_" + _k[6:], _v)
+
 
 def path(argv=None):
     argv = sys.argv if argv is None else argv
     if "--install" in argv:
         return Path(argv[argv.index("--install") + 1])
-    return Path(os.environ.get("AEGIS_INSTALL") or home() / "install.json")
+    return Path(os.environ.get("OPS_INTEL_INSTALL") or home() / "install.json")
 
 
 def home():
     """설치 폴더: 설치 파일 · 원본(.live-raw) · 공개 데이터(public/data)가 있는 곳."""
-    return Path(os.environ.get("AEGIS_HOME") or ".").resolve()
+    return Path(os.environ.get("OPS_INTEL_HOME") or ".").resolve()
 
 
 def load(argv=None):
@@ -63,8 +68,8 @@ def stamp(inst):
 
 
 def repos(inst):
-    """제품 서비스 저장소 모음 폴더(AEGIS_REPOS, 없으면 설치 파일 repos). 없으면 None(코드에서 읽는 사실은 읽지 않은 채로 둔다)."""
-    p = os.environ.get("AEGIS_REPOS") or (inst or {}).get("repos")
+    """제품 서비스 저장소 모음 폴더(OPS_INTEL_REPOS, 없으면 설치 파일 repos). 없으면 None(코드에서 읽는 사실은 읽지 않은 채로 둔다)."""
+    p = os.environ.get("OPS_INTEL_REPOS") or (inst or {}).get("repos")
     return Path(p) if p and Path(p).is_dir() else None
 
 
@@ -241,10 +246,10 @@ def _line(inst, *markers):
 
 
 def product_account(inst):
-    """제품 수집 계정. 환경 변수(AEGIS_USER · AEGIS_PASSWORD)가 먼저, 없으면 credentials.product 표지가 든 줄.
+    """제품 수집 계정. 환경 변수(OPS_INTEL_USER · OPS_INTEL_PASSWORD)가 먼저, 없으면 credentials.product 표지가 든 줄.
     한 줄에 계정이 여럿이면 credentials.productUser 로 고른다(그 값 바로 뒤의 값이 비밀번호). 고르지 않으면 줄의 마지막 두 값"""
-    if os.environ.get("AEGIS_USER") and os.environ.get("AEGIS_PASSWORD"):
-        return os.environ["AEGIS_USER"], os.environ["AEGIS_PASSWORD"]
+    if os.environ.get("OPS_INTEL_USER") and os.environ.get("OPS_INTEL_PASSWORD"):
+        return os.environ["OPS_INTEL_USER"], os.environ["OPS_INTEL_PASSWORD"]
     cred = inst.get("credentials") or {}
     marker = cred.get("product")
     toks = re.findall(r"`([^`]+)`", _line(inst, marker)) if marker else []
@@ -256,11 +261,11 @@ def product_account(inst):
 
 
 def git_header(inst):
-    """제품 레포를 받을 때 쓰는 인증 헤더(값은 출력하지 않는다). 환경 변수 AEGIS_GIT_TOKEN, 없으면 설치 파일 credentials.git 표지가 든 줄의
+    """제품 레포를 받을 때 쓰는 인증 헤더(값은 출력하지 않는다). 환경 변수 OPS_INTEL_GIT_TOKEN, 없으면 설치 파일 credentials.git 표지가 든 줄의
     토큰(백틱 안 16자 이상). 사용자 이름은 credentials.gitUser(기본 oauth2: GitLab 토큰). 없으면 빈 문자열(레포에 정해 둔 인증을 쓴다)"""
     import base64
     cred = inst.get("credentials") or {}
-    tok = os.environ.get("AEGIS_GIT_TOKEN", "")
+    tok = os.environ.get("OPS_INTEL_GIT_TOKEN", "")
     if not tok and cred.get("git"):
         tok = next((t for t in re.findall(r"`([^`]+)`", _line(inst, cred["git"])) if re.fullmatch(r"[A-Za-z0-9_.\-]{16,}", t)), "")
     if not tok:
@@ -269,21 +274,21 @@ def git_header(inst):
 
 
 def llm_env(inst):
-    """판정 모델 설정(AEGIS_LLM_URL · AEGIS_LLM_MODEL · AEGIS_LLM_KEY). 환경 변수가 먼저, 없으면 설치 파일 llm.url · llm.model 과
+    """판정 모델 설정(OPS_INTEL_LLM_URL · OPS_INTEL_LLM_MODEL · OPS_INTEL_LLM_KEY). 환경 변수가 먼저, 없으면 설치 파일 llm.url · llm.model 과
     credentials.llm 표지가 든 줄의 키(백틱 안 20자 이상). 찾은 값만 돌려준다(값은 출력하지 않는다)"""
     llm = inst.get("llm") or {}
-    out = {"AEGIS_LLM_URL": os.environ.get("AEGIS_LLM_URL") or llm.get("url") or "",
-           "AEGIS_LLM_MODEL": os.environ.get("AEGIS_LLM_MODEL") or llm.get("model") or "",
-           "AEGIS_LLM_KEY": os.environ.get("AEGIS_LLM_KEY") or ""}
+    out = {"OPS_INTEL_LLM_URL": os.environ.get("OPS_INTEL_LLM_URL") or llm.get("url") or "",
+           "OPS_INTEL_LLM_MODEL": os.environ.get("OPS_INTEL_LLM_MODEL") or llm.get("model") or "",
+           "OPS_INTEL_LLM_KEY": os.environ.get("OPS_INTEL_LLM_KEY") or ""}
     marker = (inst.get("credentials") or {}).get("llm")
-    if not out["AEGIS_LLM_KEY"] and marker:
-        out["AEGIS_LLM_KEY"] = next((t for t in re.findall(r"`([^`]+)`", _line(inst, marker)) if re.fullmatch(r"[A-Za-z0-9_\-]{20,}", t)), "")
+    if not out["OPS_INTEL_LLM_KEY"] and marker:
+        out["OPS_INTEL_LLM_KEY"] = next((t for t in re.findall(r"`([^`]+)`", _line(inst, marker)) if re.fullmatch(r"[A-Za-z0-9_\-]{20,}", t)), "")
     return {k: v for k, v in out.items() if v}
 
 
 def argocd_account(inst):
-    if os.environ.get("AEGIS_ARGOCD_USER") and os.environ.get("AEGIS_ARGOCD_PASSWORD"):
-        return os.environ["AEGIS_ARGOCD_USER"], os.environ["AEGIS_ARGOCD_PASSWORD"]
+    if os.environ.get("OPS_INTEL_ARGOCD_USER") and os.environ.get("OPS_INTEL_ARGOCD_PASSWORD"):
+        return os.environ["OPS_INTEL_ARGOCD_USER"], os.environ["OPS_INTEL_ARGOCD_PASSWORD"]
     markers = (inst.get("credentials") or {}).get("argocd") or []
     m = re.search(r"ArgoCD `([^`]+)` / `([^`]+)`", _line(inst, *markers)) if markers else None
     return (m.group(1), m.group(2)) if m else None
@@ -299,9 +304,9 @@ def ssh_target(inst, role):
 
 
 def ssh_account(inst, role):
-    """서버 접속 계정. 환경 변수 AEGIS_SSH_<ROLE>_USER · AEGIS_SSH_<ROLE>_PASSWORD(ROLE 은 JUMP · HOST)가 먼저,
+    """서버 접속 계정. 환경 변수 OPS_INTEL_SSH_<ROLE>_USER · OPS_INTEL_SSH_<ROLE>_PASSWORD(ROLE 은 JUMP · HOST)가 먼저,
     없으면 서버 접속 표의 그 줄: | **이름** `IP[:포트]` | `계정` / `비번` … |  (이름 표지는 credentials.<role>)."""
-    env = f"AEGIS_SSH_{role.upper()}_"
+    env = f"OPS_INTEL_SSH_{role.upper()}_"
     if os.environ.get(env + "USER") and os.environ.get(env + "PASSWORD"):
         return os.environ[env + "USER"], os.environ[env + "PASSWORD"]
     t = ssh_target(inst, role)

@@ -10,7 +10,7 @@ const W = await server.ssrLoadModule('/src/model/world.ts');
 const L = await server.ssrLoadModule('/src/model/lineage.ts');
 const T = await server.ssrLoadModule('/src/model/tokenJudge.ts');
 const S = await server.ssrLoadModule('/src/model/search.ts');
-// 화면과 같은 판: 설치 폴더(AEGIS_HOME)의 public/data/live.json, 없으면 제품 예시
+// 화면과 같은 판: 설치 폴더(OPS_INTEL_HOME)의 public/data/live.json, 없으면 제품 예시
 const snap = await putInstallData(server);
 const w = new W.World(snap.objects, snap.links);
 const findings = R.evaluate(w);

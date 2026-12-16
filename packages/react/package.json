@@ -1,11 +1,11 @@
 {
-  "name": "@xgen-aegis/react",
+  "name": "@xgen-operations-intelligence/react",
   "version": "0.1.0",
   "description": "Drop-in Operations Intelligence console: host menu tree, governance graph, chat, and host screens opened over the graph.",
   "license": "Apache-2.0",
   "type": "module",
-  "exports": { ".": "./src/index.ts", "./aegis.css": "./src/aegis.css" },
+  "exports": { ".": "./src/index.ts", "./operations.css": "./src/operations.css" },
   "files": ["src"],
-  "dependencies": { "@xgen-aegis/core": "0.1.0" },
+  "dependencies": { "@xgen-operations-intelligence/core": "0.1.0" },
   "peerDependencies": { "react": ">=18" }
 }

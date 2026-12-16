@@ -2,7 +2,7 @@
 """붙이기 진단: 설치 파일 하나로 그 설치에 무엇이 붙고 무엇이 안 붙는지 본다. 한 바퀴(tools/cycle.py)를 올리지 않고 돌린 뒤
 읽은 것을 모아 보고한다. 새 설치에 처음 붙일 때, 설치 파일을 고친 뒤 확인할 때 쓴다(제품에는 GET 만).
 
-    AEGIS_HOME=<설치 폴더> [AEGIS_INSTALL=<설치 파일>] python tools/probe.py [--no-run]
+    OPS_INTEL_HOME=<설치 폴더> [OPS_INTEL_INSTALL=<설치 파일>] python tools/probe.py [--no-run]
       → <설치 폴더>/.live-raw/readiness.json 과 화면 출력. --no-run 은 돌리지 않고 지난 바퀴의 결과만 모은다
 
 보는 것: 로그인 · 인증 방식, 관리 API 원본(읽음 · 이 설치에 없음 · 실패 · 앞 판 값 · 일부만), 화면 계약(계약 파일 · 코드에서 뽑음 · 없음),
@@ -35,7 +35,7 @@ def read(name):
 
 def main():
     if "--no-run" not in sys.argv:
-        env = {**os.environ, "AEGIS_HOME": str(HOME), "AEGIS_INSTALL": str(install.path()), "AEGIS_NO_PUBLISH": "1", "PYTHONIOENCODING": "utf-8"}
+        env = {**os.environ, "OPS_INTEL_HOME": str(HOME), "OPS_INTEL_INSTALL": str(install.path()), "OPS_INTEL_NO_PUBLISH": "1", "PYTHONIOENCODING": "utf-8"}
         r = subprocess.run([sys.executable, str(TOOLS / "cycle.py")], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0:
             print("한 바퀴가 끝까지 가지 못했습니다(아래 보고는 거기까지 읽은 것):", (r.stdout or r.stderr).strip().splitlines()[-1:] if (r.stdout or r.stderr) else "")
@@ -56,7 +56,7 @@ def main():
         if failed:
             todo.append(f"관리 API {len(failed)}개를 읽지 못함: 4xx 면 이 판의 경로 · 권한(수집 계정 역할), 5xx · 0 이면 서버 상태를 본다 ({', '.join(f'{k}:{v}' for k, v in list(failed.items())[:8])})")
     else:
-        todo.append("관리 API 를 읽지 못함(raw.json 없음): 제품 주소 · 계정(AEGIS_USER · AEGIS_PASSWORD 또는 credentials.product) · login.kind 를 본다")
+        todo.append("관리 API 를 읽지 못함(raw.json 없음): 제품 주소 · 계정(OPS_INTEL_USER · OPS_INTEL_PASSWORD 또는 credentials.product) · login.kind 를 본다")
     # 화면 계약
     if screens:
         rep["screens"] = {"source": screens.get("source", "contracts"), "ref": screens.get("ref"), "refFrom": screens.get("refFrom"), "count": len(screens.get("screens") or []), "skipped": screens.get("skipped") or []}

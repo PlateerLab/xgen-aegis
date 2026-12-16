@@ -1,14 +1,15 @@
 // 증분 반영: 원본(raw.json) → 어댑터(이름 가림) → 앞 판과 비교 → 바뀐 것만 기록.
-// 사용: (앱 폴더에서) node tools/build-live.mjs [<raw.json>]      설치 폴더 = 환경 변수 AEGIS_HOME(없으면 앱 폴더)
+// 사용: (앱 폴더에서) node tools/build-live.mjs [<raw.json>]      설치 폴더 = 환경 변수 OPS_INTEL_HOME(없으면 앱 폴더)
 //   읽는 파일: <설치 폴더>/.live-raw/raw.json (기본) 과 그 옆의 infra.json · screens.json · redact.json
 //   쓰는 파일: <설치 폴더>/public/data/live.json (사이트가 1분마다 다시 읽고, 앱을 빌드할 때 첫 판으로 들어간다)
 //   종료 코드: 0 = 바뀜, 3 = 그대로(배포할 필요 없음)
+import './env.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { ssrServer } from './ssr.mjs';
 import { PICK_ROLES } from './roles.mjs';
 
-const HOME = resolve(process.env.AEGIS_HOME ?? '.');
+const HOME = resolve(process.env.OPS_INTEL_HOME ?? '.');
 const rawPath = process.argv[2] ?? resolve(HOME, '.live-raw/raw.json');
 const PUB = resolve(HOME, 'public/data/live.json');
 const server = await ssrServer();
@@ -20,7 +21,7 @@ const S = await server.ssrLoadModule('/src/model/schema.ts');
 
 const raw = JSON.parse(readFileSync(rawPath, 'utf8'));
 // 운영 정책(설치 파일의 policy: 한도 임박 기준 · 슈퍼유저 비율 · 결재 대기 일수). 없으면 기본값. 판정과 화면이 같은 값을 쓴다
-const installPath = process.env.AEGIS_INSTALL ?? resolve(HOME, 'install.json');
+const installPath = process.env.OPS_INTEL_INSTALL ?? resolve(HOME, 'install.json');
 const installDoc = existsSync(installPath) ? JSON.parse(readFileSync(installPath, 'utf8')) : {};
 const policy = installDoc.policy ?? undefined;
 // 설치의 화면 설정(첫 화면 · 역할 층). 화면이 판과 함께 받아 쓴다
@@ -601,7 +602,7 @@ function screenMenus(screens) {
     const best = menus.filter((m) => (m.sources ?? []).includes(k)).sort((a, b) => Number((b.types ?? []).includes(home)) - Number((a.types ?? []).includes(home)) || a.sources.length - b.sources.length || a.order - b.order)[0];
     if (best) sourceMenu.set(k, best.menu);
   });
-  // 제품 관리 탭은 Aegis 가 읽는 항목 · 조작이 없어도 싣는다(왼쪽 탭이 제품 사이드바와 같게). 그런 화면은 「읽는 항목 · 조작 없음」 으로 보인다
+  // 제품 관리 탭은 운영 인텔리전스가 읽는 항목 · 조작이 없어도 싣는다(왼쪽 탭이 제품 사이드바와 같게). 그런 화면은 「읽는 항목 · 조작 없음」 으로 보인다
   const out = menus.filter((m) => m.types?.length || m.actions?.length || m.tab).sort((a, b) => a.order - b.order).map(({ sources, apis, order, screens: _s, ids: _i, tab: _t, ...m }) => ({ ...m, types: m.types ?? [] }));
   const acts = out.flatMap((m) => m.actions ?? []);
   const nKind = (k) => acts.filter((a) => a.kind === k).length;
@@ -640,14 +641,14 @@ if (errs.length) {
   await server.close();
   process.exit(2);
 }
-// 통제 공백마다 그 공백을 닫는 콘솔 조작 차례(src/model/fixPlan.ts): 판이 바뀌었거나 앞 판에 계획이 없을 때만 찾는다. 한 판에 쓰는 시간에 상한(AEGIS_PLAN_SECONDS, 기본 90초)
+// 통제 공백마다 그 공백을 닫는 콘솔 조작 차례(src/model/fixPlan.ts): 판이 바뀌었거나 앞 판에 계획이 없을 때만 찾는다. 한 판에 쓰는 시간에 상한(OPS_INTEL_PLAN_SECONDS, 기본 90초)
 if (!unchanged || !out.plans) {
   const L = await server.ssrLoadModule('/src/cases/live.ts');
   const U = await server.ssrLoadModule('/src/useOntology.ts');
   const P = await server.ssrLoadModule('/src/model/fixPlan.ts');
   L.putLive(out);
   const o = U.buildOntology(L.LIVE.data, null);
-  const until = Date.now() + Number(process.env.AEGIS_PLAN_SECONDS ?? 90) * 1000;
+  const until = Date.now() + Number(process.env.OPS_INTEL_PLAN_SECONDS ?? 90) * 1000;
   const plans = {};
   let seen = 0;
   for (const f of o.findings) {

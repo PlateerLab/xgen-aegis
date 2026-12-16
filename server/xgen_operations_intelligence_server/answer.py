@@ -10,7 +10,7 @@ from typing import Any, Dict, List
 from . import index as A
 
 
-def focus_of(idx: A.AegisIndex, items: List[Dict[str, Any]]) -> List[str]:
+def focus_of(idx: A.GovernanceIndex, items: List[Dict[str, Any]]) -> List[str]:
     """화면 그래프에 강조할 항목: 통제 공백은 그래프 노드가 아니라 기준 · 대상 항목으로 바꾼다."""
     out: List[str] = []
     for it in items:
@@ -19,7 +19,7 @@ def focus_of(idx: A.AegisIndex, items: List[Dict[str, Any]]) -> List[str]:
     return list(dict.fromkeys(x for x in out if x))
 
 
-def ask_reply(idx: A.AegisIndex, r: Dict[str, Any]) -> Dict[str, Any]:
+def ask_reply(idx: A.GovernanceIndex, r: Dict[str, Any]) -> Dict[str, Any]:
     """agent.ask 의 결과 → 대화창 답(근거 항목 · 강조 · 답 목록 · 조치 제안)."""
     items = [A.item(idx, u) for u in r["ids"]]
     return {"engine": r["model"], "model": r["model"], "readAt": idx.read_at, "answer": r["answer"], "found": r["found"], "items": items, "focus": focus_of(idx, items),
@@ -27,7 +27,7 @@ def ask_reply(idx: A.AegisIndex, r: Dict[str, Any]) -> Dict[str, Any]:
             **({"general": True} if r.get("general") else {})}
 
 
-def search_reply(idx: A.AegisIndex, q: str, version: str) -> Dict[str, Any]:
+def search_reply(idx: A.GovernanceIndex, q: str, version: str) -> Dict[str, Any]:
     """omnifuse 탐색만으로 낸 답(모델 0회). version 은 답에 적는 검색 엔진 판."""
     t0 = time.perf_counter()
     ex = A.explore(idx, q)

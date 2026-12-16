@@ -18,7 +18,7 @@ one chat box, and the installation's own screens and actions (simulated, never s
 ## One install file
 
 Everything that differs between installations is in one file: product address, how to log in (`login.kind`:
-`browser-form` fills the product's login screen, `token` sends `AEGIS_TOKEN`, `session` uses a browser session the
+`browser-form` fills the product's login screen, `token` sends `OPS_INTEL_TOKEN`, `session` uses a browser session the
 operator saved, for SSO installs), where the credentials are (`credentials.productUser` picks one account on a line that
 holds several), the infrastructure routes (`infra.routes` in order of `kubectl` with `infra.kubeconfig` / `infra.context`,
 `ssh` through `ssh.jump` to `ssh.host`, `argocd`; `infra.kubectl` is the command on that server, `k3s kubectl` on k3s
@@ -30,7 +30,7 @@ console offers the role view (`console.roleLayers`: off unless set), the name on
 `운영 인텔리전스`, Operations Intelligence, unless set) and the operator policy (`policy`: near-limit percent, superuser
 share, days an approval may wait). Start from [`install.example.json`](install.example.json).
 
-To see what an installation gives before scheduling it, run `AEGIS_HOME=<install folder> python tools/probe.py`: one pass
+To see what an installation gives before scheduling it, run `OPS_INTEL_HOME=<install folder> python tools/probe.py`: one pass
 without publishing, then a report (`.live-raw/readiness.json`) of login and auth mode, sources read / not in this install /
 failed, the screen contract and where it came from, infrastructure routes, branches and where they came from, product
 fact evidence, rules not judged, and what to change for each gap. Python dependencies are pinned in
@@ -95,7 +95,7 @@ fact evidence, rules not judged, and what to change for each gap. Python depende
   the missing control record, and only last the people and agents themselves (marked as such). It never uses deletes,
   risky or record-only operations or the loosening side of an operation, rejects plans that move the gap onto another item
   of the same rule, and when a plan opens another gap it appends the steps that close that one too. The cycle finds plans
-  for every gap in a new snapshot (`build-live`, `AEGIS_PLAN_SECONDS` caps the time) and ships them in the data; the console
+  for every gap in a new snapshot (`build-live`, `OPS_INTEL_PLAN_SECONDS` caps the time) and ships them in the data; the console
   runs a shipped plan again on its current graph before offering it, and searches again if local changes broke it. Asking
   about a gap (a dashboard row, "fix this") puts the plan's steps in the chat as proposals to apply, with or without the chat
   model, and the search graph hands the same plan to the chat model.
@@ -106,7 +106,7 @@ fact evidence, rules not judged, and what to change for each gap. Python depende
 - A rule that looks up a setting or approval action this install does not have, and so finds nothing, is reported as
   *not judged* rather than passed.
 
-Credentials come from the environment first (`AEGIS_USER` / `AEGIS_PASSWORD`, `AEGIS_ARGOCD_USER` / `AEGIS_ARGOCD_PASSWORD`),
+Credentials come from the environment first (`OPS_INTEL_USER` / `OPS_INTEL_PASSWORD`, `OPS_INTEL_ARGOCD_USER` / `OPS_INTEL_ARGOCD_PASSWORD`),
 else from the file the install file points at. They are never printed or stored.
 
 ## Reading leaves no trace
@@ -148,14 +148,14 @@ else from the file the install file points at. They are never printed or stored.
 
 ## Install folder
 
-`AEGIS_HOME` is the installation folder (default: this folder). It holds `install.json` (or set `AEGIS_INSTALL`),
+`OPS_INTEL_HOME` is the installation folder (default: this folder). It holds `install.json` (or set `OPS_INTEL_INSTALL`),
 `.live-raw/` (what was read; private) and `public/data/` (the published graph `live.json`, names masked, and `live-meta.json`
 with its version times). None of it belongs in this repository.
 
 One pass of the whole chain, for a scheduler (every 10 minutes, for example):
 
 ```bash
-AEGIS_HOME=/srv/aegis/my-install python tools/cycle.py
+OPS_INTEL_HOME=/srv/ops-intel/my-install python tools/cycle.py
 ```
 
 It reads (admin APIs, then product repos, infrastructure hourly, screens and tool bundles when their commit changed, product
@@ -166,13 +166,13 @@ changed or `publish.every` seconds (default 1800) passed. `credentials.git` name
 Each step has a time limit and the time it took is written to `.live-raw/cycle.log`. The steps one by one:
 
 ```bash
-export AEGIS_HOME=/srv/aegis/my-install
-python tools/sync-xgen.py   $AEGIS_HOME/.live-raw            # admin APIs (GET only)
-python tools/sync-infra.py  $AEGIS_HOME/.live-raw --no-ssh   # infrastructure through ArgoCD and the product
+export OPS_INTEL_HOME=/srv/ops-intel/my-install
+python tools/sync-xgen.py   $OPS_INTEL_HOME/.live-raw            # admin APIs (GET only)
+python tools/sync-infra.py  $OPS_INTEL_HOME/.live-raw --no-ssh   # infrastructure through ArgoCD and the product
 node   tools/scan-screens.mjs <xgen-frontend repo> origin/<branch>  # screens and actions from the screen contracts
-python tools/scan-kinds.py   <xgen-workflow repo> origin/<branch> $AEGIS_HOME/.live-raw/kinds.json   # tool bundle definitions
+python tools/scan-kinds.py   <xgen-workflow repo> origin/<branch> $OPS_INTEL_HOME/.live-raw/kinds.json   # tool bundle definitions
 node   tools/build-live.mjs                                  # normalize, mask names, check, diff → public/data/live.json
-npm run build                                                # the console (AEGIS_OUT for the output folder)
+npm run build                                                # the console (OPS_INTEL_OUT for the output folder)
 ```
 
 The build holds no installation data: the console fetches `data/live.json` once when it opens, then reads only the small
@@ -184,7 +184,7 @@ their name words, account ids and mail names); words of the product's own vocabu
 be known from the data: put them in `<install folder>/.live-raw/redact.json` (`{"replace": {"Name": "Customer"}}`).
 The build stops if a user's name, mail or a listed word is left in the published file.
 
-`VITE_AEGIS_SEARCH` points the chat at a search server; without it the console answers from the graph alone.
+`VITE_OPS_INTEL_SEARCH` points the chat at a search server; without it the console answers from the graph alone.
 
 ## Checks
 
@@ -194,7 +194,7 @@ npm run check     # schema checks and rule results on the installation data, the
 node tools/search-try.mjs   # management questions against the same data, answers compared with values counted separately
 ```
 
-Both read `AEGIS_HOME/public/data/live.json`, or the product example when there is none. Engine tests that need the
+Both read `OPS_INTEL_HOME/public/data/live.json`, or the product example when there is none. Engine tests that need the
 installation's screen contract (approval and setting actions come from it) are reported as skipped on the example, and
 search questions pick their subjects (models, agents, workloads, error groups) from the data, skipping a question shape
 the data has nothing for.

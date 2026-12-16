@@ -129,7 +129,7 @@ def main():
     # 패키지는 모듈을 읽을 때 환경 변수로 모델 설정을 정한다: 환경을 정한 뒤에 읽는다
     os.environ.update(install.llm_env(inst))
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "server"))
-    from xgen_aegis_server import agent, prompt_scope
+    from xgen_operations_intelligence_server import agent, prompt_scope
     from playwright.sync_api import sync_playwright
 
     deployed = [a for a in ((raw.get("data") or {}).get("agents") or {}).get("workflows") or []
@@ -140,7 +140,7 @@ def main():
     kind = login.get("kind", "browser-form")
     state = Path(login["session"]) if kind == "session" else raw_dir / "session.json"
     try:
-        bearer = os.environ.get("AEGIS_TOKEN") if kind == "token" else json.loads((raw_dir / "session-bearer.json").read_text(encoding="utf-8")).get("token")
+        bearer = os.environ.get("OPS_INTEL_TOKEN") if kind == "token" else json.loads((raw_dir / "session-bearer.json").read_text(encoding="utf-8")).get("token")
     except (OSError, ValueError):
         bearer = None
     use_bearer = kind == "token" or (raw.get("auth") or {}).get("mode") == "bearer"

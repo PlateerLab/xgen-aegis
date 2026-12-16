@@ -1,5 +1,8 @@
 # 대화 서버 시험. 그래프는 콘솔의 제품 예시로 만든 것이다(설치 데이터 없이 export-search 를 돌린 결과):
-#   cd apps/console && AEGIS_HOME=<없는 폴더> node tools/export-search.mjs ../../server/tests/fixtures/example-graph.json
+#   cd apps/console && OPS_INTEL_HOME=<없는 폴더> node tools/export-search.mjs ../../server/tests/fixtures/example-graph.json
+import sys
+import subprocess
+import os
 import importlib
 import json
 import threading
@@ -9,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from xgen_aegis_server import agent as G
-from xgen_aegis_server import index as A
+from xgen_operations_intelligence_server import agent as G
+from xgen_operations_intelligence_server import index as A
 
 GRAPH = Path(__file__).parent / "fixtures" / "example-graph.json"
 CORE = Path(__file__).parent / "fixtures" / "core-graph.json"
@@ -18,7 +21,7 @@ SITE_KEY = "k" * 32
 RAW = json.loads(GRAPH.read_text(encoding="utf-8"))
 
 
-def idx() -> A.AegisIndex:
+def idx() -> A.GovernanceIndex:
     return A.index_from(str(GRAPH))
 
 
@@ -61,7 +64,7 @@ def test_types_are_found_by_their_names_without_an_alias_table():
     assert present and all(t in s.types(RAW["types"][t]["label"]) for t in present)
     old = json.loads(GRAPH.read_text(encoding="utf-8"))
     old["types"]["DbConnection"]["aliases"] = ["디비"]
-    i = A.AegisIndex(old)
+    i = A.GovernanceIndex(old)
     assert "디비" not in {w for w, _ in i.class_words} and G.Session(i).types("디비") == []
 
 
@@ -78,7 +81,7 @@ def test_a_gap_from_a_partly_read_source_says_so():
     raw = json.loads(GRAPH.read_text(encoding="utf-8"))
     g = raw["gaps"][0]
     g["partial"] = "일부만 읽음(사용자)"
-    assert G.Session(A.AegisIndex(raw)).get_item(g["id"])["attrs"]["원본 읽기"] == "일부만 읽음(사용자)"
+    assert G.Session(A.GovernanceIndex(raw)).get_item(g["id"])["attrs"]["원본 읽기"] == "일부만 읽음(사용자)"
     assert "원본 읽기" not in G.Session(idx()).get_item(g["id"])["attrs"]
 
 
@@ -175,14 +178,14 @@ def test_gaps_of_one_rule_are_listed_together():
 
 @pytest.fixture()
 def server(monkeypatch):
-    monkeypatch.setenv("AEGIS_GRAPH", str(GRAPH))
-    monkeypatch.setenv("AEGIS_ORIGINS", "http://allowed.example")
-    monkeypatch.setenv("AEGIS_LLM_URL", "http://llm.example/v1")
-    monkeypatch.setenv("AEGIS_LLM_MODEL", "some-model")
-    monkeypatch.delenv("AEGIS_LLM_KEY", raising=False)
-    monkeypatch.setenv("AEGIS_SITES", json.dumps({"other": {"graph": str(CORE), "key": SITE_KEY}}))
+    monkeypatch.setenv("OPS_INTEL_GRAPH", str(GRAPH))
+    monkeypatch.setenv("OPS_INTEL_ORIGINS", "http://allowed.example")
+    monkeypatch.setenv("OPS_INTEL_LLM_URL", "http://llm.example/v1")
+    monkeypatch.setenv("OPS_INTEL_LLM_MODEL", "some-model")
+    monkeypatch.delenv("OPS_INTEL_LLM_KEY", raising=False)
+    monkeypatch.setenv("OPS_INTEL_SITES", json.dumps({"other": {"graph": str(CORE), "key": SITE_KEY}}))
     importlib.reload(G)
-    from xgen_aegis_server import http as H
+    from xgen_operations_intelligence_server import http as H
     H = importlib.reload(H)
     srv = H.ThreadingHTTPServer(("127.0.0.1", 0), H.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -212,14 +215,14 @@ def test_http_health_search_and_ask_without_a_key(server):
     assert "Access-Control-Allow-Origin" not in headers
     # 키가 없으면 대화만 꺼지고 무엇이 빠졌는지 말한다
     st, _, r = call(server + "/ask", {"q": "몇 개야"})
-    assert st == 503 and r["missing"] == ["AEGIS_LLM_KEY"]
+    assert st == 503 and r["missing"] == ["OPS_INTEL_LLM_KEY"]
     st, _, _ = call(server + "/search", {"q": ""})
     assert st == 400
 
 
 def test_another_site_gets_its_own_graph_only_with_its_key(server):
     core = json.loads(CORE.read_text(encoding="utf-8"))
-    site = {"X-Aegis-Site": "other", "X-Aegis-Key": SITE_KEY}
+    site = {"X-Ops-Intel-Site": "other", "X-Ops-Intel-Key": SITE_KEY}
     st, _, h = call(server + "/health", headers=site)
     assert st == 200 and h["items"] == len(core["nodes"]) + len(core["gaps"])
     st, _, r = call(server + "/search", {"q": "Report writer tools"}, headers=site)
@@ -228,7 +231,7 @@ def test_another_site_gets_its_own_graph_only_with_its_key(server):
     st, _, r = call(server + "/search", {"q": "Report writer tools"})
     assert st == 200 and "agent:a1" not in r["exact"]
     # 열쇠가 틀리거나 없는 사이트는 그래프를 보지 못한다
-    for bad in ({"X-Aegis-Site": "other", "X-Aegis-Key": "x" * 32}, {"X-Aegis-Site": "other"}, {"X-Aegis-Site": "none", "X-Aegis-Key": SITE_KEY}):
+    for bad in ({"X-Ops-Intel-Site": "other", "X-Ops-Intel-Key": "x" * 32}, {"X-Ops-Intel-Site": "other"}, {"X-Ops-Intel-Site": "none", "X-Ops-Intel-Key": SITE_KEY}):
         assert call(server + "/health", headers=bad)[0] == 403
         assert call(server + "/search", {"q": "Report writer tools"}, headers=bad)[0] == 403
         assert call(server + "/ask", {"q": "Report writer tools"}, headers=bad)[0] == 403
@@ -252,7 +255,7 @@ def test_scope_limits_search_and_gaps_to_the_role_view(server):
 
 
 def test_reads_the_core_graph_too():
-    # @xgen-aegis/core 의 toSearchGraph 로 만든 그래프(examples/demo/export-graph.ts): 연결이 줄, 조치는 입력 칸 하나
+    # @xgen-operations-intelligence/core 의 toSearchGraph 로 만든 그래프(examples/demo/export-graph.ts): 연결이 줄, 조치는 입력 칸 하나
     i = A.index_from(str(Path(__file__).parent / "fixtures" / "core-graph.json"))
     assert A.explore(i, "Report writer tools")["exact"] == ["agent:a1"]
     s = G.Session(i)
@@ -266,3 +269,10 @@ def test_reads_the_core_graph_too():
     s2.propose_action("Shell helper", "Shared", "x", {"value": "on"})
     assert "values" not in s2.proposals[0]
     assert [g["severity"] for g in s.list_gaps()["gaps"]] == ["high", "medium"]
+
+
+def test_variables_under_the_former_prefix_still_work():
+    code = "import xgen_operations_intelligence_server as s; from xgen_operations_intelligence_server import http; print(http.GRAPH, http.PORT)"
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith(("AEGIS_", "OPS_INTEL_"))}, "AEGIS_GRAPH": "old.json", "AEGIS_PORT": "7999", "OPS_INTEL_PORT": "8001"}
+    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    assert r.stdout.split() == ["old.json", "8001"], r.stderr
