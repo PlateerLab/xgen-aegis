@@ -283,7 +283,8 @@ function AppInner() {
             <span>{selfTitle()}</span>
             <span className="new">새 메뉴</span>
           </button>
-          {sidebar.map((s) => {
+          {/* 제품 메뉴에 이 관제의 구역이 있으면 위의 큰 탭과 같은 자리라 한 번만 보인다 */}
+          {sidebar.filter((s) => s.label !== selfTitle()).map((s) => {
             const open = openCats.has(s.label);
             return (
               <div key={s.label} className={`nav-sec ${open ? 'open' : ''}`}>
