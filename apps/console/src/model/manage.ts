@@ -693,8 +693,8 @@ export function normalize(items: (ChangeSet | PropEdit)[] = []): ChangeSet[] {
   return items.map((x, i) => (isEdit(x) ? { ...fromEdits([x])[0], id: `chg-${i + 1}` } : x));
 }
 
-export function toFile(changes: ChangeSet[], seq: number): { kind: 'xgen-aegis-changes'; version: 2; exportedAt: string; seq: number; changes: ChangeSet[] } {
-  return { kind: 'xgen-aegis-changes', version: 2, exportedAt: new Date().toISOString(), seq, changes };
+export function toFile(changes: ChangeSet[], seq: number): { kind: 'xgen-ops-intel-changes'; version: 2; exportedAt: string; seq: number; changes: ChangeSet[] } {
+  return { kind: 'xgen-ops-intel-changes', version: 2, exportedAt: new Date().toISOString(), seq, changes };
 }
 
 const isObj = (x: unknown): x is Obj => !!x && typeof (x as Obj).id === 'string' && typeof (x as Obj).type === 'string' && typeof (x as Obj).title === 'string' && typeof (x as Obj).props === 'object' && (x as Obj).props !== null;

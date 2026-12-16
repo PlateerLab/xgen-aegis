@@ -9,7 +9,7 @@
 다른 설치도 같은 서버를 쓸 수 있다(OPS_INTEL_SITES). 그 설치 사이트는 자기 주소에서 요청을 받아 사이트 이름 · 열쇠를 붙여 넘기고,
 서버는 열쇠가 맞을 때만 그 설치의 그래프로 답한다(로그인을 건 사이트의 그래프가 열린 서버 주소로 새지 않게).
 공개 사이트에서 부르므로 허용 출처 · 질문 길이 · 요청 수를 제한한다. 읽기 전용이며 아무것도 쓰지 않는다.
-    POST /ask      {"q", "selected"?, "history"?, "local"?, "local_ids"?, "scope"?, "general"?} → GPT 도구 호출 답(aegis_agent) · 근거 항목 · 조치 제안.
+    POST /ask      {"q", "selected"?, "history"?, "local"?, "local_ids"?, "scope"?, "general"?} → GPT 도구 호출 답(agent.py) · 근거 항목 · 조치 제안.
                    general: 일반 질문(개념 · 인사 · 쓰는 법)을 글로만 받을 수 있다는 화면 표시. 그렇게 답하면 {"general": true}
     scope(항목 id 목록)가 있으면 그 범위 안 항목 · 보완 항목만으로 찾고 답한다(콘솔에서 역할로 볼 때). /search 도 같다
 GPT 키는 OPS_INTEL_LLM_KEY(없으면 대화만 꺼지고 검색은 된다). GPT 질문은 IP 당 분당 · 하루 전체 상한을 따로 둔다(비용 상한).

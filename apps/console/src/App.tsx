@@ -45,7 +45,7 @@ const PAGES: [Page, string][] = [
 // 관제(그래프 + 대화)가 첫 화면이고, 나머지는 머리 줄의 「요소」 메뉴에서 연다(왼쪽 관리 탭의 「화면」 과 헷갈리지 않게). 앞쪽은 관리 작업, 뒤쪽은 참고
 const MANAGE: Page[] = ['overview', 'desk', 'resources', 'infra', 'matrix', 'setup'];
 const REFER: Page[] = ['flow', 'tasks', 'schema', 'data'];
-const NAV_KEY = 'aegis-nav-open';
+const NAV_KEY = 'ops-intel-nav-open';
 // 설치의 첫 화면(설치 파일 console.home: 「dashboard」 면 대시보드, 아니면 관제 그래프). 주소에 화면이 있으면 그 화면
 // 대시보드는 그것을 첫 화면으로 고른 설치에만, 보는 역할(담당자로 보기 · 제품 역할별 층)은 설치 파일이 console.roleLayers 로 켠 설치에만 둔다
 // 데이터를 받은 뒤(main.tsx 가 판을 끼운 뒤) 정해지므로 쓸 때마다 읽는다

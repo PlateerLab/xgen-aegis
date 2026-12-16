@@ -79,7 +79,7 @@ export function approvalSteps(w: World, line: Obj): ApprovalStep[] {
 }
 
 export function Panel({ ont, id, onSelect, onClose, onRecenter, actor, fill = false }: Props) {
-  const size = useWidth('aegis-panel-w', 380, 320, () => Math.max(340, window.innerWidth * 0.6));
+  const size = useWidth('ops-intel-panel-w', 380, 320, () => Math.max(340, window.innerWidth * 0.6));
   // 통제 공백은 심각한 것 몇 건만 먼저 보이고 나머지는 펼친다. 다른 항목을 열면 다시 접는다
   const [allGaps, setAllGaps] = useState(false);
   const [allProps, setAllProps] = useState(false);

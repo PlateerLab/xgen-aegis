@@ -10,4 +10,4 @@ from .agent import ask  # noqa: E402
 from .index import GovernanceIndex, explore, index_from
 
 __all__ = ["GovernanceIndex", "ask", "explore", "index_from"]
-__version__ = "0.1.0"
+__version__ = "0.3.0"

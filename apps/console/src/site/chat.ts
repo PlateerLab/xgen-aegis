@@ -2,7 +2,7 @@
 import type { ChatReply, ChatTransport } from '../host';
 
 const SEARCH_API = String(import.meta.env.VITE_OPS_INTEL_SEARCH ?? '').replace(/\/+$/, '');
-/** 대화 서버가 질문 하나에 쓰는 시간 상한은 45초다(aegis_agent BUDGET_S). 화면은 그보다 넉넉히 기다린다 */
+/** 대화 서버가 질문 하나에 쓰는 시간 상한은 45초다(서버 agent.py 의 BUDGET_S). 화면은 그보다 넉넉히 기다린다 */
 const ASK_WAIT_MS = 60000;
 /** 서버 오류가 이보다 빨리 돌아왔으면 한 번 다시 묻는다(잠깐 실패. 다시 물어도 기다림 안에 든다) */
 const ASK_RETRY_MS = 15000;

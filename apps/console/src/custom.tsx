@@ -34,14 +34,14 @@ interface Saved { seq: number; changes: ChangeSet[] }
 /** 저장소 안쪽: 옛 이름 호환 껍데기가 묶음 목록을 바로 바꿔 넣는 데 쓴다. */
 interface Inner extends ManageStore { put: (next: Saved, note: Notice) => void }
 
-const KEY = 'aegis.changes.v2';
-const OLD_KEY = 'aegis.edits.v1';
+const KEY = 'ops-intel.changes.v2';
+const OLD_KEYS = ['aegis.changes.v2', 'aegis.edits.v1'];
 const Ctx = createContext<Inner | null>(null);
 
-/** 저장된 값을 읽는다. 새 키가 없으면 옛 직접 수정(읽기만)을 변경 묶음으로 옮겨 쓴다. */
+/** 저장된 값을 읽는다. 새 키가 없으면 예전 이름의 저장값(읽기만)을 변경 묶음으로 옮겨 쓴다. */
 function read(): Saved {
   try {
-    const raw = window.localStorage.getItem(KEY) ?? window.localStorage.getItem(OLD_KEY);
+    const raw = [KEY, ...OLD_KEYS].map((k) => window.localStorage.getItem(k)).find((v) => v !== null);
     return raw ? parseFile(JSON.parse(raw)) : { seq: 0, changes: [] };
   } catch { return { seq: 0, changes: [] }; }
 }

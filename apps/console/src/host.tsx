@@ -60,7 +60,7 @@ export interface Host {
 }
 
 /** 이 화면의 스타일이 닿는 맨 바깥 틀의 클래스. 붙이는 쪽은 화면을 이 클래스를 단 요소 안에 둔다 */
-export const ROOT_CLASS = 'aegis-console';
+export const ROOT_CLASS = 'ops-intel-console';
 
 function NativeSelect({ uiId, ariaLabel, value, onChange, options }: SelectProps) {
   return (

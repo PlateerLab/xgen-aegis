@@ -57,7 +57,7 @@ export function Dashboard({ ont, live, roleView = true, role, onRole, view: scop
   const [intent, setIntent] = useState<ChatIntent | null>(null);
   const [screen, setScreen] = useState<ScreenReq | null>(null);
   // 대화 열 너비: 왼쪽 가장자리를 끌어 바꾸고 브라우저에 남긴다
-  const chatW = useWidth('aegis-dash-chat-w', 400, 320, () => Math.max(360, window.innerWidth * 0.6));
+  const chatW = useWidth('ops-intel-dash-chat-w', 400, 320, () => Math.max(360, window.innerWidth * 0.6));
   const [detail, setDetail] = useState(false);
   // 이 화면 안 조작이 끝난 결과(대화에 잇는다)
   const [opDone, setOpDone] = useState<{ id: number; r: RunResult } | null>(null);

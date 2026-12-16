@@ -1,19 +1,19 @@
 /* 통제 매트릭스 > 기준 대조 */
-.aegis-console .fw-area + .fw-area { margin-top: 18px; }
-.aegis-console .fw-area-head { display: flex; align-items: baseline; gap: 10px; padding: 4px 2px 8px; font-size: 14px; }
-.aegis-console .fw-table { table-layout: fixed; width: 100%; }
-.aegis-console .fw-table th:nth-child(1) { width: 36%; }
-.aegis-console .fw-table th:nth-child(2) { width: 64px; }
-.aegis-console .fw-table th:nth-child(3) { width: 84px; }
-.aegis-console .fw-table th:nth-child(4) { width: 84px; }
-.aegis-console .fw-table th:nth-child(6) { width: 56px; }
-.aegis-console .fw-table td { vertical-align: top; word-break: keep-all; overflow-wrap: anywhere; }
-.aegis-console .fw-title .muted { margin-top: 2px; }
-.aegis-console .fw-fin { margin-left: 6px; }
-.aegis-console .fw-missing { font-size: 12.5px; }
-.aegis-console .fw-detail td { background: var(--gray-50); }
-.aegis-console .fw-rules { display: flex; flex-wrap: wrap; gap: 6px; }
-.aegis-console .fw-rule { font: inherit; font-size: 12px; border: 0; cursor: pointer; }
-.aegis-console .fw-rule:disabled { cursor: default; }
-.aegis-console .fw-sources { margin-bottom: 16px; }
-.aegis-console .mx-seg { margin-bottom: 14px; }
+.ops-intel-console .fw-area + .fw-area { margin-top: 18px; }
+.ops-intel-console .fw-area-head { display: flex; align-items: baseline; gap: 10px; padding: 4px 2px 8px; font-size: 14px; }
+.ops-intel-console .fw-table { table-layout: fixed; width: 100%; }
+.ops-intel-console .fw-table th:nth-child(1) { width: 36%; }
+.ops-intel-console .fw-table th:nth-child(2) { width: 64px; }
+.ops-intel-console .fw-table th:nth-child(3) { width: 84px; }
+.ops-intel-console .fw-table th:nth-child(4) { width: 84px; }
+.ops-intel-console .fw-table th:nth-child(6) { width: 56px; }
+.ops-intel-console .fw-table td { vertical-align: top; word-break: keep-all; overflow-wrap: anywhere; }
+.ops-intel-console .fw-title .muted { margin-top: 2px; }
+.ops-intel-console .fw-fin { margin-left: 6px; }
+.ops-intel-console .fw-missing { font-size: 12.5px; }
+.ops-intel-console .fw-detail td { background: var(--gray-50); }
+.ops-intel-console .fw-rules { display: flex; flex-wrap: wrap; gap: 6px; }
+.ops-intel-console .fw-rule { font: inherit; font-size: 12px; border: 0; cursor: pointer; }
+.ops-intel-console .fw-rule:disabled { cursor: default; }
+.ops-intel-console .fw-sources { margin-bottom: 16px; }
+.ops-intel-console .mx-seg { margin-bottom: 14px; }

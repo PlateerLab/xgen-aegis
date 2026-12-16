@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xgen-operations-intelligence-server"
-version = "0.2.0"
+version = "0.3.0"
 description = "Search server and chat engine of XGEN Operations Intelligence: OmniFuse over the governance graph, LLM tool calling that only proposes actions, with the host's own model."
 readme = "README.md"
 requires-python = ">=3.10"
